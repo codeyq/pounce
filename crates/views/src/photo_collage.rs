@@ -161,19 +161,14 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num, x: &mut Settings, st: &mut Sta
 }
 fn number(ui: &mut Ui, key: &str, name: &'static str, now: f32, usual: f32) -> f32 {
     let r = line(ui, tr(name).text);
-    let d = ParamDesc::float(key, "").range(0.0, 10.0).hard(0.0, 10.0).def(usual).decimals(1).unit("%");
-    ui.param_at(r, &d, &ParamVal::scalar(now), ParamLook::Inline).into_iter().fold(now, |v, a| match a {
-        ParamAct::Set { v, .. } => (v[0] * 10.0).round() / 10.0,
-        ParamAct::Exact(v) => v as f32,
-        ParamAct::Reset => usual,
-        _ => v,
-    }).clamp(0.0, 10.0)
+    let n = crate::number_field::Number::new(key, tr(name).text, (0.0, 10.0)).usual(usual as f64).decimals(1).unit("%").slider();
+    n.show(ui, r, Some(now as f64)).and_then(|x| x.v).map_or(now, |v| v as f32)
 }
 /// The picture as it will be.
 fn picture(ui: &mut Ui, s: &Session, x: &Settings, ids: &[String]) {
     let area = ui.alloc_fill((ui.screen().h - 420.0).clamp(120.0, 260.0)).inset2(0.0, 6.0);
     let of = |id: &String| {
-        let c = s.f.p.sequences.values().filter(|q| q.album).find_map(|q| Some((q, q.clip(pn_commands::parse_id(id)?)?)))?;
+        let c = s.f.p.sequences.albums().find_map(|q| Some((q, q.clip(pn_commands::parse_id(id)?)?)))?;
         let m = s.f.p.media.get(&c.1.media)?;
         Some((c.0, c.1, m, pn_commands::tools::photo_part(c.0, c.1, m)))
     };

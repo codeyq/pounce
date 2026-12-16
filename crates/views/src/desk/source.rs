@@ -109,6 +109,11 @@ impl Default for Input {
 impl Input {
     /// What reaches the target node at the playhead. Call every frame while a tool needs it; the result may be one change old.
     pub fn get(&mut self, ui: &Ui, s: &Session) -> Option<Arc<NodeInput>> {
+        // (a test that has it come late)
+        if pn_base::fault::take("desk.input.late") {
+            ui.waker().wake();
+            return None;
+        }
         let (owner, node) = s.target_node()?;
         let seq = s.seq()?.clone();
         self.bg.hold(s.f.playing);

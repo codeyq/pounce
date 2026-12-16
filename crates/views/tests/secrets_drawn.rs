@@ -94,7 +94,6 @@ const PLACES: &[(&str, &str, Is)] = &[
     ("views/src/comp_code.rs", r#"TextField::new(Caption::keyed("code", tr("code.title")"#, Plain("the program of a node of a composition")),
     ("views/src/comp_code.rs", r#""pounce.code.review""#, Plain("the name of a thread")),
     ("views/src/agent.rs", "u.code", Plain("the text of a script that an agent asks to run, shown to the person who answers: a program")),
-    ("views/src/audio/foley.rs", r#"TextField::new(Caption::keyed("key", tr("foley.key")"#, Plain("the key (note) of a MIDI keyboard")),
     ("views/src/verbs/object.rs", r#"TextField::new(Caption::keyed("keywords""#, Plain("keywords of media")),
     ("views/src/host.rs", r#"o["secret"] = json!(true)"#, Plain("says to an agent that an element has a secret, not what it is")),
     // the toolkit: the field of a password, what is edited in one, and what the pasteboard is told

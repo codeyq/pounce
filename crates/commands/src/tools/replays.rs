@@ -39,9 +39,10 @@ fn cameras(app: &App, a: &Args) -> Result<SequenceRef> {
     if let Some(s) = p.active().filter(|s| s.multicam) {
         return Ok(s.clone());
     }
-    let all: Vec<&SequenceRef> = p.sequences.values().filter(|s| s.multicam).collect();
-    match all[..] {
-        [s] => Ok(s.clone()),
+    // (which ones are multicam is seen at a glance: only the one that is meant is read)
+    let all: Vec<pn_model::timelines::Glance> = p.sequences.glances().filter(|g| g.multicam).collect();
+    match &all[..] {
+        [g] => p.seq(g.id).cloned().with_context(|| format!("no timeline:{}", g.id)),
         [] => bail!("there is no multicam timeline: the recordings of the cameras become one with multicam(op=create, media, method=timecode); mark files that are still being written as such first (media_set values={{\"growing\": true}})"),
         _ => bail!("multicam: which one? {}", all.iter().map(|s| format!("timeline:{} '{}'", s.id, s.name)).collect::<Vec<_>>().join(", ")),
     }
@@ -162,8 +163,9 @@ pub(super) fn build(app: &App, a: &Args) -> Result<Out> {
     ensure!(!plan.is_empty(), "none of the {} moments is recorded: '{}' has pictures up to {}", marks.len(), s.name, tc(&s, edge(&p, &s)));
     let name = a.str("name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Replays");
     let (o, info) = app.mutate(a, "Build replays", |p| {
-        let q = match p.sequences.values().find(|x| x.name == name && !x.multicam) {
-            Some(x) => x.id,
+        let there = p.sequences.glances().find(|x| x.name == name && !x.multicam).map(|x| x.id);
+        let q = match there {
+            Some(x) => x,
             None => ed::new_sequence(p, name, s.rate, s.width, s.height, 2, 1)?,
         };
         while p.seq(q).context("timeline")?.video.len() < 2 {

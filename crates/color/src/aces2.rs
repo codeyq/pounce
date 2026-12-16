@@ -403,8 +403,9 @@ impl Aces2 {
         let to = if m <= from || share >= 1.0 {
             m
         } else {
-            let (room, all) = (edge - from, reach - from);
-            let scale = all / (all / room - 1.0);
+            // all / (all / (edge - from) - 1), with no difference of two numbers that are nearly one in it (color.metal)
+            let all = reach - from;
+            let scale = all * if share > THRESHOLD { edge / reach } else { (1.0 - THRESHOLD) * edge / (reach - edge) };
             let x = (m - from) / scale;
             // (back: what lies on the limit of the curve or beyond it comes from nowhere)
             if back { from + scale * x / (1.0 - x.min(0.999)) } else { from + scale * x / (1.0 + x) }

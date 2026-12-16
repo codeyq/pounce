@@ -38,11 +38,12 @@ impl Message<'_> {
             _ if self.keys.is_empty() => Some("the package has no keys: it is not encrypted".into()),
             _ if a >= b => Some("the keys would be good until before they are good: the end comes after the beginning".into()),
             _ if !self.to.rsa => Some(format!("the certificate {} has no key of RSA: a device of a cinema has one", said(&self.to.of))),
+            _ if self.to.bits != sign::BITS => Some(sign::short(self.to)),
             _ if self.to.authority => Some(format!("the certificate {} signs others and belongs to no device: choose that of the server, not of its maker", said(&self.to.of))),
             _ if a < self.to.valid.0 || b > self.to.valid.1 => {
                 Some(format!("the certificate of the device is good from {} to {}: the keys cannot be good for longer", &date(self.to.valid.0)[..10], &date(self.to.valid.1)[..10]))
             }
-            _ => None,
+            _ => self.by.problem(self.issued),
         }
     }
     /// The message, signed.
@@ -126,20 +127,39 @@ pub fn open(doc: &str, key: &Key, now: i64) -> Result<Opened, String> {
     }
     Ok(Opened { cpl, title: req.text_of("ContentTitleText"), keys, window })
 }
-/// Seconds since 1970 of "2026-12-05T10:00:00+01:00".
+/// Days of a month of the Gregorian calendar; 0 of a month that is none.
+pub fn days_in(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+/// Seconds since 1970 of "2026-12-05T10:00:00+01:00" (xs:dateTime as ST 430-1 writes it). None of a day, an hour or a zone that the calendar and the clock do
+/// not have: nothing is moved into the next month or day.
 pub fn unix(s: &str) -> Option<i64> {
-    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
-    let (y, m, d) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    let n = |a: usize, b: usize| s.get(a..b).filter(|t| t.bytes().all(|x| x.is_ascii_digit()))?.parse::<i64>().ok();
+    let (y, m, d, h, min, sec) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    let at = |i: usize, c: u8| s.as_bytes().get(i) == Some(&c);
+    if !(at(4, b'-') && at(7, b'-') && at(10, b'T') && at(13, b':') && at(16, b':')) || !(1..=days_in(y, m)).contains(&d) || h > 23 || min > 59 || sec > 59 {
+        return None;
+    }
     let y2 = y - (m <= 2) as i64;
     let (era, yoe) = (y2.div_euclid(400), y2.rem_euclid(400));
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
     let zone = match s.get(19..)? {
         "" | "Z" => 0,
-        z => {
-            let sign = if z.starts_with('-') { -1 } else { 1 };
-            sign * (z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(4..6)?.parse::<i64>().ok()? * 60)
+        z if z.len() == 6 && matches!(z.as_bytes()[0], b'+' | b'-') && at(22, b':') => {
+            let (zh, zm) = (n(20, 22)?, n(23, 25)?);
+            if zh > 14 || zm > 59 {
+                return None;
+            }
+            (if z.starts_with('-') { -1 } else { 1 }) * (zh * 3600 + zm * 60)
         }
+        _ => return None,
     };
-    (s.get(10..11) == Some("T") && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some(days * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)? - zone)
+    Some(days * 86400 + h * 3600 + min * 60 + sec - zone)
 }

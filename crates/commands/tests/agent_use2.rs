@@ -159,7 +159,7 @@ fn what_is_missing_is_found() {
     let s = k.seq().id;
     let (w, f1, f2) = (p.new_id(), p.new_id(), p.new_id());
     let c = p.clip_mut(s, k.v).unwrap();
-    c.stabilization = Some(Stabilize { first: 0, last: 100, ..Default::default() });
+    c.stabilization = Some(Box::new(Stabilize { first: 0, last: 100, ..Default::default() }));
     let mut g = (**c.grade.as_ref().unwrap()).clone();
     g.nodes[0].lut = "/nowhere/look.cube".into();
     g.nodes[0].windows.push(Window { id: w, kind: WindowType::Matte, outline: Some(Outline { of: OutlineOf::People, at: None, frame: 0, first: 0, last: 100, size: 960, quad: None, ..Default::default() }), ..Default::default() });

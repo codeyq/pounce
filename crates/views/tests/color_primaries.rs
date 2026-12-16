@@ -116,7 +116,7 @@ fn numbers_are_the_values() {
             for (ch, i) in CH {
                 let n = neutral(w);
                 let v = n + 0.12;
-                r.run(&format!("dblclick inspector/{w}/{ch}\nkey cmd+a\ntype {v:.2}\nkey enter"));
+                r.run(&format!("click inspector/{w}/{ch}\nkey cmd+a\ntype {v:.2}\nkey enter"));
                 let want: [f32; 4] = std::array::from_fn(|k| if k == i { v } else { n });
                 let got = r.val(w);
                 assert!((0..4).all(|k| (got[k] - want[k]).abs() < 1e-5), "{tab}: {w} {ch} is {got:?}, typed {want:?}");

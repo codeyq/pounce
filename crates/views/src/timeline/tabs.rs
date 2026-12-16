@@ -39,7 +39,7 @@ impl Tabs {
     }
     /// Opens what a compound or multicam clip contains.
     pub fn enter(&mut self, ui: &mut Ui, s: &mut Session, id: Id) {
-        if s.f.p.seq(id).is_none() {
+        if !s.f.p.sequences.contains_key(&id) {
             return;
         }
         if let Some(q) = s.seq() {
@@ -79,8 +79,8 @@ impl Tabs {
         if self.project != s.f.p.uuid {
             *self = Tabs { project: s.f.p.uuid.clone(), ..Default::default() };
         }
-        self.open.retain(|i| s.f.p.seq(*i).is_some());
-        self.path.retain(|i| s.f.p.seq(*i).is_some());
+        self.open.retain(|i| s.f.p.sequences.contains_key(i));
+        self.path.retain(|i| s.f.p.sequences.contains_key(i));
         if self.current == q.id {
             self.last_t = s.f.t;
             return false;
@@ -138,7 +138,7 @@ impl Tabs {
         ui.draw.rect(row, t.bg_header);
         let hair = ui.draw.hair();
         ui.draw.rect(rect(row.x, row.b() - hair, row.w, hair), t.bg_app);
-        let names: Vec<(String, String)> = self.open.iter().map(|i| (format!("timeline:{i}"), s.f.p.seq(*i).map(|q| q.name.clone()).unwrap_or_default())).collect();
+        let names: Vec<(String, String)> = self.open.iter().map(|i| (format!("timeline:{i}"), s.f.p.sequences.glance(i).map(|q| q.name).unwrap_or_default())).collect();
         let items: Vec<Choice> = names.iter().map(|(k, n)| Choice::new(k, n)).collect();
         let Some(mut index) = self.open.iter().position(|i| Some(*i) == s.seq().map(|q| q.id)) else { return area };
         let out = pn_ui::prelude::Tabs::new(Caption::keyed("tabs", ""), &items).closable().movable().show(ui, rect(row.x, row.y, row.w * 0.7, row.h), &mut index);
@@ -174,7 +174,7 @@ impl Tabs {
             let mut go = None;
             ui.push_scope("path");
             for (i, id) in self.path.clone().into_iter().enumerate() {
-                let name = s.f.p.seq(id).map(|q| q.name.clone()).unwrap_or_default();
+                let name = s.f.p.sequences.glance(&id).map(|q| q.name).unwrap_or_default();
                 let w = ui.draw.text.width(&name, f).ceil();
                 let r = rect(x, row.y, w, row.h);
                 let last = i + 1 == n;

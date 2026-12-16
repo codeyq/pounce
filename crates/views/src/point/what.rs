@@ -570,6 +570,10 @@ pub fn tell(s: &Session, ui: &Ui, t: &Thing) -> Told {
         if !how.is_empty() {
             o.how = tr(how).text.into()
         }
+        // (a control of a value that was changed puts it back, G-31)
+        if !o.default.is_empty() && matches!(how, "replay.how_number" | "replay.how_wheel" | "replay.how_fader") {
+            o.how = trf("point.h_back", &[("how", &o.how)])
+        }
         // (an effect's own)
         if o.does.is_empty() {
             o.does = object(s, &pn_commands::tools::params::split_param(&t.addr).0).map(|x| trf("point.value_of", &[("what", s.noun(&x)), ("name", &s.name(&x))])).unwrap_or_default()

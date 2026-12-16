@@ -367,6 +367,13 @@ fn tasks(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         op if all => b.pause_all(op == "pause"),
         op => b.pause(a.need("id")?, op == "pause")?,
     }
+    // (whoever resumes or cancels is there: nothing waits any more for a wake that nobody heard. The person's resume at once; a cancel, and a program's
+    // resume, once the clocks have seen a sleep or no sleep came: what is let go seconds after the notice would go on into the sleep)
+    match a.op() {
+        "resume" => _ = app.engine.resumed("background work was resumed or cancelled"),
+        "cancel" => _ = app.engine.sign_of_life("background work was resumed or cancelled"),
+        _ => {}
+    }
     Ok(json!({"tasks": b.list(), "all_paused": b.all_paused()}).into())
 }
 

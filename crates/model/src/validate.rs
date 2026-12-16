@@ -104,7 +104,11 @@ pub(crate) fn clip_errors(p: &Project, s: &Sequence, k: TrackKind, c: &Clip) -> 
 /// Timelines that contain themselves.
 fn nesting_cycles(p: &Project) -> Vec<Id> {
     let inner = |s: &Sequence| -> HashSet<Id> { s.tracks().flat_map(|t| &t.clips).flat_map(|c| timelines_of(p, c)).collect() };
-    let nested: BTreeMap<Id, HashSet<Id>> = p.sequences.iter().map(|(id, s)| (*id, inner(s))).collect();
+    // (of timelines that are not read, what their text says: none is read for it)
+    // (each asked once whether it is read)
+    let parts = p.sequences.parted();
+    let unread = parts.unread_lights().map(|(id, l)| (*id, l.clips.iter().flat_map(|u| crate::comp::timelines_of_use(p, u)).collect::<HashSet<Id>>()));
+    let nested: BTreeMap<Id, HashSet<Id>> = parts.read.iter().map(|(id, s)| (**id, inner(s))).chain(unread).collect();
     // what nothing nests lies in no circle, nor what only that nests: usually that is everything
     let mut users: HashMap<Id, usize> = HashMap::default();
     nested.values().flatten().for_each(|x| *users.entry(*x).or_default() += 1);
@@ -215,8 +219,12 @@ fn rootless(bins: &[Bin]) -> Vec<Id> {
 }
 /// Every violated invariant, in words; empty = the project is sound.
 pub fn validate(p: &Project) -> Vec<String> {
+    checked(p).0
+}
+/// The same, with every id that it found, in their order.
+fn checked(p: &Project) -> (Vec<String>, Vec<(Id, &'static str)>) {
     let mut out = vec![];
-    let mut ids: Vec<(Id, &str)> = Vec::with_capacity(1024);
+    let mut ids: Vec<(Id, &'static str)> = Vec::with_capacity(1024);
     let bins: HashMap<Id, Id> = p.bins.iter().map(|b| (b.id, b.parent)).collect();
     for (k, m) in &p.media {
         ids.push((m.id, "media"));
@@ -339,14 +347,44 @@ pub fn validate(p: &Project) -> Vec<String> {
     );
     ids.sort_unstable();
     out.extend(ids.windows(2).filter(|w| w[0].0 == w[1].0).map(|w| format!("id {} is used by a {} and a {}", w[0].0, w[0].1, w[1].1)));
-    out
+    (out, ids)
 }
 
 /// `validate(after)` for an edit of `before`, which must be sound itself: the cost of what the edit changed, not of the project.
 pub fn validate_edit(before: &Project, after: &Project) -> Vec<String> {
-    let out = if surely_sound(before, after) { vec![] } else { validate(after) };
-    debug_assert!(out.is_empty() == validate(after).is_empty() || !validate(before).is_empty(), "validate_edit missed {:?}", validate(after));
+    let out = if surely_sound(before, after) { vec![] } else { apart(before, after).unwrap_or_else(|| validate(after)) };
+    // (of copies whose timelines are read apart: `timelines`)
+    #[cfg(debug_assertions)]
+    {
+        let all = |p: &Project| Project { sequences: p.sequences.detached(), ..p.clone() };
+        let (after, before) = (all(after), all(before));
+        debug_assert!(out.is_empty() == validate(&after).is_empty() || !validate(&before).is_empty(), "validate_edit missed {:?}", validate(&after));
+    }
     out
+}
+/// `validate(after)` of a project with timelines that are not read (`timelines`), without reading them; None: it cannot be told so. Those that are not
+/// read in `after` are those of `before`, as they were, and were sound there: they stay so while nothing that they name by its id is gone, no id that
+/// they have is given to anything else, and none of them is in a circle of expressions (they have none) or of timelines (looked at of their text, as
+/// `nesting_cycles` does). The rest is validated as ever.
+fn apart(before: &Project, after: &Project) -> Option<Vec<String>> {
+    if after.sequences.unread() == 0 || !after.sequences.unread_as_in(&before.sequences) {
+        return None;
+    }
+    // (a parameter that an expression makes is written with its link as a text)
+    if after.sequences.unread_texts().iter().any(|t| t.contains("\"link\": \"")) {
+        return None;
+    }
+    let (out, now) = crate::timelines::opening(|| checked(after));
+    let (_, was) = crate::timelines::opening(|| checked(before));
+    let (now, was): (HashSet<Id>, HashSet<Id>) = (now.into_iter().map(|x| x.0).collect(), was.into_iter().map(|x| x.0).collect());
+    // ids that are gone (with timelines that are gone), and those below `next_id` of before that something has now that nothing had
+    let gone = was.iter().filter(|i| !now.contains(i)).chain(before.sequences.all_keys().filter(|k| !after.sequences.contains_key(k)));
+    let new = now.iter().filter(|i| **i < before.next_id && !was.contains(i));
+    let mut asked = gone.chain(new).copied().peekable();
+    if asked.peek().is_some() && after.sequences.unread_name_any(asked) {
+        return None;
+    }
+    Some(out)
 }
 /// Proves that an edit of a sound project left it sound, looking only at what the two do not share; false = not proven.
 ///
@@ -363,7 +401,8 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         && same_ids(&a.stills, &b.stills, |s| s.id)
         && same_ids(&a.queue, &b.queue, |j| j.id)
         && same_ids(&a.consents, &b.consents, |c| c.id)
-        && (a.media.same(&b.media) || a.media.keys().eq(b.media.keys()))
+        // (media that are added, as an import adds them, are looked at below)
+        && (a.media.same(&b.media) || a.media.keys().eq(b.media.keys()) || a.media.len() > b.media.len() && b.media.keys().all(|k| a.media.contains_key(k)))
         && a.sequences.keys().eq(b.sequences.keys())
         && a.comps.len() == b.comps.len()
         && a.comps.iter().zip(&b.comps).all(|(x, y)| x.0 == y.0 && Arc::ptr_eq(x.1, y.1))
@@ -374,7 +413,14 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     let in_bin = |bin: Id| bin == 0 || a.bins.iter().any(|b| b.id == bin);
     let sound = |m: &MediaItem, o: &MediaItem| limit_sound(m) && (m.transcripts == o.transcripts || transcript_errors(m).is_empty()) && (m.measured == o.measured || crate::heard::wrong(m).is_none()) && (m.seen == o.seen || crate::seen::wrong(m).is_none());
     let media = !a.media.same(&b.media);
-    if media && a.media.iter().zip(b.media.values()).any(|((k, m), o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
+    let pairs = || a.media.iter().filter(|_| media).filter_map(|(k, m)| Some((k, m, b.media.get(k)?)));
+    if pairs().any(|(k, m, o)| !Arc::ptr_eq(m, o) && (m.id != *k || !in_bin(m.bin) || !sound(m, o))) {
+        return false;
+    }
+    // what was added is sound by itself, and its other eye is there; its id is new (below)
+    let added: Vec<(&Id, &Arc<MediaItem>)> = a.media.iter().filter(|(k, _)| media && !b.media.contains_key(k)).collect();
+    let alone = |m: &MediaItem| limit_sound(m) && known_errors(m).is_empty() && m.decode.right_eye.is_none_or(|e| a.media.contains_key(&e.media));
+    if added.iter().any(|(k, m)| m.id != **k || !in_bin(m.bin) || !alone(m)) {
         return false;
     }
     let mut errors = vec![];
@@ -387,10 +433,13 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
     for (x, o) in a.stills.iter().zip(&b.stills) {
         grade(Some(&x.grade), Some(&o.grade));
     }
-    for (m, o) in a.media.values().zip(b.media.values()).filter(|(m, o)| media && !Arc::ptr_eq(m, o)) {
+    for (_, m, o) in pairs().filter(|(_, m, o)| !Arc::ptr_eq(m, o)) {
         for (i, g) in m.grades.iter().enumerate() {
             grade(Some(g), o.grades.get(i));
         }
+    }
+    for (_, m) in &added {
+        m.grades.iter().for_each(|g| grade(Some(g), None));
     }
     for (x, o) in a.groups.iter().zip(&b.groups) {
         if x.fx != o.fx {
@@ -405,10 +454,10 @@ pub fn surely_sound(b: &Project, a: &Project) -> bool {
         }
     }
     // ids of the changed objects, before and after; links of the changed clips
-    let (mut old, mut new) = (vec![], vec![]);
+    let (mut old, mut new): (Vec<Id>, Vec<Id>) = (vec![], added.iter().map(|x| x.1.id).collect());
     let (mut old_links, mut new_links) = (vec![], vec![]);
     let mut nested = false;
-    for ((k, s), o) in a.sequences.iter().zip(b.sequences.values()).filter(|((_, s), o)| !Arc::ptr_eq(s, o)) {
+    for ((k, s), o) in a.sequences.differ(&b.sequences).filter(|((_, s), o)| !Arc::ptr_eq(s, o)) {
         let thumb = |m: &Marker| m.chapter.as_ref().is_none_or(|c| c.thumb.abs() <= MAX_T);
         let marks = s.markers.iter().all(|m| m.t.0 >= 0 && m.dur.0 >= 0 && m.t <= MAX_T && m.dur <= MAX_T && thumb(m) && crate::drawn::shapes_sound(m)) && comments_sound(s) && crate::drawn::guides_sound(s);
         // clips elsewhere name its tracks

@@ -39,7 +39,7 @@ The rate and the size of the timeline can be changed afterwards: Timeline settin
 
 1. Press `⌘3`. At the left are the shots; press one.
 2. Run Auto grade from the palette (`⌘K`, type `auto grade`) for a first balance, or skip it.
-3. Set Exposure, Contrast, Temp and Tint over the wheels by dragging their numbers; double-click a number to type it.
+3. Set Exposure, Contrast, Temp and Tint over the wheels by dragging their numbers; click a number to type it.
 4. Drag in the wheels: Lift for the dark, Gamma for the middle, Gain for the light parts. The scopes at the right show what happens.
 5. Go to the next shot (`↓`). `;` gives it the grade of the clip before it.
 6. `P` shows the picture without grades and effects while you hold it.

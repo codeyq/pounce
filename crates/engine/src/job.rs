@@ -471,6 +471,9 @@ impl ExportSettings {
         if self.dcp.encrypt && self.dcp.dcp_standard == crate::export::DcpStandard::Interop {
             out.push("an encrypted package is of SMPTE: choose that standard".into());
         }
+        if !self.dcp.encrypt && !self.dcp.base_package.is_empty() && pn_media::dcp_encrypted(&abs_path(&self.dcp.base_package)) {
+            out.push(format!("the package to supplement {} is encrypted: so is its supplement, whose playlist names the keys of what it plays of it and is signed; switch Encrypt on", self.dcp.base_package));
+        }
         if self.sample_rate != 48000 {
             out.push(format!("a DCP has sound of 48 kHz here, not {} Hz: choose 48000", self.sample_rate));
         }
@@ -1163,20 +1166,22 @@ fn claim(p: &Project, j: &RenderJob) -> Option<crate::export::Claim> {
     let set = ExportSettings::from_params(&j.params).ok()?;
     Some(crate::export::Claim::of(&output_path(j, p, s), set.kind, range(j, s).unwrap_or_default()))
 }
-/// Another job of the queue that writes what this one writes.
-pub fn same_file<'a>(p: &'a Project, j: &RenderJob) -> Option<&'a RenderJob> {
+/// Jobs of the queue that write nothing until somebody starts them again: their last render was cancelled or failed (`Exporter::stopped`).
+pub type Stopped<'a> = &'a dyn Fn(Id) -> bool;
+/// Another job of the queue that writes what this one writes (one that was cancelled or failed writes nothing).
+pub fn same_file<'a>(p: &'a Project, j: &RenderJob, stopped: Stopped) -> Option<&'a RenderJob> {
     let mine = claim(p, j)?;
-    p.queue.iter().find(|o| o.id != j.id && claim(p, o).is_some_and(|c| c.meets(&mine)))
+    p.queue.iter().find(|o| o.id != j.id && !stopped(o.id) && claim(p, o).is_some_and(|c| c.meets(&mine)))
 }
 /// Jobs of the queue that write what another one writes, with that one.
-pub fn clashes(p: &Project) -> std::collections::HashMap<Id, Id> {
+pub fn clashes(p: &Project, stopped: Stopped) -> std::collections::HashMap<Id, Id> {
     let all: Vec<_> = p.queue.iter().filter_map(|j| Some((j.id, claim(p, j)?))).collect();
-    all.iter().filter_map(|(id, c)| Some((*id, all.iter().find(|(o, d)| o != id && c.meets(d))?.0))).collect()
+    all.iter().filter_map(|(id, c)| Some((*id, all.iter().find(|(o, d)| o != id && !stopped(*o) && c.meets(d))?.0))).collect()
 }
 /// Gives a job a file name that neither the disk nor another job of the queue has ("{timeline} 2"), and remembers the name that was taken.
-pub fn make_unique(p: &Project, j: &mut RenderJob) -> bool {
+pub fn make_unique(p: &Project, j: &mut RenderJob, stopped: Stopped) -> bool {
     let Some(s) = sequence(p, j).filter(|_| j.photos.is_none()).cloned() else { return false };
-    let taken = |j: &RenderJob| same_file(p, j).is_some() || existing(j, p, &s).is_some();
+    let taken = |j: &RenderJob| same_file(p, j, stopped).is_some() || existing(j, p, &s).is_some();
     let Some(was) = taken(j).then(|| output_path(j, p, &s)) else { return false };
     let text = j.params.text("file_name");
     let mut base = if text.is_empty() { "{timeline}".to_string() } else { text.to_string() };
@@ -1354,7 +1359,7 @@ fn rates(s: &Sequence, set: &ExportSettings) -> Option<Finding> {
     f.value = Some(if frames { d as f64 / n as f64 } else { 1.0 });
     Some(f)
 }
-pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
+pub fn quick_check(p: &Project, j: &RenderJob, stopped: Stopped) -> Vec<Finding> {
     let mut out = vec![];
     let Some(s) = sequence(p, j) else {
         return vec![Finding::new("empty", Level::Error, "there is no timeline to render; create one".into())];
@@ -1510,7 +1515,7 @@ pub fn quick_check(p: &Project, j: &RenderJob) -> Vec<Finding> {
     if let Some(why) = no_place(&path) {
         out.push(Finding::new("place", Level::Error, why));
     }
-    if let Some(o) = same_file(p, j) {
+    if let Some(o) = same_file(p, j, stopped) {
         let n = if o.name.is_empty() { file_name(&path.to_string_lossy()).to_string() } else { o.name.clone() };
         let mut f = Finding::new("same", Level::Warning, format!("'{n}' (job:{}) writes the same file; change the name of one of them", o.id));
         f.names = vec![n];
@@ -1884,7 +1889,7 @@ mod tests {
             let mut j = draft(p);
             j.id = id;
             j.params.set_text("location", &dir.to_string_lossy());
-            let changed = make_unique(p, &mut j);
+            let changed = make_unique(p, &mut j, &|_| false);
             p.queue.push(j);
             changed
         };
@@ -1899,12 +1904,24 @@ mod tests {
         // a copy of a numbered job: the number changes, "Trip 2 2" does not exist
         let mut c = p.queue[1].clone();
         c.id = 4;
-        assert!(make_unique(&p, &mut c) && c.params.text("file_name") == "{timeline} 5" && renamed(&p, &c) == Some("Trip.mp4"));
+        assert!(make_unique(&p, &mut c, &|_| false) && c.params.text("file_name") == "{timeline} 5" && renamed(&p, &c) == Some("Trip.mp4"));
         // typed over: nothing to say any more; typed into another job's name: said
         c.params.set_text("file_name", "Trip 2");
-        assert_eq!(same_file(&p, &c).map(|j| j.id), Some(2));
+        assert_eq!(same_file(&p, &c, &|_| false).map(|j| j.id), Some(2));
+        // one whose render was cancelled writes nothing until it is started again: it writes no file of another, and its name is free (0.18.0 said that it did,
+        // also after the program was opened again)
+        let cancelled = |id: Id| id == 2;
+        assert!(same_file(&p, &c, &cancelled).is_none(), "a cancelled job writes the same file");
+        let mut q = p.clone();
+        q.queue.push(c.clone());
+        assert_eq!((clashes(&q, &|_| false).get(&4), clashes(&q, &|_| false).get(&2)), (Some(&2), Some(&4)));
+        // (the cancelled one is told of the other, which it meets when it is started again)
+        assert_eq!((clashes(&q, &cancelled).get(&4), clashes(&q, &cancelled).get(&2)), (None, Some(&4)), "a cancelled job writes the same file");
+        let mut d = p.queue[1].clone();
+        d.id = 5;
+        assert!(!make_unique(&p, &mut d, &cancelled) && d.params.text("file_name") == "{timeline} 2", "the name of a cancelled job is not free");
         c.params.set_text("file_name", "Other");
-        assert!(renamed(&p, &c).is_none() && same_file(&p, &c).is_none());
+        assert!(renamed(&p, &c).is_none() && same_file(&p, &c, &|_| false).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
     /// P-5: an automatic peak is that of the display the output is made for, and a change of range is said.
@@ -1927,7 +1944,7 @@ mod tests {
         let found = |space: &str| {
             let mut j = draft(&p);
             j.params = set(space, 0.0).to_params("mov").unwrap();
-            quick_check(&p, &j).into_iter().find(|f| f.kind == "range")
+            quick_check(&p, &j, &|_| false).into_iter().find(|f| f.kind == "range")
         };
         let f = found("hlg").unwrap();
         assert!(f.level == Level::Warning && f.message.contains("1000 nits") && f.message.contains("100 nits"), "{}", f.message);

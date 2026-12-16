@@ -7,13 +7,15 @@ use crate::dsp::{Block, Q};
 use crate::live::LiveSet;
 use pn_model::{ParamSchema, ParamSet, schemas};
 
-/// Steps of the scale of each voice of a harmony (of a scale of seven notes), and semitones of the chromatic one.
+/// Steps of the scale of each voice of a harmony (of a scale of seven notes), and semitones of the chromatic one (a third is four, a fifth seven).
 fn voices(h: &str) -> (&'static [i32], &'static [i32]) {
     match h {
         "fifth_up" => (&[4], &[7]),
         "third_fifth_up" => (&[2, 4], &[4, 7]),
         "octave_up" => (&[7], &[12]),
-        "third_down" => (&[-2], &[-3]),
+        // chromatic: a major third below, as a third above is one
+        "third_down" => (&[-2], &[-4]),
+        "fifth_down" => (&[-4], &[-7]),
         "octave_down" => (&[-7], &[-12]),
         _ => (&[2], &[4]),
     }

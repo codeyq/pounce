@@ -28,6 +28,14 @@ fn raw<'a>(plan: &'a Plan, out: &mut Vec<(&'a Need, Id, Id)>) {
         }
     });
 }
+/// The photo of an album that is seen at `t`: the clip on top there. A picture of one photo never stands in for another one.
+pub fn photo_at(seq: &Sequence, t: Time) -> Option<Id> {
+    seq.video.iter().rev().filter(|k| !k.muted).find_map(|k| k.at(t).map(|x| x.1.id))
+}
+/// The same of a picture that is drawn of a timeline: None of one that is no album (`ViewerFrame::photo`).
+pub fn of_frame(seq: &Sequence, t: Time) -> Option<Id> {
+    if seq.album { photo_at(seq, t) } else { None }
+}
 /// A photo that a picture needs and that is not developed yet: its clip, its medium, and how it is there already, if it is.
 pub type Missing = (Id, Id, Option<Develop>);
 pub fn missing(fs: &FrameServer, plan: &Plan) -> Vec<Missing> {
@@ -385,6 +393,23 @@ mod tests {
         };
         (Ahead::with(&Arc::new(FrameServer::default()), Box::new(read)), rx)
     }
+    /// The photo of a moment of an album is the clip on top there, of tracks that are heard and seen; between photos and after the last there is none, and a
+    /// picture of one photo is never that of the next (a person who goes from photo to photo faster than they are developed rates what they see).
+    #[test]
+    fn the_photo_of_a_moment_is_the_clip_on_top_there() {
+        let r = FrameRate::new(25, 1);
+        let clip = |id: Id, at: i64| Arc::new(Clip { id, start: r.from_frame(at), dur: r.from_frame(1), ..Default::default() });
+        let track = |clips: Vec<ClipRef>, muted: bool| Arc::new(Track { clips, muted, ..Default::default() });
+        let mut q = Sequence { rate: r, album: true, video: vec![track(vec![clip(12, 0), clip(13, 1), clip(14, 3)], false)], ..Default::default() };
+        let at = |q: &Sequence, f: i64| photo_at(q, r.from_frame(f));
+        assert_eq!([0, 1, 2, 3, 4].map(|f| at(&q, f)), [Some(12), Some(13), None, Some(14), None]);
+        assert_ne!(at(&q, 0), at(&q, 1));
+        // what lies above wins; a track that is off does not
+        q.video.push(track(vec![clip(20, 1)], true));
+        assert_eq!(at(&q, 1), Some(13));
+        q.video.push(track(vec![clip(21, 1)], false));
+        assert_eq!((at(&q, 0), at(&q, 1)), (Some(12), Some(21)));
+    }
     /// What is wanted anew takes the place of what was wanted before, all of it is read, and in its order.
     #[test]
     fn the_last_list_is_read() {
@@ -615,7 +640,10 @@ mod tests {
         })
     }
     /// It ends within `LONG`: threads that wait for one another for ever are an error here, and hold nobody up.
+    /// (one at a time: what is counted of them, `most_at_once`, is counted for the whole program)
     fn ends(f: impl FnOnce() + Send + 'static) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));

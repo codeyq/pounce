@@ -97,7 +97,7 @@ impl Gizmos {
             let pid = ui.id_of("center");
             let r = self.handle(ui, pid, "center", tr("ui.position").text, HandleKind::Cross, c, 0.0, live == Some(OscPart::Anchor));
             parts.push((OscPart::Anchor, r));
-            out.typed = parts.iter().find(|(p, r)| *p != OscPart::Body && r.double_clicked).map(|(p, _)| *p);
+            out.back = parts.iter().find(|(p, r)| *p != OscPart::Body && r.double_clicked).map(|(p, _)| *p);
             out.busy = parts.iter().any(|(_, r)| r.hovered || r.held);
             out.edit = drive(
                 ui,

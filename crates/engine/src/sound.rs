@@ -530,7 +530,8 @@ impl MasterClock for Clock {
     fn project_changed(&self, p: &ProjectRef) {
         let Some(pl) = self.mine() else { return };
         let id = self.st.lock().seq;
-        if let Some(s) = p.seq(id) {
+        // (what plays is read: one of that number that is not is of another film)
+        if let Some(s) = p.sequences.read_get(&id) {
             pl.set_project(p, s)
         }
     }
@@ -615,7 +616,8 @@ mod tests {
             }
             let st = e.exporter.wait(id, Duration::from_secs(10)).unwrap();
             assert_eq!(st.state, JobState::Cancelled, "{name} {lufs:?}: {}", st.error);
-            assert!(t.elapsed() < Duration::from_secs(1), "{name} {lufs:?}: {:?}", t.elapsed());
+            // (one that waited for the sound would end after its 20 s; threads of a busy Mac may take a second to have their turn)
+            assert!(t.elapsed() < Duration::from_secs(5), "{name} {lufs:?}: {:?}", t.elapsed());
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

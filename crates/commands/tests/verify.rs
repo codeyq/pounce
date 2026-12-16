@@ -1,6 +1,8 @@
 //! out-verify: a finished file is decoded again and compared with what it was to be. The file as it should be passes; each injected fault is detected, by the
 //! check that is about it.
 mod films;
+#[path = "common/waits.rs"]
+mod waits;
 use films::*;
 use pn_base::{FrameRate, Time};
 use pn_commands::{App, Ctx};
@@ -574,7 +576,7 @@ fn what_is_rendered_passes() {
             s[x] = v.clone()
         }
         let o = k.run("render", json!({"op": "add", "path": k.path(n), "settings": s}));
-        let w = k.run("job", json!({"op": "wait", "job": o["job"], "timeout": 60}));
+        let w = waits::over(&k.app, &o["job"]);
         assert_eq!(w["state"], "done", "{n}: {w}");
         (k.path(n), o["job"].clone())
     };
@@ -827,7 +829,7 @@ fn as_written(k: &Kit, n: &str, set: &Value) -> PathBuf {
     s["kind"] = json!("image_sequence");
     s["image_format"] = json!("png8");
     let j = k.run("render", json!({"op": "add", "path": d.join("f.png"), "settings": s, "from": "2s", "to": "3s", "start": true}))["job"].clone();
-    let o = k.run("job", json!({"op": "wait", "job": j, "timeout": 120}));
+    let o = waits::over(&k.app, &j);
     assert_eq!(o["state"], "done", "{n}: {o}");
     let f = k.path(&format!("{n}.mov"));
     let list = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).count();

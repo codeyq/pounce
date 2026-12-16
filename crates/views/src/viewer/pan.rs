@@ -63,6 +63,15 @@ impl Pan {
             let tl = g.map.to_screen(boxes[k].corner(0));
             ui.draw.text(tl.x + 6.0, tl.y + 16.0 + 14.0 * k as f32, names[k], T11.weight(600), ui.theme.sel_edge);
             busy |= o.busy;
+            // a double-click on a handle puts that part back: the whole picture (G-31)
+            if o.back.is_some() {
+                let whole = json!({"zoom": 1.0, "cx": 0.5, "cy": 0.5});
+                let other = part(&geom(&now[1 - k]), q);
+                let (x, y) = if k == 0 { (whole, other) } else { (other, whole) };
+                let label = format!("{} · {} · {}", tr("menu.pan").text, names[k], crate::objects::clip_name(&c));
+                s.set(ui, EditPhase::Once, &label, "pan_zoom", json!({"op": "set", "clips": [format!("clip:{id}")], "start": x, "end": y}));
+                continue;
+            }
             let Some(e) = &o.edit else { continue };
             if e.phase.starts() {
                 self.from = Some(now);

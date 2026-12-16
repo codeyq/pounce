@@ -157,11 +157,15 @@ fn pause_stops_and_goes_on() {
     let files = || std::fs::read_dir(&d).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().ends_with(".png")).count();
     let id = e.exporter.add(0, d.join("f.png").to_str().unwrap(), pictures(12), None).unwrap();
     let until = |what: &str, f: &dyn Fn(&JobStatus) -> bool| {
-        let t = Instant::now();
+        // (what fails is standing still, not being slow on a busy Mac: a minute without a new frame)
+        let (mut t, mut done) = (Instant::now(), None);
         loop {
             let st = e.exporter.status(id).unwrap();
             if f(&st) {
                 return st;
+            }
+            if done != Some(st.frames_done) {
+                (t, done) = (Instant::now(), Some(st.frames_done))
             }
             assert!(t.elapsed() < Duration::from_secs(60) && st.state != JobState::Failed, "{what}: {:?} {} of {} {}", st.state, st.frames_done, st.frames_total, st.error);
             std::thread::sleep(Duration::from_millis(1));

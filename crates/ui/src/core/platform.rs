@@ -389,6 +389,11 @@ pub struct HeadlessWindow {
     pub close: bool,
 }
 impl Platform for HeadlessPlatform {
+    /// No network in a test: none comes, and that it was asked is logged.
+    fn map(&mut self, a: MapAsk) -> Ticket<Result<MapPicture, String>> {
+        self.log.push(format!("map {:?}", a.of));
+        Ticket::ready(Err(String::new()))
+    }
     fn clipboard_text(&mut self) -> Option<String> {
         self.text.clone()
     }

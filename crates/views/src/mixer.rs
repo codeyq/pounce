@@ -291,6 +291,8 @@ impl Mixer {
         for e in fev {
             match e {
                 ItemEvent::Verb(v) => crate::verbs::answered(s, ui, &v, |s, ui| self.fx_verb(s, ui, &v)),
+                // its first parameter, as in the graph and the Inspector (GT-1); Return does the same: an effect has no name to type
+                ItemEvent::Open(o) | ItemEvent::Rename(o) => crate::verbs::object::open_object(s, ui, &o),
                 ItemEvent::Menu(Some(o), _) => {
                     self.menu_of = Some(o);
                     ui.open_context_menu(fmenu);
@@ -319,10 +321,14 @@ impl Mixer {
                         s.sub.clear();
                     }
                 }
-                ItemEvent::Rename(Obj::Track(id)) | ItemEvent::Open(Obj::Track(id)) => self.begin_rename(s, id),
-                ItemEvent::Rename(Obj::Bus(id)) | ItemEvent::Open(Obj::Bus(id)) if id != 0 => self.begin_rename(s, id),
+                // Enter names it (G-27); a double-click opens it and never renames (G-18): a track its lanes, as in the timeline, a bus its strip
+                // in the Inspector with its volume chosen (GT-1)
+                ItemEvent::Rename(Obj::Track(id)) => self.begin_rename(s, id),
+                ItemEvent::Open(o @ Obj::Track(_)) => crate::verbs::object::open_object(s, ui, &o),
+                ItemEvent::Rename(Obj::Bus(id)) if id != 0 => self.begin_rename(s, id),
+                ItemEvent::Open(Obj::Bus(id)) => ui.choose_subject(&format!("{}.volume", audio::strip_addr(s, id))),
                 // the main output has no name to type: its volume
-                ItemEvent::Rename(Obj::Bus(0)) | ItemEvent::Open(Obj::Bus(0)) => self.strip_verb(s, ui, "object.edit"),
+                ItemEvent::Rename(Obj::Bus(0)) => self.strip_verb(s, ui, "object.edit"),
                 ItemEvent::Verb(v) => crate::verbs::answered(s, ui, &v, |s, ui| self.strip_verb(s, ui, &v)),
                 ItemEvent::Menu(Some(o), _) => {
                     self.menu_of = Some(o);
@@ -484,7 +490,7 @@ impl Mixer {
                 s.run(ui, "fx", json!({"op": "copy", "fxs": fxs, "target": target}));
             }
             "object.open" | "object.edit" => {
-                ui.set_subject(&fxs[0]);
+                crate::verbs::object::open_object(s, ui, &Obj::Fx(0, *first));
             }
             "object.address" => ui.plat.set_clipboard_text(&fxs.join(" ")),
             _ => {

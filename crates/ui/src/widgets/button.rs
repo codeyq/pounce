@@ -127,7 +127,7 @@ impl<'a> Button<'a> {
                 icon = def.map_or("", |d| d.icon);
             }
             a.reason = a.reason.or(reason.as_deref());
-            a.shortcut = a.shortcut.or(ui.cmds.shortcut(c));
+            a.shortcut = a.shortcut.or(ui.cmds.shortcut(c)).filter(|s| ui.cmds.free(*s));
             a.command = c;
             if a.tip.is_empty() {
                 a.tip = desc;
@@ -298,7 +298,7 @@ impl<'a> IconButton<'a> {
                 icon = def.map_or("", |d| d.icon);
             }
             a.reason = a.reason.or(reason.as_deref());
-            a.shortcut = a.shortcut.or(ui.cmds.shortcut(c));
+            a.shortcut = a.shortcut.or(ui.cmds.shortcut(c)).filter(|s| ui.cmds.free(*s));
             a.command = c;
             if a.tip.is_empty() {
                 a.tip = desc;

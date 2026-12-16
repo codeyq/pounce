@@ -39,6 +39,7 @@ pub const CHOICES: &[Entry] = &[
     ("harmony.octave_up", "Octave above", "高八度"),
     ("harmony.third_down", "Third below", "低三度"),
     ("harmony.octave_down", "Octave below", "低八度"),
+    ("harmony.fifth_down", "Fifth below", "低五度"),
     // what a render of a timeline of both eyes writes into a picture
     ("eyes.shown", "The eye that is shown", "显示的那只眼"),
     ("eyes.side_by_side", "Both eyes side by side", "双眼并排"),
@@ -512,6 +513,8 @@ pub const CHOICES: &[Entry] = &[
     ("raw_gamut.ap0", "ACES AP0", "ACES AP0 色域"),
     ("raw_demosaic.fast", "Fast", "快速"),
     ("raw_demosaic.fine", "Fine", "精细"),
+    ("raw_processor.pounce", "Pounce", "Pounce"),
+    ("raw_processor.system", "RAW processor of macOS", "macOS 的 RAW 处理器"),
     ("parallel.4", "4", "4"),
     ("buses", "Buses", "总线"),
     ("main_and_buses", "Mix and buses", "混音与总线"),

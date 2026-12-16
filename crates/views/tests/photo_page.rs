@@ -156,7 +156,7 @@ fn the_menu_of_a_photo_says_what_it_takes_back() {
     });
     assert_eq!(title.as_deref().map(str::trim), Some("Photo 0.png"));
     r.run("click photo.tabs/photo.light");
-    r.run("dblclick inspector/photo/exposure/value\nkey cmd+a\ntype 1\nkey enter");
+    r.run("click inspector/photo/exposure/value\nkey cmd+a\ntype 1\nkey enter");
     let first = r.sh.s.target_node().unwrap().1;
     assert_eq!(r.exposure(first), 1.0);
     r.look(0);
@@ -215,12 +215,12 @@ fn an_upright_photo_says_how_many_stars_it_has() {
 fn only_what_was_moved_is_marked() {
     let mut r = Rig::new("sharp", 1728.0, 1117.0);
     r.run("click photo.tabs/photo.detail");
-    r.run("dblclick inspector/photo/sharpening/value\nkey cmd+a\ntype 56\nkey enter");
+    r.run("click inspector/photo/sharpening/value\nkey cmd+a\ntype 56\nkey enter");
     let marked = |r: &Rig, k: &str| r.rect(&format!("inspector/photo/{k}/modified")).is_some();
     r.at("inspector/photo/sharpening_radius/value");
     assert!(marked(&r, "sharpening"), "{}", r.h.dump());
     assert!(!marked(&r, "sharpening_radius") && !marked(&r, "sharpening_masking"), "{}", r.h.dump());
-    r.run("dblclick inspector/photo/sharpening_masking/value\nkey cmd+a\ntype 50\nkey enter");
+    r.run("click inspector/photo/sharpening_masking/value\nkey cmd+a\ntype 50\nkey enter");
     assert!(marked(&r, "sharpening_masking"), "{}", r.h.dump());
     // what is found is said as what is done
     r.run("click photo.tabs/photo.repair");

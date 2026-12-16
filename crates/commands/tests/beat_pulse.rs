@@ -46,11 +46,11 @@ fn pictures_pulse_with_the_music() {
     assert_eq!((x.start, x.dur), (y.start, y.dur));
     k.ok("history", json!({"op": "undo"}));
     assert_eq!(k.p().active().unwrap().video, was.active().unwrap().video);
-    // a shake moves it and brings it back; it is a little closer all the time
+    // a shake moves it and brings it back; it is a little closer all the time: by twice the shake (2 % of the width) of the height, the shorter side
     k.ok("pan_zoom", json!({"op": "beats", "clips": [c[1]], "kind": "shake"}));
     let p = k.p();
     let x = p.active().unwrap().clip(id(&c[1])).unwrap();
-    assert!((zoom(x, x.start.secs() + 0.1) - 1.04).abs() < 1e-3);
+    assert!((zoom(x, x.start.secs() + 0.1) - (1.0 + 2.0 * 6.4 / 180.0)).abs() < 1e-3, "{}", zoom(x, x.start.secs() + 0.1));
     let keys: Vec<Keyframe> = x.video.keys("position").map(|k| k.to_vec()).unwrap_or_default();
     let moved = keys.iter().filter(|k| k.v[0].hypot(k.v[1]) > 5.0).count();
     assert!(moved >= 4, "{keys:?}");

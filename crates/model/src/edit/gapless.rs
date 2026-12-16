@@ -64,12 +64,13 @@ pub fn whole<R>(p: &mut Project, f: impl FnOnce(&mut Project) -> Result<R>) -> R
             TOLD.with(|t| *t.borrow_mut() = None)
         }
     }
-    let before: Vec<SequenceRef> = p.sequences.values().filter(|s| s.gapless).cloned().collect();
+    let before: Vec<SequenceRef> = p.sequences.having(&["\"gapless\": true"]).filter(|s| s.gapless).cloned().collect();
     if before.is_empty() || TOLD.with(|t| t.borrow().is_some()) {
         return f(p);
     }
     TOLD.with(|t| *t.borrow_mut() = Some(Told::default()));
     let _over = Over;
+    let lengths = shown(p);
     let r = f(p)?;
     let told = TOLD.with(|t| t.borrow_mut().take()).unwrap_or_default();
     // (what is done to settle them tells nobody)
@@ -84,7 +85,101 @@ pub fn whole<R>(p: &mut Project, f: impl FnOnce(&mut Project) -> Result<R>) -> R
         );
         step(p, was.id, true, Some(&was), |e| settle(e, &was, &told))?;
     }
+    end_with_what_they_show(p, &lengths, true)?;
     Ok(r)
+}
+/// The timelines that clips of primary storylines show.
+fn storylines_show(p: &Project) -> HashSet<Id> {
+    let storylines = p.sequences.values().filter(|s| s.gapless).filter_map(|s| s.video.first());
+    storylines.flat_map(|t| &t.clips).filter(|c| c.is_nested()).map(|c| c.sequence).collect()
+}
+/// How far those reach in `p` (`nested::reach`: through what they show in turn).
+fn shown(p: &Project) -> HashMap<Id, Time> {
+    reached(p, storylines_show(p))
+}
+fn reached(p: &Project, ids: HashSet<Id>) -> HashMap<Id, Time> {
+    let mut known = HashMap::new();
+    ids.into_iter().filter(|id| p.seq(*id).is_some()).map(|id| (id, crate::nested::reach(p, id, &mut known))).collect()
+}
+/// What a join brings, as an edit by one hand: clips of primary storylines that show a timeline which reaches less far now than in `base` end with what
+/// they show, and what follows closes up. What moved, in words.
+pub(crate) fn joined(p: &mut Project, base: &Project) -> Vec<String> {
+    if !p.sequences.having(&["\"gapless\": true"]).any(|s| s.gapless) {
+        return vec![];
+    }
+    let was = reached(base, storylines_show(p));
+    end_with_what_they_show(p, &was, false).unwrap_or_default()
+}
+/// Clips of a primary storyline, and what is linked to them, that show a timeline which reaches less far now than it did (`was`, `nested::reach`) end
+/// with the last frame that shows something of it, at whatever speed, with a ramp or backwards; at both ends: behind that they would be black (silent)
+/// in a film without gaps. What follows closes up. One of which nothing would be left stays, and so do clips that are linked to one on a locked track
+/// (both are said to be black where they are). `strict`: an edit that cannot be settled so stops the edit; else (a join) that timeline stays as it is.
+/// What moved, in words.
+fn end_with_what_they_show(p: &mut Project, was: &HashMap<Id, Time>, strict: bool) -> Result<Vec<String>> {
+    let mut told = vec![];
+    {
+        let mut known = HashMap::new();
+        if !was.iter().any(|(id, w)| p.seq(*id).is_some() && crate::nested::reach(p, *id, &mut known) < *w) {
+            return Ok(told);
+        }
+    }
+    // (a timeline that becomes shorter so may be shown by another one in turn)
+    for _ in 0..MAX_NESTING {
+        let mut any = false;
+        let ids: Vec<Id> = p.sequences.values().filter(|s| s.gapless).map(|s| s.id).collect();
+        for id in ids {
+            let s = p.seq(id).context("timeline")?.clone();
+            let main = primary(&s);
+            let mut known = HashMap::new();
+            // (how much of its head and of its tail shows nothing now)
+            let mut short = |c: &Clip| -> Option<(Time, Time)> {
+                let w = *was.get(&c.sequence).filter(|_| c.is_nested())?;
+                let now = crate::nested::reach(p, c.sequence, &mut known);
+                if now >= w {
+                    return None;
+                }
+                let (first, last) = crate::nested::frames_before(c, s.rate, now)?;
+                let head = (s.rate.from_frame(first) - c.start).max(Time::ZERO);
+                let tail = (c.end() - s.rate.from_frame(last + 1)).max(Time::ZERO);
+                (head.0 > 0 || tail.0 > 0).then_some((head, tail))
+            };
+            let all: Vec<(&TrackRef, &ClipRef)> = s.tracks().flat_map(|t| t.clips.iter().map(move |c| (t, c))).filter(|(_, c)| main.contains(&c.id)).collect();
+            let fixed: HashSet<Id> = all.iter().filter(|(t, c)| s.fixed(t) && c.link != 0).map(|(_, c)| c.link).collect();
+            let cut: Vec<(Id, Id, (Time, Time))> = all.iter().filter(|(t, c)| !s.fixed(t) && !fixed.contains(&c.link)).filter_map(|(_, c)| Some((c.id, c.sequence, short(c)?))).collect();
+            if cut.is_empty() {
+                continue;
+            }
+            let done = step(p, id, true, Some(&s), |e| {
+                for (clip, _, (head, tail)) in &cut {
+                    let (tr, i) = e.find(*clip)?;
+                    let src = e.src(tr, e.c(tr, i));
+                    let c = e.cm(tr, i);
+                    if tail.0 > 0 {
+                        super::primitives::trim_tail(c, Time::ZERO - *tail, &src)
+                    }
+                    if head.0 > 0 {
+                        trim_head(c, *head, &src)
+                    }
+                }
+                settle(e, &s, &Told::default())
+            });
+            match done {
+                Ok(()) => {}
+                Err(e) if strict => return Err(e),
+                Err(_) => continue,
+            }
+            let pictures: HashSet<Id> = s.video.first().map_or(HashSet::new(), |t| t.clips.iter().map(|c| c.id).collect());
+            for (clip, of, (head, tail)) in cut.iter().filter(|x| pictures.contains(&x.0)) {
+                let n = s.rate.to_frame_round(*head + *tail);
+                told.push(format!("clip:{clip} in '{}' shows timeline:{of}, which has less to show now: it ends with what it shows, {n} frames shorter, and what follows it moved up as much", s.name));
+            }
+            any = true;
+        }
+        if !any {
+            break;
+        }
+    }
+    Ok(told)
 }
 /// One step that is no part of a `whole` edit is one by itself.
 pub(crate) fn alone<R>(p: &mut Project, seq: Id, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<R> {
@@ -535,31 +630,70 @@ impl Ed<'_> {
         }
         Ok(Dropped::There(go.iter().map(|c| c.id).collect()))
     }
-    /// Clips that are put over connected ones lie beside them, on the next track with room; those that come onto the storyline cover what they cover.
+    /// Clips that are put over connected ones lie beside them, on the next track above with room on which they are seen and heard as on their own
+    /// (`room_like`); those that come onto the storyline cover what they cover.
     pub(crate) fn beside_connected(&mut self, moving: &mut [(Tr, Clip)], dt: Time) -> Result<()> {
         if !self.s.gapless || moving.iter().any(|(tr, _)| *tr == Tr(TrackKind::Video, 0)) {
             return Ok(());
         }
         let mut taken: Vec<(Tr, Time, Time)> = vec![];
-        for (tr, c) in moving.iter_mut().filter(|x| x.0.0 != TrackKind::Subtitle) {
-            let (a, b) = (c.start + dt, c.end() + dt);
-            let mut i = tr.1;
-            loop {
-                if i >= self.s.list(tr.0).len() {
-                    self.new_track(tr.0, None, "")?;
-                }
-                let on = Tr(tr.0, i);
-                let free = self.is_free(on, a, b) && taken.iter().all(|x| x.0 != on || x.2 <= a || x.1 >= b);
-                if free && !self.t(on).locked && (i == tr.1 || self.t(on).feed.layer_of == 0) {
-                    *tr = on;
-                    break;
-                }
-                i += 1
+        for j in 0..moving.len() {
+            let (tr, c) = (moving[j].0, &moving[j].1);
+            if tr.0 == TrackKind::Subtitle {
+                continue;
             }
-            taken.push((*tr, a, b))
+            let (a, b) = (c.start + dt, c.end() + dt);
+            while tr.1 >= self.s.list(tr.0).len() {
+                self.new_track(tr.0, None, "")?;
+            }
+            let room = |on: Tr| taken.iter().all(|x| x.0 != on || x.2 <= a || x.1 >= b);
+            let (on, new) = if !self.t(tr).locked && self.is_free(tr, a, b) && room(tr) { (tr, false) } else { self.room_like(tr, (a, b), true, &room)? };
+            if new {
+                // (a track that comes between moves those above it up)
+                let up = |x: &mut Tr| x.1 += usize::from(x.0 == on.0 && x.1 >= on.1);
+                moving.iter_mut().for_each(|m| up(&mut m.0));
+                taken.iter_mut().for_each(|t| up(&mut t.0));
+            }
+            moving[j].0 = on;
+            taken.push((on, a, b))
         }
         Ok(())
     }
+    /// A track for a clip that has no room on `from` over [a, b): the nearest one of its kind with room there (`up`: above it) on which it is seen and heard as on
+    /// `from` (`alike`), and of pictures one with nothing between the two at that time, so that it stays over what it lay over and under what lay over it;
+    /// else a new one like `from` just above it (true). `room`: what else is taken.
+    fn room_like(&mut self, from: Tr, (a, b): (Time, Time), up: bool, room: &dyn Fn(Tr) -> bool) -> Result<(Tr, bool)> {
+        let (kind, i) = (from.0, from.1);
+        let me = self.s.list(kind)[i].clone();
+        let open = |k: usize| self.is_free(Tr(kind, k), a, b) && room(Tr(kind, k));
+        let fits = |k: &usize| *k != i && (!up || *k > i) && !self.t(Tr(kind, *k)).locked && open(*k) && alike(&me, self.t(Tr(kind, *k)));
+        let between = |k: &usize| kind != TrackKind::Video || ((*k).min(i) + 1..(*k).max(i)).all(open);
+        let near = (usize::from(kind == TrackKind::Video)..self.s.list(kind).len()).filter(fits).filter(between).min_by_key(|k| (k.abs_diff(i), *k < i));
+        if let Some(k) = near {
+            return Ok((Tr(kind, k), false));
+        }
+        let to = self.new_track(kind, Some(i + 1), "")?;
+        let (mut fx, mut afx, mut feed) = (me.fx.clone(), me.afx.clone(), me.feed.clone());
+        fx.iter_mut().chain(&mut afx).for_each(|e| super::primitives::fresh_fx(self.p, e));
+        feed.sends.iter_mut().for_each(|s| s.id = self.p.new_id());
+        let t = self.tm(to);
+        (t.muted, t.solo, t.audio, t.fx, t.afx, t.feed, t.folder, t.sync_lock) = (me.muted, me.solo, me.audio.clone(), fx, afx, feed, me.folder, me.sync_lock);
+        Ok((to, true))
+    }
+}
+/// Two tracks do the same to what lies on them, as it is seen and heard: hidden or muted, solo, and of pictures their effects, of sound their levels, effects and
+/// where it goes (the numbers of effects and sends aside).
+fn alike(a: &Track, b: &Track) -> bool {
+    let fx = |v: &[Effect]| -> Vec<Effect> {
+        let shape = |m: &Arc<crate::vector::VShape>| Arc::new(crate::vector::VShape { id: 0, ..(**m).clone() });
+        v.iter().map(|e| Effect { id: 0, masks: e.masks.iter().map(shape).collect(), ..e.clone() }).collect()
+    };
+    let feed = |f: &crate::mixing::Feed| crate::mixing::Feed { sends: f.sends.iter().map(|s| crate::mixing::SendTo { id: 0, ..s.clone() }).collect(), ..f.clone() };
+    (a.kind, a.muted, a.solo) == (b.kind, b.muted, b.solo)
+        && match a.kind {
+            TrackKind::Video => fx(&a.fx) == fx(&b.fx),
+            _ => a.audio == b.audio && fx(&a.afx) == fx(&b.afx) && feed(&a.feed) == feed(&b.feed),
+        }
 }
 /// Clips where they go. What would begin before the timeline begins with it.
 fn lay(e: &mut Ed, to: &HashMap<Id, Time>) -> Result<()> {
@@ -620,8 +754,9 @@ fn connect_to(s: &mut Sequence, main: &HashSet<Id>, hangs: &HashMap<Id, Id>) {
         }
     }
 }
-/// Clips that cover others on a track go to the nearest track of their kind where there is room, a new one when there is none: of two, one that is
-/// connected before one that belongs to the storyline, one that moved before one that did not, else the later one; never one of the storyline itself.
+/// Clips that cover others on a track go to the nearest track of their kind where there is room and on which they are seen and heard as before, a new one
+/// like theirs when there is none (`room_like`): of two, one that is connected before one that belongs to the storyline, one that moved before one that did
+/// not, else the later one; never one of the storyline itself.
 fn clear_collisions(e: &mut Ed, main: &HashSet<Id>, moved: &dyn Fn(&Clip) -> bool) -> Result<()> {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let first = usize::from(kind == TrackKind::Video);
@@ -636,12 +771,7 @@ fn clear_collisions(e: &mut Ed, main: &HashSet<Id>, moved: &dyn Fn(&Clip) -> boo
             let goes = |c: &Clip| (!main.contains(&c.id), moved(c));
             let c = if goes(&w[0]) > goes(&w[1]) { w[0].clone() } else { w[1].clone() };
             e.tm(Tr(kind, i)).clips.retain(|x| x.id != c.id);
-            let free = |k: &usize| *k != i && !e.s.list(kind)[*k].locked && e.s.list(kind)[*k].feed.layer_of == 0 && e.is_free(Tr(kind, *k), c.start, c.end());
-            let near = (first..e.s.list(kind).len()).filter(free).min_by_key(|k| (k.abs_diff(i), *k < i));
-            let to = match near {
-                Some(k) => Tr(kind, k),
-                None => e.new_track(kind, None, "")?,
-            };
+            let (to, _) = e.room_like(Tr(kind, i), (c.start, c.end()), false, &|_| true)?;
             e.put_ref(to, c);
         }
     }

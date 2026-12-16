@@ -329,6 +329,19 @@ fn fitted(s: &str, face: &Face, w: f32) -> String {
     }
     cut(lo)
 }
+/// How long the pictures of a sheet are waited for, all together, where they come late: clients give up on a call after a minute.
+const IN_TIME: std::time::Duration = std::time::Duration::from_secs(45);
+/// A picture, asked for again as long as it is late and there is time; one that stays late is a field that says so.
+fn in_time(until: std::time::Instant, cancelled: &dyn Fn() -> bool, make: &mut dyn FnMut() -> Result<Pic>) -> Result<Pic> {
+    let mut pic = make()?;
+    while pic.late() && std::time::Instant::now() < until && !cancelled() {
+        pic = make()?
+    }
+    if pic.late() {
+        pic.stood_for()
+    }
+    Ok(pic)
+}
 /// The label of a tile: the number and the time strong, the name after them.
 fn caption(label: &[String; 2], why: Option<&str>, w: u32, h: u32) -> Img {
     let size = h as f32 * 0.6;
@@ -415,9 +428,13 @@ fn pixels(mut i: Img, profiles: &mut std::collections::HashMap<String, Option<Ar
     let rgb: Vec<u8> = i.px.iter().flat_map(|p| [p[0], p[1], p[2]]).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
     (pdf::Pixels { width: i.w, height: i.h, zlib: Arc::new(pn_media::zlib(&rgb)), profile, inks: 0 }, changed)
 }
+/// A file of floating numbers, which holds codes beyond those of a log's signal.
+pub(super) fn exr(path: Option<&str>) -> bool {
+    path.is_some_and(|p| file_format(std::path::Path::new(p)) == ImageFormat::Exr)
+}
 fn opts(a: &Args, w: u32, h: u32) -> RenderOpts {
     // the same picture whether it stands alone or on a sheet
-    RenderOpts { exact: true, ..view::opts(a, w, h) }
+    RenderOpts { exact: true, beyond: exr(a.str("path")), ..view::opts(a, w, h) }
 }
 /// Where the pages of a PDF are going: the sheet so far.
 struct Pages {
@@ -573,15 +590,18 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
     let (cell, strip) = (lay.cell, lay.strip);
     let (sw, sh) = lay.size(n);
     ensure!(paged || (sw <= 16384 && sh <= 16384), "{sw}x{sh} is too large a picture: fewer tiles, or less width");
-    let mut pages = paged.then(|| Pages { sheet: pdf::Sheet { cols, ..Default::default() }, profiles: Default::default(), changed: false });
+    let language = a.str("language").unwrap_or_default().into();
+    let mut pages = paged.then(|| Pages { sheet: pdf::Sheet { cols, language, ..Default::default() }, profiles: Default::default(), changed: false });
     let mut sheet: Option<Img> = None;
     let (mut info, mut warnings): (Vec<Value>, Vec<String>) = (vec![], vec![]);
     // 8 bits are rounded with noise: each tile with its own, or it would not be the single frame
     let eight = path.as_ref().is_none_or(|p| file_format(p) == ImageFormat::Jpeg) || paged;
+    // a picture that is late is asked for again while the call has time
+    let until = std::time::Instant::now() + IN_TIME;
     for (i, (shot, mut about)) in list.into_iter().enumerate() {
         ensure!(!(ctx.cancelled)(), "cancelled");
         (ctx.progress)(i as f64 / n as f64, "rendering");
-        let mut pic = match &shot.frame {
+        let mut pic = in_time(until, ctx.cancelled, &mut || Ok(match &shot.frame {
             Frame::At { t, before: true, .. } if without.is_some() => {
                 let (p, s) = without.as_ref().context("node")?;
                 Pic::of(app, p, s, *t, &opts(a, cell.0, cell.1))?
@@ -599,7 +619,7 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
                 let (w, h) = if n == 1 { cell } else { whole_in(cell, shape(&shot.frame)) };
                 Pic::of_media(app, m, *t, &opts(a, w, h))?
             }
-        };
+        }))?;
         warnings.append(&mut pic.warnings);
         warnings.extend(pic.whole().err().map(|e| e.to_string()));
         if path.is_some() {
@@ -645,7 +665,7 @@ fn tiles(app: &App, ctx: &Ctx, a: &Args, path: Option<std::path::PathBuf>) -> Re
             let (picture, changed) = pixels(pic.image, &mut p.profiles);
             p.changed |= changed;
             let below = below.map(|b| pixels(b, &mut p.profiles).0);
-            p.sheet.tiles.push(pdf::Tile { picture, label, below });
+            p.sheet.tiles.push(pdf::Tile { picture, label, below, alone: false });
             continue;
         }
         let id = pic.image.color_space.clone();
@@ -767,6 +787,37 @@ mod tests {
                 assert!(w == 2 || whole_in((w, u32::MAX), shape) == (w, h), "{cell:?} {shape}");
             }
         }
+    }
+    /// A tile whose media come late is asked for again while the call has time, and the picture that came is shown; one that never comes is a field with
+    /// words, not black passed off as the picture (feedback of a film edited over MCP: "no picture: late" under a black tile).
+    #[test]
+    fn a_late_tile_is_waited_for_or_says_so() {
+        let mut asked = 0;
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let pic = in_time(later, &|| false, &mut || {
+            asked += 1;
+            Ok(if asked < 3 { Pic::plain(64, 36, 0.0, Some("late")) } else { Pic::plain(64, 36, 0.5, None) })
+        })
+        .unwrap();
+        assert_eq!((asked, pic.late(), pic.image.px[0][0]), (3, false, 0.5), "the picture that came at last is shown");
+        // no time left: one look, and a field that says it
+        let (mut asked, now) = (0, std::time::Instant::now());
+        let pic = in_time(now, &|| false, &mut || {
+            asked += 1;
+            Ok(Pic::plain(64, 36, 0.0, Some("late")))
+        })
+        .unwrap();
+        let light: Vec<f32> = pic.image.px.iter().map(|p| p[0] + p[1] + p[2]).collect();
+        let (dark, most) = (light.iter().filter(|v| **v < 0.02).count(), light.iter().cloned().fold(0.0, f32::max));
+        assert!(asked == 1 && pic.late() && dark < light.len() / 20 && most > 1.5, "a field with words stands there: {asked}, {dark} of {} black, brightest {most}", light.len());
+        // what is missing is not waited for: it is not there however long one waits
+        let mut asked = 0;
+        in_time(later, &|| false, &mut || {
+            asked += 1;
+            Ok(Pic::plain(64, 36, 0.0, Some("missing")))
+        })
+        .unwrap();
+        assert_eq!(asked, 1);
     }
     #[test]
     fn rows_and_columns() {

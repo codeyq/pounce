@@ -228,7 +228,7 @@ fn how(plan: &Plan, l: &Layer, p: &Prepared) -> Option<How> {
     let orient = layer::orientation_of(l, p);
     let steady = crate::steady::of(plan, l, p).and_then(|s| s.ok()).filter(|s| !s.rows.is_empty());
     let moving = layer::moves(plan, l, p, ow, oh);
-    let bent = l.clip.video.f(s, cv::DISTORT, lt) != 0.0 || steady.is_some() || moving || geo.persp;
+    let bent = !pn_vision::lens::Model::of_clip(&l.clip, lt).is_none() || steady.is_some() || moving || geo.persp;
     // source pixels per output pixel of each axis of the source
     let shown = if orient & 1 == 1 { [geo.size.1, geo.size.0] } else { [geo.size.0, geo.size.1] };
     let (zoom, uneven) = steady.map_or((1.0, false), |s| (s.rate, s.persp));

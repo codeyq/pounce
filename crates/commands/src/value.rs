@@ -65,7 +65,16 @@ pub(crate) fn warn(s: String) {
     })
 }
 pub(crate) fn take_warnings() -> Vec<String> {
+    // (letters that a PDF of this call left out, as no font of this Mac has them)
+    let left = pn_interchange::report::unprintable();
+    if !left.is_empty() {
+        warn(left_out(&left))
+    }
     WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
+}
+/// What is said of letters that are not on the paper.
+pub(crate) fn left_out(letters: &[char]) -> String {
+    format!("no font of this Mac has {}: left out of the PDF", letters.iter().map(|c| format!("'{c}' (U+{:04X})", *c as u32)).collect::<Vec<_>>().join(", "))
 }
 /// What `f` tells about the values it was given: ranges and warnings.
 pub fn told<T>(f: impl FnOnce() -> T) -> (T, Vec<Value>) {

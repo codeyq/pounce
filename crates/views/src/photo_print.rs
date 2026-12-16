@@ -2,7 +2,7 @@
 use crate::photo_out::{choice, line, meant};
 use crate::session::Session;
 use pn_base::Id as Num;
-use pn_commands::tools::photo_print::{PAPERS, placed};
+use pn_commands::tools::photo_print::{PAPERS, book_pages, placed};
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
 use serde_json::{Map, Value, json};
@@ -13,6 +13,7 @@ pub const STRINGS: &[Entry] = &[
     ("print.on", "On a page", "每页"),
     ("print.one", "One photo", "一张照片"),
     ("print.sheet", "Contact sheet", "联系表"),
+    ("print.book", "Book", "画册"),
     ("print.columns", "Columns", "列"),
     ("print.rows", "Rows", "行"),
     ("print.names", "Names", "文件名"),
@@ -25,12 +26,16 @@ pub const STRINGS: &[Entry] = &[
     ("print.pdf", "Save PDF…", "存储 PDF…"),
     ("print.go", "Print…", "打印…"),
     ("print.person", "the person at this Mac prints, not an agent's gestures: photo(op=print) writes a PDF", "打印由本机用户进行，不由智能体的操作进行：photo(op=print) 可写出 PDF"),
+    ("print.title", "Title", "标题"),
+    ("print.left_out", "Not on the paper, as no font of this Mac has them: {letters}", "本机没有字体含有这些字符，未印到纸上：{letters}"),
 ];
 const KEPT: &str = "photo.print";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
     sheet: bool,
+    /// Pages of a book: then not a sheet.
+    book: bool,
     columns: u32,
     rows: u32,
     names: bool,
@@ -43,18 +48,24 @@ impl Settings {
     fn of(v: &Value) -> Settings {
         let n = |k: &str, d: u64| v[k].as_u64().unwrap_or(d) as u32;
         let t = |k: &str, d: &str| v[k].as_str().unwrap_or(d).to_string();
-        Settings { sheet: v["sheet"] == true, columns: n("columns", 4).clamp(1, 20), rows: n("rows", 5).clamp(1, 30), names: v["names"] != false, paper: t("paper", "a4"), margin: v["margin"].as_f64().unwrap_or(10.0) as f32, profile: t("profile", ""), all: false }
+        Settings { sheet: v["sheet"] == true && v["book"] != true, book: v["book"] == true, columns: n("columns", 4).clamp(1, 20), rows: n("rows", 5).clamp(1, 30), names: v["names"] != false, paper: t("paper", "a4"), margin: v["margin"].as_f64().unwrap_or(10.0) as f32, profile: t("profile", ""), all: false }
     }
     fn kept(&self) -> String {
-        json!({"sheet": self.sheet, "columns": self.columns, "rows": self.rows, "names": self.names, "paper": self.paper, "margin": self.margin, "profile": self.profile}).to_string()
+        json!({"sheet": self.sheet, "book": self.book, "columns": self.columns, "rows": self.rows, "names": self.names, "paper": self.paper, "margin": self.margin, "profile": self.profile}).to_string()
     }
     /// Photos beside and below each other.
     fn grid(&self) -> (u32, u32) {
         if self.sheet { (self.columns, self.rows) } else { (1, 1) }
     }
-    fn call(&self, ids: &[String], path: &Path) -> Map<String, Value> {
+    /// `title`: of a book.
+    fn call(&self, ids: &[String], path: &Path, title: &str) -> Map<String, Value> {
         let (c, r) = self.grid();
-        let mut a = json!({"op": "print", "ids": ids, "path": path, "paper": self.paper, "margin": self.margin, "columns": c, "rows": r, "names": self.sheet && self.names, "overwrite": true});
+        // (Han characters in the forms of the language of the window)
+        let language = pn_ui::i18n::lang().code();
+        let mut a = json!({"op": "print", "ids": ids, "path": path, "paper": self.paper, "margin": self.margin, "columns": c, "rows": r, "names": self.sheet && self.names, "language": language, "overwrite": true});
+        if self.book {
+            a = json!({"op": "print", "ids": ids, "path": path, "paper": self.paper, "margin": self.margin, "book": true, "title": title, "language": language, "overwrite": true})
+        }
         if !self.profile.is_empty() {
             a["profile"] = json!(self.profile)
         }
@@ -69,6 +80,8 @@ struct State {
     save: Option<(Ticket<Option<PathBuf>>, Num)>,
     /// What is ready for the printer.
     done: Arc<Mutex<Option<PathBuf>>>,
+    /// The title of a book that was typed, and of which album; none: the name of what is shown.
+    title: (Num, String),
 }
 fn id() -> Id {
     Id::new(KEPT)
@@ -98,7 +111,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, album: Num, owner: Id, at: Rect) {
     // where the PDF goes was said
     if let Some((t, q)) = st.save.take() {
         match t.poll() {
-            Some(v) => if let (Some(p), Some(x)) = (v, st.set.clone()) { write(ui, s, q, &x, &p, None) },
+            Some(v) => if let (Some(p), Some(x)) = (v, st.set.clone()) {
+                let title = title(ui, s, q, &st);
+                write(ui, s, q, &x, &p, &title, None)
+            },
             None => {
                 st.save = Some((t, q));
                 ui.repaint_after(0.1)
@@ -111,14 +127,31 @@ pub fn ui(ui: &mut Ui, s: &mut Session, album: Num, owner: Id, at: Rect) {
     }
     *ui.state::<State>(id()) = st
 }
+/// The title of a book: what was typed for this album, else the name of what is shown.
+fn title(ui: &mut Ui, s: &Session, album: Num, st: &State) -> String {
+    match &st.title {
+        (a, t) if *a == album && !t.trim().is_empty() => t.trim().to_string(),
+        _ => s.f.p.seq(album).map(|q| crate::photo_grid::shown_name(s, q, crate::photo_grid::view(ui))).unwrap_or_default(),
+    }
+}
+/// Of those chosen, those that are printed: a rejected photo is not.
+fn printed(s: &Session, ids: Vec<String>) -> Vec<String> {
+    let on = |id: &String| s.f.p.sequences.albums().find_map(|q| q.clip(pn_commands::parse_id(id)?)).is_some_and(|c| c.enabled);
+    ids.into_iter().filter(on).collect()
+}
 fn body(ui: &mut Ui, s: &mut Session, album: Num, x: &mut Settings, st: &mut State) {
     let [chosen, every] = meant(ui, s, album);
+    let chosen = printed(s, chosen);
     let n = crate::photo_out::which(ui, &mut x.all, chosen.len(), every.len());
     ui.space(6.0);
     let r = line(ui, tr("print.on").text);
-    let mut i = x.sheet as usize;
-    Segmented::new(crate::desk::cap("print.on"), &[Choice::new("one", tr("print.one").text), Choice::new("sheet", tr("print.sheet").text)]).at(r).show(ui, &mut i);
-    x.sheet = i == 1;
+    let mut i = if x.book { 2 } else { x.sheet as usize };
+    Segmented::new(crate::desk::cap("print.on"), &[Choice::new("one", tr("print.one").text), Choice::new("sheet", tr("print.sheet").text), Choice::new("book", tr("print.book").text)]).at(r).show(ui, &mut i);
+    // (a book is square, as long as nobody chose otherwise for it)
+    if i == 2 && !x.book && x.paper == "a4" {
+        x.paper = "21x21".into()
+    }
+    (x.sheet, x.book) = (i == 1, i == 2);
     if x.sheet {
         x.columns = number(ui, "columns", "print.columns", x.columns as f32, 4.0, (1.0, 20.0)) as u32;
         x.rows = number(ui, "rows", "print.rows", x.rows as f32, 5.0, (1.0, 30.0)) as u32;
@@ -131,6 +164,15 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num, x: &mut Settings, st: &mut Sta
         x.paper = p
     }
     x.margin = number(ui, "margin", "print.margin", x.margin, 10.0, (0.0, 50.0));
+    // (a book has the name of what is shown on its cover, unless another is typed)
+    if x.book {
+        if st.title.0 != album {
+            st.title = (album, String::new())
+        }
+        let shown = s.f.p.seq(album).map(|q| crate::photo_grid::shown_name(s, q, crate::photo_grid::view(ui))).unwrap_or_default();
+        let r = line(ui, tr("print.title").text);
+        TextField::new(Caption::keyed("title", tr("print.title").text)).placeholder(&shown).at(r).show(ui, &mut st.title.1);
+    }
     let printers = crate::photo_proof::printers();
     let files: Vec<String> = printers.iter().map(|p| p.1.to_string_lossy().into_owned()).collect();
     let none = tr("print.none").text;
@@ -141,8 +183,10 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num, x: &mut Settings, st: &mut Sta
     }
     ui.space(6.0);
     let (c, r) = x.grid();
-    let pages = n.div_ceil((c * r).max(1) as usize);
-    picture(ui, s, x, if x.all { &every } else { &chosen });
+    let shown = if x.all { &every } else { &chosen };
+    let pages = if x.book { book(s, shown) } else { n.div_ceil((c * r).max(1) as usize) };
+    let cover = title(ui, s, album, st);
+    picture(ui, s, x, shown, &cover);
     let t = ui.alloc_fill(20.0);
     let said = trf(if pages == 1 { "print.page" } else { "print.pages" }, &[("n", &crate::photo_grid::photos_of(n)), ("p", &pages.to_string())]);
     ui.draw.text_in(t, &said, T10, ui.theme.text_3, Align::Center);
@@ -168,18 +212,13 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num, x: &mut Settings, st: &mut Sta
             return s.toast(ui, Toast::new(ToastKind::Error, e.to_string()));
         }
         ui.close_popups();
-        write(ui, s, album, x, &to, Some(st.done.clone()))
+        write(ui, s, album, x, &to, &cover, Some(st.done.clone()))
     }
 }
 fn number(ui: &mut Ui, key: &str, name: &'static str, now: f32, usual: f32, (a, b): (f32, f32)) -> f32 {
     let r = line(ui, tr(name).text);
-    let d = ParamDesc::float(key, "").range(a, b).hard(a, b).def(usual).decimals(0).unit(if key == "margin" { "mm" } else { "" });
-    ui.param_at(r, &d, &ParamVal::scalar(now), ParamLook::Inline).into_iter().fold(now, |v, a| match a {
-        ParamAct::Set { v, .. } => v[0].round(),
-        ParamAct::Exact(v) => v as f32,
-        ParamAct::Reset => usual,
-        _ => v,
-    }).clamp(a, b)
+    let n = crate::number_field::Number::new(key, tr(name).text, (a as f64, b as f64)).usual(usual as f64).unit(if key == "margin" { "mm" } else { "" }).slider();
+    n.show(ui, r, Some(now as f64)).and_then(|x| x.v).map_or(now, |v| v as f32)
 }
 fn paper(p: &str) -> String {
     match p.split_once('x') {
@@ -189,17 +228,28 @@ fn paper(p: &str) -> String {
     }
 }
 /// The first page as it will be: where its photos are and how much stays white.
-fn picture(ui: &mut Ui, s: &Session, x: &Settings, ids: &[String]) {
+/// How many pages a book of these photos has.
+fn book(s: &Session, ids: &[String]) -> usize {
+    let of = |id: &String| {
+        let c = s.f.p.sequences.albums().find_map(|q| Some((q, q.clip(pn_commands::parse_id(id)?)?)))?;
+        let m = s.f.p.media.get(&c.1.media)?;
+        let p = pn_commands::tools::photo_part(c.0, c.1, m);
+        Some((p[2] * c.0.width as f32 / (p[3] * c.0.height as f32).max(1.0), m.rating >= 4))
+    };
+    let (shapes, alone): (Vec<f32>, Vec<bool>) = ids.iter().filter_map(of).unzip();
+    book_pages(&shapes, &alone)
+}
+fn picture(ui: &mut Ui, s: &Session, x: &Settings, ids: &[String], title: &str) {
     let area = ui.alloc_fill(132.0).inset2(0.0, 6.0);
     let of = |id: &String| {
-        let c = s.f.p.sequences.values().filter(|q| q.album).find_map(|q| Some((q, q.clip(pn_commands::parse_id(id)?)?)))?;
+        let c = s.f.p.sequences.albums().find_map(|q| Some((q, q.clip(pn_commands::parse_id(id)?)?)))?;
         let m = s.f.p.media.get(&c.1.media)?;
         Some((c.0, c.1, m, pn_commands::tools::photo_part(c.0, c.1, m)))
     };
     let (c, r) = x.grid();
     let all: Vec<_> = ids.iter().take(400).filter_map(of).collect();
     let aspects: Vec<f32> = all.iter().map(|(q, _, _, p)| p[2] * q.width as f32 / (p[3] * q.height as f32).max(1.0)).collect();
-    let Some((page, photos)) = placed(&x.paper, x.margin as f64, (c as usize, r as usize), x.sheet && x.names, &aspects) else { return };
+    let Some((page, photos)) = placed(&x.paper, x.margin as f64, (c as usize, r as usize), x.sheet && x.names, &aspects, x.book.then_some(title)) else { return };
     let k = area.h / page[1].max(page[0] * area.h as f64 / area.w as f64) as f32;
     let p = ui.draw.snap_rect(area.centered(page[0] as f32 * k, page[1] as f32 * k));
     ui.draw.rect(p, pn_ui::theme::PAPER);
@@ -220,20 +270,27 @@ fn picture(ui: &mut Ui, s: &Session, x: &Settings, ids: &[String]) {
     }
     ui.node(Id::NONE, "page", p, Role::Image, tr("print.paper").text, |_| {});
 }
-/// The PDF is made in the background; `then`: it goes to the printer.
-fn write(ui: &mut Ui, s: &mut Session, album: Num, x: &Settings, to: &Path, then: Option<Arc<Mutex<Option<PathBuf>>>>) {
+/// The PDF is made in the background; `then`: it goes to the printer. Letters that are not on the paper are said where the work is.
+fn write(ui: &mut Ui, s: &mut Session, album: Num, x: &Settings, to: &Path, title: &str, then: Option<Arc<Mutex<Option<PathBuf>>>>) {
     let [chosen, every] = meant(ui, s, album);
+    let chosen = printed(s, chosen);
     let ids = if x.all || chosen.is_empty() { every } else { chosen };
-    let (a, to) = (x.call(&ids, to), to.to_path_buf());
+    let (a, to) = (x.call(&ids, to, title), to.to_path_buf());
     let name = ui.cmds.label("photo.print").trim_end_matches('…').to_string();
+    let left_words = tr("print.left_out").text.to_string();
     let (app, here) = (s.app.clone(), s.app.here());
     s.tasks.spawn_told(&name, "export", ui.waker(), move |t| {
         let told = |f: f64, what: &str| t.progress(f as f32, what);
         let ctx = pn_commands::Ctx { progress: &told, cancelled: &|| t.cancelled(), actor: "person" };
-        app.for_project(&here, || app.call(&ctx, "photo", Value::Object(a)))?;
+        let out = app.for_project(&here, || app.call(&ctx, "photo", Value::Object(a)))?;
+        let left = out.json["left_out"].as_str().unwrap_or("").to_string();
+        let file = pn_base::file_name(&to.to_string_lossy()).to_string();
         match then {
             Some(d) => if let Ok(mut d) = d.lock() { *d = Some(to) },
-            None => t.progress(1.0, pn_base::file_name(&to.to_string_lossy())),
+            None => t.progress(1.0, &file),
+        }
+        if !left.is_empty() {
+            t.progress(1.0, &format!("{file} · {}", left_words.replace("{letters}", &left)))
         }
         Ok(())
     });
@@ -243,13 +300,19 @@ mod tests {
     use super::*;
     #[test]
     fn what_is_kept_comes_back() {
-        let x = Settings { sheet: true, columns: 3, rows: 4, names: false, paper: "a3".into(), margin: 12.0, profile: "/p.icc".into(), all: false };
+        let x = Settings { sheet: true, book: false, columns: 3, rows: 4, names: false, paper: "a3".into(), margin: 12.0, profile: "/p.icc".into(), all: false };
         assert_eq!(Settings::of(&serde_json::from_str(&x.kept()).unwrap()), x);
-        let a = x.call(&["clip:1".into()], Path::new("/x.pdf"));
+        let a = x.call(&["clip:1".into()], Path::new("/x.pdf"), "");
         assert_eq!((&a["columns"], &a["paper"], &a["names"], &a["profile"]), (&json!(3), &json!("a3"), &json!(false), &json!("/p.icc")));
         let one = Settings::of(&json!({}));
-        let a = one.call(&[], Path::new("/x.pdf"));
+        let a = one.call(&[], Path::new("/x.pdf"), "");
         assert_eq!((&a["columns"], &a["rows"], a.get("profile")), (&json!(1), &json!(1), None));
         assert!(PAPERS.iter().all(|p| !paper(p.0).is_empty()));
+        // the language of the window goes along: Han characters on the paper take its forms
+        pn_ui::i18n::set_thread_lang(Some(pn_ui::i18n::Lang::Ja));
+        let book = Settings { book: true, ..one.clone() };
+        let said = (one.call(&[], Path::new("/x.pdf"), "")["language"].clone(), book.call(&[], Path::new("/x.pdf"), "T")["language"].clone());
+        pn_ui::i18n::set_thread_lang(None);
+        assert_eq!(said, (json!("ja"), json!("ja")));
     }
 }

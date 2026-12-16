@@ -49,7 +49,7 @@ pub(crate) fn lost(before: &Project, after: &Project) -> Vec<String> {
         return vec![];
     }
     let mut out = vec![];
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let was = before.sequences.get(id);
         if was.is_some_and(|w| std::sync::Arc::ptr_eq(w, s)) {
             continue;

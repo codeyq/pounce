@@ -161,7 +161,7 @@ struct Reel {
 pub struct Written {
     pub files: Vec<Asset>,
     pub notes: Vec<String>,
-    /// Of an encrypted package: the id of its playlist, and its keys.
+    /// Of an encrypted package: the id of its playlist, and its keys (of a supplement also those of the pictures and sound of its base that it plays).
     pub keys: Option<(Id, Vec<ContentKey>)>,
 }
 /// A package being written: pictures and sound come in order; reels close as they are full.
@@ -181,6 +181,11 @@ pub struct Package {
     signer: Option<crate::sign::Signer>,
     /// By the id of their track file.
     keys: Vec<(Id, ContentKey)>,
+    /// Of a supplement: track files of its base that open with keys alone (their ids, the ids of their keys), and the playlist of the base.
+    locked: Vec<(Id, Id)>,
+    base_cpl: Option<Id>,
+    /// The keys of the base that were given (`open_base`).
+    base_keys: Vec<ContentKey>,
     /// What the package does not keep to, in words (RDD 52 beside the standards).
     notes: Vec<String>,
     /// Files that this package has made, and folders, by their names in its own: what `abandon` takes away, and nothing else.
@@ -202,7 +207,7 @@ fn reel_of(reels: &[i64], frame: i64) -> Option<(usize, i64)> {
 impl Package {
     /// A package in `dir` (made where it is not there; nothing of another package may be in it).
     pub fn create(dir: &Path, mut s: Settings) -> io::Result<Package> {
-        let mut reels = vec![];
+        let (mut reels, mut locked, mut base_cpl) = (vec![], vec![], None);
         if let Some(b) = &s.base {
             if let Some(p) = s.of_base()? {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, p));
@@ -210,8 +215,10 @@ impl Package {
             let base = read(b)?;
             s.reels = base.iter().map(|r| r.duration).collect();
             for r in base {
+                locked.extend([r.picture_key.map(|k| (r.picture.0, k)), r.sound.as_ref().zip(r.sound_key).map(|(a, k)| (a.0, k))].into_iter().flatten());
                 reels.push(Reel { base_picture: Some(r.picture), base_sound: r.sound, duration: r.duration, ..Default::default() });
             }
+            base_cpl = Some(Id::parse(&playlist(b)?.text_of("Id")).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the playlist of the base has no id"))?);
         }
         if let Some(p) = s.problem() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, p));
@@ -236,6 +243,9 @@ impl Package {
             pcm: vec![],
             signer: None,
             keys: vec![],
+            locked,
+            base_cpl,
+            base_keys: vec![],
             notes: vec![],
             made: vec![],
             folders: vec![],
@@ -248,6 +258,37 @@ impl Package {
     }
     pub fn settings(&self) -> &Settings {
         &self.s
+    }
+    /// Of a supplement whose base has pictures or sound that open with keys alone: the playlist of the base, whose keys `open_base` is given.
+    pub fn base_locked(&self) -> Option<Id> {
+        self.base_cpl.filter(|_| !self.locked.is_empty())
+    }
+    /// The keys of the base (those of its message, or of the keychain of the Mac that made it): its playlist names them for the pictures and sound of
+    /// the base that it plays, and its keys are theirs too (ST 429-7: an encrypted track file has its KeyId in every playlist that plays it).
+    pub fn open_base(&mut self, keys: &[ContentKey]) -> io::Result<()> {
+        if let Some((_, id)) = self.locked.iter().find(|(_, id)| !keys.iter().any(|k| k.id == *id)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("the key {} of the package to supplement is not among its keys", id.urn())));
+        }
+        self.base_keys = keys.to_vec();
+        Ok(())
+    }
+    /// The keys of what it plays of its base, beside its own; why it cannot play the base otherwise, in words: what it plays of the base opens with keys
+    /// alone, and their keys were not given.
+    fn keys_of_base(&mut self) -> io::Result<()> {
+        let plays: Vec<Id> = self.reels.iter().flat_map(|r| [r.base_picture.as_ref().filter(|_| r.picture.is_none()), r.base_sound.as_ref().filter(|_| r.sound.is_none())]).flatten().map(|a| a.0).collect();
+        let base = || self.s.base.as_ref().map_or(String::new(), |b| b.display().to_string());
+        for (file, id) in self.locked.iter().filter(|(f, _)| plays.contains(f)) {
+            let why = if self.signer.is_none() {
+                format!("the package to supplement {} is encrypted: so is its supplement, whose playlist names the keys of what it plays of it and is signed; switch Encrypt on", base())
+            } else {
+                format!("the package to supplement {} is encrypted and its keys were not given: a supplement of it is made on the Mac whose keychain has them", base())
+            };
+            let k = self.base_keys.iter().find(|k| k.id == *id).filter(|_| self.signer.is_some()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, why))?;
+            if !self.keys.iter().any(|x| x.0 == *file) {
+                self.keys.push((*file, k.clone()))
+            }
+        }
+        Ok(())
     }
     /// Frames of the composition.
     pub fn total(&self) -> i64 {
@@ -358,6 +399,7 @@ impl Package {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} frames of {} came", self.frames, self.total())));
         }
         self.drain(true)?;
+        self.keys_of_base()?;
         self.notes = self.s.notes();
         self.subtitles()?;
         let cpl = self.cpl()?;
@@ -706,6 +748,9 @@ pub struct ReadReel {
     /// (id, intrinsic duration, entry point, hash) of its pictures and sound.
     pub picture: (Id, i64, i64, String),
     pub sound: Option<(Id, i64, i64, String)>,
+    /// Of pictures and sound that open with keys alone: the ids of their keys.
+    pub picture_key: Option<Id>,
+    pub sound_key: Option<Id>,
 }
 /// The (first) composition playlist of the package in `dir`, as its asset map has them.
 fn playlist(dir: &Path) -> io::Result<xml::Element> {
@@ -768,7 +813,8 @@ pub fn read(dir: &Path) -> io::Result<Vec<ReadReel>> {
         if !(1..=120 * 86_400 * 10).contains(&duration) {
             return Err(bad(format!("a reel of {duration} frames")));
         }
-        v.push(ReadReel { duration, picture, sound: list.child("MainSound").and_then(of) });
+        let key = |e: Option<&xml::Element>| e.and_then(|e| Id::parse(&e.text_of("KeyId")));
+        v.push(ReadReel { duration, picture, sound: list.child("MainSound").and_then(of), picture_key: key(Some(p)), sound_key: key(list.child("MainSound")) });
     }
     if v.is_empty() {
         return Err(bad("a composition without reels".into()));

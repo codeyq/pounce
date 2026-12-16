@@ -188,6 +188,13 @@ fn output_job(s: &Session) -> Option<pn_model::RenderJob> {
     }
     pn_engine::job::job(&s.f.p, s.ids(Kind::Job).last().copied()?)
 }
+/// Seconds that the picture of another photo of an album stays while the next one is drawn.
+const ANOTHER: f64 = 0.15;
+/// The moment whose picture is wanted (`Side::update`).
+fn wanted(pb: &pn_engine::playback::Playback) -> Time {
+    let st = pb.state();
+    pb.peeked().filter(|_| !st.playing).unwrap_or(st.t)
+}
 /// What was made for another shape is not distorted into this one.
 fn fits(f: &ViewerFrame, r: Rect) -> bool {
     let shape = |w: f32, h: f32| w / h.max(1.0);
@@ -689,6 +696,12 @@ impl Viewer {
         pb.set_seen((timeline && q.album && plain && !on.is_empty()).then(|| [(on.x - r.x) / r.w, (on.y - r.y) / r.h, on.w / r.w, on.h / r.h]));
         let (frame, late, draft) = self.sides[i].update(ui, s, &pb, r, px, alone, upto, job.clone());
         let frame = frame.filter(|f| fits(f, r));
+        // (in an album the picture of before is another photo while this one is developed: not shown under its name for longer than a step that is drawn at once
+        // takes, which shows nothing black between them)
+        let this_photo = (timeline && q.album).then(|| pn_engine::photos::photo_at(&q, wanted(&pb))).flatten();
+        // (a picture says which photo it is of: the album may have changed since, or be another one)
+        let another = this_photo.is_some() && late > ANOTHER && frame.as_ref().is_some_and(|f| f.photo != this_photo);
+        let frame = frame.filter(|_| !another);
         // what lies in the picture goes where the output sizing takes it (handles, masks, picks)
         let sized = if timeline { pn_render::sizing::seen(&q, frame.as_ref().map_or(s.f.t, |f| f.t)).and_then(Warp::new) } else { None };
         let mut pic = Pic { area: seen, side: p.area, rect: r, size, zoom, fit: self.sides[i].fitted(), frame, late, draft, sized };
@@ -796,6 +809,12 @@ impl Viewer {
                 sides = sides.map(|s| (s.0, String::new()));
             }
             pic.frame = Some(shown);
+        } else if let Some(c) = this_photo.filter(|_| another).and_then(|c| q.video.iter().find_map(|k| k.clips.iter().find(|x| x.id == c))) {
+            // its small picture stands in, as the strip has it
+            let at = photo.map_or(pic.rect, |x| crate::photo_desk::on(pic.rect, x.1));
+            if let Some((tex, uv)) = crate::shots::Shots::small_of(ui, s, &q, c, at.h.min(360.0)) {
+                ui.draw.image(at, &tex, &ImageOpts { uv, opaque: true, ..Default::default() });
+            }
         }
         let name = if timeline { q.name.clone() } else { header::title(s, Axis::Source) };
         ui.node(id, p.key, vis, Role::Custom, &name, |n| {
@@ -1132,8 +1151,8 @@ fn nothing(ui: &mut Ui, s: &Session, axis: Axis, area: Rect) {
 /// The selected job renders another timeline than the one that is open.
 fn elsewhere(ui: &mut Ui, s: &Session, q: &Sequence, pic: &Pic) {
     let Some(id) = output_job(s).map(|j| j.sequence).filter(|id| *id != 0 && *id != q.id) else { return };
-    let name = s.f.p.seq(id).map_or("?", |q| &q.name);
-    let text = trf("viewer.other_timeline", &[("name", name)]);
+    let name = s.f.p.sequences.glance(&id).map_or("?".to_string(), |q| q.name);
+    let text = trf("viewer.other_timeline", &[("name", &name)]);
     let row = if pic.frame.as_ref().is_some_and(|f| !f.faults.is_empty()) { 1.0 } else { 0.0 };
     plate(ui, pic, row, "elsewhere", "timeline", ui.theme.text_2, &text, "");
 }

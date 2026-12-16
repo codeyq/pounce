@@ -106,6 +106,25 @@ pub fn canonical(doc: &str, is: &dyn Fn(&str) -> bool, not: &str) -> Option<Stri
 }
 
 // ------------------------------------------------------------------ who signs
+/// What every certificate of a cinema has (SMPTE ST 430-2:2006, Table 2; 6.2 of 2017 as ClairMeta (BSD) checks it): a key of RSA of 2048 bits, signed
+/// with SHA-256 and RSA.
+pub const BITS: usize = 2048;
+pub const SIGNED_WITH: &str = "sha256WithRSAEncryption";
+/// Why no cinema takes a certificate of this key, in words.
+pub fn short(c: &Certificate) -> String {
+    format!("the certificate {} has a key of RSA of {} bits: cinemas take keys of {BITS} bits alone (SMPTE ST 430-2)", keys::said(&c.of), c.bits)
+}
+/// What keeps every cinema from taking what a certificate of a signer signs, whenever it is (its key and how it was signed), in words.
+fn unfit(c: &Certificate) -> Option<String> {
+    match () {
+        _ if !c.rsa => Some(format!("the certificate {} has no key of RSA: cinemas take keys of RSA of {BITS} bits alone (SMPTE ST 430-2)", keys::said(&c.of))),
+        _ if c.bits != BITS => Some(short(c)),
+        _ if c.algorithm != SIGNED_WITH => {
+            Some(format!("the certificate {} is signed with {}: cinemas take certificates signed with {SIGNED_WITH} alone (SMPTE ST 430-2)", keys::said(&c.of), c.algorithm))
+        }
+        _ => None,
+    }
+}
 /// A certificate with its key, and those that it stands on, the last one first.
 #[derive(Clone)]
 pub struct Signer {
@@ -148,7 +167,13 @@ impl Signer {
         let mut all = Certificate::all(certificates)?;
         let at = all.iter().position(|c| c.is_of(&key)).ok_or_else(|| bad("the private key belongs to none of these certificates"))?;
         let mut chain = vec![all.swap_remove(at)];
-        while let Some(k) = all.iter().position(|c| chain.last().is_some_and(|l| l.is_from(c))) {
+        loop {
+            let l = chain.last().ok_or_else(|| bad("no certificate"))?;
+            // (what no cinema takes is said as such, before anything is looked for above it: a signature of SHA-1 is one that is not checked here)
+            if let Some(why) = unfit(l) {
+                return Err(bad(&why));
+            }
+            let Some(k) = all.iter().position(|c| l.is_from(c)) else { break };
             chain.push(all.swap_remove(k))
         }
         let last = chain.last().ok_or_else(|| bad("no certificate"))?;
@@ -156,6 +181,28 @@ impl Signer {
             return Err(bad(&format!("the certificate above {} is missing: a cinema asks for all of them up to the root", keys::said(&last.of))));
         }
         Ok(Signer { chain, key: Arc::new(key) })
+    }
+    /// Why no cinema takes what it signs at this moment (Unix seconds), in words: a certificate of its chain is not good then, or is of a key or a signature
+    /// that no cinema takes.
+    pub fn problem(&self, at: i64) -> Option<String> {
+        let day = |t: i64| crate::date(crate::utc(t))[..10].to_string();
+        self.chain.iter().find_map(|c| {
+            unfit(c).or_else(|| {
+                (!(c.valid.0..=c.valid.1).contains(&at)).then(|| {
+                    format!(
+                        "the certificate {} that signs is good from {} to {}: no cinema takes what it signs on {}; renew it, or leave signer out and this Mac signs",
+                        keys::said(&c.of),
+                        day(c.valid.0),
+                        day(c.valid.1),
+                        day(at)
+                    )
+                })
+            })
+        })
+    }
+    /// Its names are written as cinemas read them (`Certificate::names_printable`).
+    pub fn names_printable(&self) -> bool {
+        self.chain.iter().all(Certificate::names_printable)
     }
     /// What keeps it: for a keychain, and nothing else.
     pub fn secret(&self) -> (String, Vec<u8>) {
@@ -176,6 +223,9 @@ pub struct Part<'a> {
 }
 /// Puts a signature of these parts into a document, before the end of its root element.
 pub fn sign(doc: &str, by: &Signer, parts: &[Part], comments: bool) -> io::Result<String> {
+    if let Some(why) = by.problem(crate::unix_now()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
     let bad = || io::Error::other("the document cannot be signed");
     let end = doc.rfind("</").ok_or_else(bad)?;
     let mark = |k: usize| format!("@digest{k}@");

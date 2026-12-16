@@ -349,7 +349,13 @@ pub fn ungroup_clips(p: &mut Project, seq: Id, clips: &[Id]) -> Result<()> {
 /// Groups of clips, and of photos that are in no album now.
 pub(super) fn in_use(p: &Project) -> std::collections::HashSet<Id> {
     let kept = p.media.values().filter_map(|m| m.photo.as_ref()).map(|c| c.group);
-    p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter().map(|c| c.group))).chain(kept).collect()
+    // (each timeline asked once whether it is read: one that is read meanwhile keeps its groups)
+    let parts = p.sequences.parted();
+    let mut used: std::collections::HashSet<Id> = parts.read.iter().flat_map(|(_, s)| s.tracks().flat_map(|t| t.clips.iter().map(|c| c.group))).chain(kept).collect();
+    // (a timeline that is not read uses a group where its text says so: none is read for it)
+    let more: Vec<Id> = p.groups.iter().map(|g| g.id).filter(|g| !used.contains(g) && parts.unread_have(&[&format!("\"group\": {g},"), &format!("\"group\": {g}\n")])).collect();
+    used.extend(more);
+    used
 }
 fn drop_empty_groups(p: &mut Project) {
     let used = in_use(p);
@@ -417,7 +423,8 @@ pub fn split_groups(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
                 None => {}
             }
         }
-        of.retain(|(g, own)| p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).any(|c| c.group == *g && !own.contains(&c.id)));
+        // (of timelines that are not read, those whose text names the group)
+        of.retain(|(g, own)| p.sequences.naming("group", *g).flat_map(|s| s.tracks()).flat_map(|t| &t.clips).any(|c| c.group == *g && !own.contains(&c.id)));
         ensure!(name.is_empty() || of.len() < 2, "the clips are in {} groups: one name is not enough for their copies", of.len());
         let mut out = vec![];
         for (g, own) in of {

@@ -17,6 +17,7 @@ pub mod figure;
 mod finish;
 mod hair;
 mod hat;
+mod held;
 mod kept;
 mod named;
 mod one;
@@ -34,6 +35,8 @@ pub use named::{Named, asked, named};
 pub use one::{one_at, one_like};
 pub use photo::sky as sky_of_photo;
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
+#[doc(hidden)]
+pub use segment::segment_by;
 pub use touched::{Touched, again, touched};
 pub(crate) use segment::covered as covers;
 
@@ -110,6 +113,14 @@ impl Mask {
         Mask::from_raw(m, w, h)
     }
     fn from_raw(m: &RawMask, w: u32, h: u32) -> Mask {
+        // (as large as the picture, as the system gives the masks of what it sees in it: every pixel is the one sample of its own place below, the same
+        // numbers)
+        if (m.w, m.h) == (w, h) && m.v.len() == (w * h) as usize {
+            return Mask { w, h, v: m.v.iter().map(|s| (s * 255.0).round().clamp(0.0, 255.0) as u8).collect() };
+        }
+        Mask::sampled(m, w, h)
+    }
+    fn sampled(m: &RawMask, w: u32, h: u32) -> Mask {
         // area average: the source is usually larger
         let (kx, ky) = (m.w as f32 / w as f32, m.h as f32 / h as f32);
         let (nx, ny) = (kx.ceil().max(1.0) as u32, ky.ceil().max(1.0) as u32);
@@ -302,6 +313,17 @@ pub fn follow((from, old): (u64, &pn_model::Outline), (to, new): (u64, &pn_model
 }
 /// `make` of a piece; that nobody is in it is an answer too.
 pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
+    let t = find_piece(src, media, stream, view, o, ctl)?;
+    src.unchanged()?;
+    t.keep(o)?;
+    Ok(t)
+}
+/// Whether an outline is a piece of what has no frames of its own (`piece`). Its name is that of everything in just these frames of a clip, too, so both are found as a piece.
+pub fn is_piece(o: &pn_model::Outline) -> bool {
+    o.at.is_none() && o.last - o.first + 1 == PIECE && o.first % PIECE == 0
+}
+/// A piece, not kept yet.
+fn find_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
     let end = src.frame_count() - 1;
     ensure!(o.first <= o.last && o.first <= end, "frames {} to {} are not in the media", o.first, o.last);
     let subject: Subject = o.of.into();
@@ -309,45 +331,108 @@ pub fn make_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     let at = o.at.filter(|_| subject.of_face() && o.size >= PHOTO && src.frame_count() == 1);
     let s = SegmentOptions { subject, size: o.size.clamp(128, 3840), at, ..Default::default() };
     if matches!(s.subject, Subject::GuessedDepth | Subject::Faces | Subject::Surface) {
-        let t = match s.subject {
-            Subject::Faces => crate::landmarks::analyze(src, media, stream, o.first, o.last.min(end), view, ctl)?,
-            Subject::Surface => crate::surface::track(src, media, stream, o, ctl)?,
-            _ => crate::depth::guess(src, media, stream, o.first, o.last.min(end), view, ctl)?,
+        return match s.subject {
+            Subject::Faces => crate::landmarks::analyze(src, media, stream, o.first, o.last.min(end), view, ctl),
+            Subject::Surface => crate::surface::track(src, media, stream, o, ctl),
+            _ => crate::depth::guess(src, media, stream, o.first, o.last.min(end), view, ctl),
         };
-        src.unchanged()?;
-        t.keep(o)?;
+    }
+    // (what somebody holds is told from them where it was pressed on)
+    if let Some(t) = held::track(src, media, stream, view, o, ctl)? {
         return Ok(t);
     }
-    // the neighbours steady its ends, so that nothing jumps from one piece to the next
-    let (a, b) = ((o.first - segment::REACH).max(0), (o.last + segment::REACH).min(end));
+    // the neighbours steady its ends, so that nothing jumps from one piece to the next (the sky is looked for in every so many frames: the same ones as in a film without
+    // pieces, the one before this and the first of the next)
+    let (before, after) = if s.subject == Subject::Sky { (segment::SKY, 1) } else { (segment::REACH, segment::REACH) };
+    let (a, b) = ((o.first - before).max(0), (o.last + after).min(end));
     let tracks = segment(src, media, stream, a, b, view, &s, ctl)?;
-    let t = match chosen(tracks, &pn_model::Outline { at: o.at.filter(|_| at.is_none()), ..o.clone() }) {
-        Some(t) => t.within(o.first, o.last.min(end)),
+    let asked = pn_model::Outline { at: o.at.filter(|_| at.is_none()), ..o.clone() };
+    let pic = |f: i64| pressed_picture(src, view, &asked, &s, f);
+    let spare = beside(&tracks, &asked);
+    Ok(match chosen_in(tracks, &asked, Some(&pic)) {
+        Some(t) => only_theirs(t, &asked, &pic)?.within(o.first, o.last.min(end)),
         None => match pressed_on(src, media, stream, view, o, ctl)? {
             Some(t) => t,
-            None => MaskTrack::new(media, stream, s.subject, 1, o.first, 8, 8),
+            None => match spare {
+                Some(t) => t.within(o.first, o.last.min(end)),
+                None => MaskTrack::new(media, stream, s.subject, 1, o.first, 8, 8),
+            },
         },
-    };
-    src.unchanged()?;
-    t.keep(o)?;
-    Ok(t)
+    })
 }
 /// Segments what an outline asks for and keeps its mask. `view` must be a display view.
 pub fn make(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<MaskTrack> {
     if matches!(o.of, pn_model::OutlineOf::Depth | pn_model::OutlineOf::Faces | pn_model::OutlineOf::Surface) {
         return make_piece(src, media, stream, view, o, ctl);
     }
-    let last = src.frame_count() - 1;
-    ensure!(o.first <= o.last && o.first <= last, "frames {} to {} are not in the media", o.first, o.last);
-    let s = SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() };
-    let tracks = segment(src, media, stream, o.first.max(0), o.last.min(last), view, &s, ctl)?;
-    let t = match chosen(tracks, o) {
-        Some(t) => t,
-        None => pressed_on(src, media, stream, view, o, ctl)?.context("the subject was not found")?,
-    };
+    let t = find(src, media, stream, view, o, None, ctl)?.context("the subject was not found")?;
     src.unchanged()?;
     t.keep(o)?;
     Ok(t)
+}
+/// What is looked for in the frames of an outline that is no piece.
+pub fn looks_for(o: &pn_model::Outline) -> SegmentOptions {
+    SegmentOptions { subject: o.of.into(), size: o.size.clamp(128, 3840), ..Default::default() }
+}
+/// The mask of an outline of frames, not kept yet. It hangs on the recording and the outline alone, and everybody who wants one comes here (a press, a name, a wipe, `make`; a list of
+/// all there is has `segment`'s own tracks, and says so in their outlines: `Outline::listed`): the file that is made again after the cache was emptied is the one that was
+/// there. `tracks`: what `segment` found for it already (`looks_for`, in the frames of the outline); else it is looked for here. None: what it asks for is not there.
+pub fn find(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, tracks: Option<Vec<MaskTrack>>, ctl: &Ctl) -> Result<Option<MaskTrack>> {
+    let last = src.frame_count() - 1;
+    ensure!(o.first <= o.last && o.first <= last, "frames {} to {} are not in the media", o.first, o.last);
+    if is_piece(o) {
+        let t = find_piece(src, media, stream, view, o, ctl)?;
+        return Ok((!t.frames.iter().all(Vec::is_empty)).then_some(t));
+    }
+    // (one of a list is that of the list: to look closer at each of them would take as long as a press for each)
+    if !o.listed && let Some(t) = held::track(src, media, stream, view, o, ctl)? {
+        return Ok(Some(t));
+    }
+    let s = looks_for(o);
+    let mut tracks = match tracks {
+        Some(v) => v,
+        None => segment(src, media, stream, o.first.max(0), o.last.min(last), view, &s, ctl)?,
+    };
+    if let Some(p) = o.at.filter(|_| o.listed) {
+        let here: Vec<Mask> = tracks.iter().map(|t| t.get(o.frame).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
+        return Ok(pick(&here, p).filter(|k| *k < tracks.len()).map(|k| tracks.swap_remove(k)));
+    }
+    let pic = |f: i64| pressed_picture(src, view, o, &s, f);
+    let spare = beside(&tracks, o);
+    Ok(match chosen_in(tracks, o, Some(&pic)) {
+        Some(t) => Some(only_theirs(t, o, &pic)?),
+        None => pressed_on(src, media, stream, view, o, ctl)?.or(spare),
+    })
+}
+/// A frame of what was pressed on, as it was segmented (to look closer at the parts of a thing, or for what is somebody's). None: not a press on things or on
+/// somebody, or it cannot be read again (then nothing is looked at closer).
+fn pressed_picture(src: &Arc<dyn VideoSource>, view: View, o: &pn_model::Outline, s: &SegmentOptions, frame: i64) -> Option<crate::frames::Picture> {
+    if !matches!(s.subject, Subject::Objects | Subject::EachPerson) || o.at.is_none() {
+        return None;
+    }
+    crate::frames::grab(src, frame, &crate::frames::Want::picture(s.size.max(320), view)).ok()?.picture
+}
+/// A frame of the thing pressed on, read when it is needed.
+type Frame<'a> = &'a (dyn Fn(i64) -> Option<crate::frames::Picture> + Sync);
+/// Somebody pressed on whom the network of people gives with the thing that they are on (a rider with the horse): where that is so in the frame pressed on,
+/// they are in every frame only what is theirs (`segment::theirs`), as a press on the horse there is the horse. Anybody else stays as they are.
+fn only_theirs(t: MaskTrack, o: &pn_model::Outline, pic: Frame) -> Result<MaskTrack> {
+    if t.subject != Subject::EachPerson || o.at.is_none() {
+        return Ok(t);
+    }
+    let of = |f: i64, before: bool| -> Result<Option<Mask>> {
+        let (Some(m), Some(p)) = (t.get(f).filter(|m| m.area() > 0.0), pic(f)) else { return Ok(None) };
+        if (m.w, m.h) == (p.w, p.h) { segment::theirs(&p, &m, before) } else { Ok(None) }
+    };
+    let Some(here) = of(o.frame, false)? else { return Ok(t) };
+    let mut out = MaskTrack::new(t.media, t.stream, t.subject, t.instance, t.first, t.w, t.h);
+    // (each is held against the frame pressed on alone, not against the one before: some frames at once)
+    let frames: Vec<i64> = (t.first..t.first + t.len() as i64).collect();
+    let each = |f: i64| if f == o.frame { Ok(Some(here.clone())) } else { of(f, true) };
+    for (f, m) in frames.iter().zip(looked(&frames, &each)) {
+        out.push(&m?.or_else(|| t.get(*f)).unwrap_or_else(|| Mask::empty(t.w, t.h)))
+    }
+    Ok(out)
 }
 /// A thing pressed on that the system does not tell from the background in the whole frame, as on a photo (`pressed`).
 pub fn pressed_on(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o: &pn_model::Outline, ctl: &Ctl) -> Result<Option<MaskTrack>> {
@@ -356,31 +441,143 @@ pub fn pressed_on(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: Vie
     }
     pressed::track(src, media, stream, view, o, ctl)
 }
+/// Of things pressed beside, where nothing stands out at the place, the one that is near it (`segment::near`: the glass of a windscreen).
+fn beside(tracks: &[MaskTrack], o: &pn_model::Outline) -> Option<MaskTrack> {
+    let p = o.at.filter(|_| o.of == pn_model::OutlineOf::Objects)?;
+    let here: Vec<Mask> = tracks.iter().map(|t| t.get(o.frame).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
+    // (only where it is on none)
+    if pick(&here, p).is_some() {
+        return None;
+    }
+    segment::near(&here, p).map(|k| tracks[k].clone())
+}
 /// The track of an outline among everything that was found; all of it when the outline names no place.
-pub fn chosen(mut tracks: Vec<MaskTrack>, o: &pn_model::Outline) -> Option<MaskTrack> {
+pub fn chosen(tracks: Vec<MaskTrack>, o: &pn_model::Outline) -> Option<MaskTrack> {
+    chosen_in(tracks, o, None)
+}
+/// `chosen`, with the frame pressed on: of a thing the system took together with what it hangs on, a part that it sees alone when it looks closer is a thing
+/// of its own.
+fn chosen_in(mut tracks: Vec<MaskTrack>, o: &pn_model::Outline, pic: Option<Frame>) -> Option<MaskTrack> {
     match o.at {
         Some(p) => {
             let here: Vec<Mask> = tracks.iter().map(|t| t.get(o.frame).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
             let k = pick(&here, p)?;
-            (k < tracks.len()).then(|| tracks.swap_remove(k)).map(|t| if t.subject == Subject::Objects { only_one(&t, o.frame, p) } else { t })
+            if tracks.get(k)?.subject == Subject::Objects {
+                return Some(only_one(&tracks, k, o.frame, p, pic));
+            }
+            Some(tracks.swap_remove(k))
         }
         None if tracks.len() < 2 => tracks.pop(),
         None => Some(together(&tracks)),
     }
 }
-/// Of things that came as one, the one pressed on at `p` of `frame`, and in the frames before and after the one that has most of it there.
-fn only_one(t: &MaskTrack, frame: i64, p: [f32; 2]) -> MaskTrack {
+/// Of a piece of the picture around a part (so much of its size on every side), the share of what it shows of the part that the system's thing has at least,
+/// of the rest at most; and how much of its edge it may be over and be whole there (as `touched` has it).
+const AROUND: f32 = 0.25;
+const MOST: f32 = 0.8;
+const LITTLE: f32 = 0.2;
+const WHOLE: f32 = 0.06;
+/// So much of the rest, beside the part, a piece shows at least for what the system sees there to say anything.
+const BESIDE: f32 = 0.5;
+/// Whether the system, looking closer at a part of a thing (a piece of the picture around it), sees there a thing that has most of the part and little of the
+/// rest, and that is whole in that piece: a hummingbird on a feeder is, a head is seen with its neck, which goes on out of the piece. A piece that shows
+/// little of the rest beside it (a mirror of a scooter) says nothing: in it anything stands out alone.
+fn alone(pic: &crate::frames::Picture, part: &Mask, rest: &Mask) -> bool {
+    if (part.w, part.h) != (pic.w, pic.h) || (rest.w, rest.h) != (pic.w, pic.h) {
+        return false;
+    }
+    let Some(b) = part.bounds() else { return false };
+    let (w, h) = (pic.w as f32, pic.h as f32);
+    let s = (b.w * w).max(b.h * h) * AROUND;
+    let (x0, y0, x1, y1) = ((b.x - s / w).max(0.0), (b.y - s / h).max(0.0), (b.x + b.w + s / w).min(1.0), (b.y + b.h + s / h).min(1.0));
+    let piece = pic.crop(&Box2::new(x0, y0, x1 - x0, y1 - y0));
+    if piece.w < 48 || piece.h < 48 {
+        return false;
+    }
+    let Ok(list) = crate::apple::instance_masks(&piece, crate::apple::Instances::Foreground) else { return false };
+    let (px, py, pw, ph) = ((x0 * w).floor() as usize, (y0 * h).floor() as usize, piece.w as usize, piece.h as usize);
+    let (fw, fh) = (pic.w as usize, pic.h as usize);
+    list.iter().map(|m| Mask::of(m, piece.w, piece.h)).any(|m| {
+        let (mut own, mut part_n, mut of_part, mut rest_n, mut of_rest, mut edge) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        for y in 0..ph {
+            for x in 0..pw {
+                let (u, q) = ((px + x).min(fw - 1), (py + y).min(fh - 1));
+                let (v, a, r) = (m.v[y * pw + x] > 127, part.v[q * fw + u] > 127, rest.v[q * fw + u] > 127);
+                own += v as usize;
+                part_n += a as usize;
+                of_part += (a && v) as usize;
+                rest_n += r as usize;
+                of_rest += (r && v) as usize;
+                // (what goes on out of the piece, where the picture goes on)
+                let cut = (x == 0 && px > 0) || (y == 0 && py > 0) || (x + 1 == pw && px + pw < fw) || (y + 1 == ph && py + ph < fh);
+                edge += (cut && v) as usize
+            }
+        }
+        // (it shows enough of the rest beside the part for the system to see them together)
+        part_n > 0 && own > 0 && rest_n as f32 >= BESIDE * part_n as f32 && of_part as f32 >= MOST * part_n as f32 && of_rest as f32 <= LITTLE * rest_n as f32 && (edge as f32) <= WHOLE * (pw + ph) as f32
+    })
+}
+/// Frames of a film that are looked at at once, where what is found in one does not depend on the others.
+const AT_ONCE: usize = 4;
+/// What `f` finds in each of these frames, in their order: some of them are looked at at once.
+fn looked<'a, T: Send + 'a>(frames: &'a [i64], f: &'a (impl Fn(i64) -> T + Sync)) -> impl Iterator<Item = T> + 'a {
+    let class = pn_base::sys::thread_qos();
+    frames.chunks(AT_ONCE).flat_map(move |some| {
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = some.iter().map(|i| pn_base::sys::spawn_in(s, "pn.vision.look", class, move || f(*i))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect::<Vec<_>>()
+        })
+    })
+}
+/// Of things that came as one, the one pressed on at `p` of `frame` of track `k`, and in the frames before and after what is most it there: of its track the thing
+/// that has most of where it was, and of others what lies mostly where it was (the system took it for another for a while, or for part of another). The other
+/// things of each frame stand before it where they cut it (`one_at`); `pic`, each frame, is looked at closer where a part hangs on the rest, in every frame as
+/// in the one pressed on: a bird on a feeder that the still of each frame tells apart is apart in a film too (it was the bird and the feeder from the second
+/// frame on).
+fn only_one(tracks: &[MaskTrack], k: usize, frame: i64, p: [f32; 2], pic: Option<Frame>) -> MaskTrack {
+    let t = &tracks[k];
     let Some(m) = t.get(frame) else { return t.clone() };
     let end = t.first + t.len() as i64;
     let mut all: Vec<Option<Mask>> = vec![None; t.len()];
     let at = |f: i64| (f - t.first) as usize;
-    all[at(frame)] = Some(one_at(&m, p));
-    for (from, step) in [(frame + 1, 1i64), (frame - 1, -1)] {
-        let mut f = from;
-        while f >= t.first && f < end {
-            let was = all[at(f - step)].clone();
-            all[at(f)] = t.get(f).map(|m| match &was { Some(w) => one_like(&m, w), None => m });
-            f += step
+    let others = |f: i64| -> Vec<Mask> { tracks.iter().enumerate().filter(|x| x.0 != k).filter_map(|x| x.1.get(f)).filter(|m| (m.w, m.h) == (t.w, t.h) && m.area() > 0.0).collect() };
+    let read = std::cell::OnceCell::new();
+    let look = |a: &Mask, b: &Mask| pic.and_then(|g| read.get_or_init(|| g(frame)).as_ref()).is_some_and(|pic| alone(pic, a, b));
+    all[at(frame)] = Some(one_at(&m, p, &others(frame), pic.map(|_| &look as one::Closer)));
+    // (what each frame is made of does not depend on the one before: some frames at once. Which of it is the thing does: one after the other)
+    let told = |f: i64| {
+        let there = others(f);
+        let read = std::cell::OnceCell::new();
+        let look = |a: &Mask, b: &Mask| pic.and_then(|g| read.get_or_init(|| g(f)).as_ref()).is_some_and(|pic| alone(pic, a, b));
+        let m = t.get(f).filter(|m| m.area() > 0.0).map(|m| { let told = one::Told::of(&m, &there, pic.map(|_| &look as one::Closer)); (m, told) });
+        (f, there, m)
+    };
+    for frames in [(frame + 1..end).collect::<Vec<i64>>(), (t.first..frame).rev().collect()] {
+        let mut was = all[at(frame)].clone().unwrap_or_else(|| Mask::empty(t.w, t.h));
+        for (f, there, m) in looked(&frames, &told) {
+            let mut got = m.map(|(m, told)| one::one_of(&m, &was, &told));
+            let inside = |x: &Mask| x.v.iter().zip(&was.v).fold((0u64, 0u64), |(a, b), (v, w)| (a + (*v > 127) as u64, b + (*v > 127 && *w > 127) as u64));
+            for (j, m) in there.iter().enumerate() {
+                let (own, there_) = inside(m);
+                if there_ == 0 {
+                    continue;
+                }
+                let x = if there_ * 2 >= own {
+                    m.clone()
+                } else {
+                    let rest: Vec<Mask> = there.iter().enumerate().filter(|x| x.0 != j).map(|x| x.1.clone()).collect();
+                    one_like(m, &was, &rest, None)
+                };
+                let (own, there_) = inside(&x);
+                if own > 0 && there_ * 2 >= own {
+                    let g = got.get_or_insert_with(|| Mask::empty(t.w, t.h));
+                    g.v.iter_mut().zip(&x.v).for_each(|(a, b)| *a = (*a).max(*b))
+                }
+            }
+            if let Some(g) = got.as_ref().filter(|g| g.area() > 0.0) {
+                was = g.clone()
+            }
+            all[at(f)] = got
         }
     }
     let mut out = MaskTrack::new(t.media, t.stream, t.subject, t.instance, t.first, t.w, t.h);
@@ -482,14 +679,19 @@ impl MaskTrack {
 }
 /// Runs of empty (0x80..) and full (0xc0..) pixels and literal stretches.
 fn pack(v: &[u8]) -> Vec<u8> {
-    if v.iter().all(|v| *v == 0) {
+    // (how many places from the first on are `c`: many at once)
+    let run_of = |v: &[u8], c: u8| {
+        let n = v.as_chunks::<32>().0.iter().take_while(|x| x.iter().fold(0, |a, v| a | (v ^ c)) == 0).count() * 32;
+        n + v[n..].iter().take_while(|x| **x == c).count()
+    };
+    if run_of(v, 0) == v.len() {
         return vec![];
     }
     let mut o = Vec::with_capacity(v.len() / 24);
     let mut i = 0;
     while i < v.len() {
         let c = v[i];
-        let run = if c == 0 || c == 255 { v[i..].iter().take(16384).take_while(|x| **x == c).count() } else { 0 };
+        let run = if c == 0 || c == 255 { run_of(&v[i..v.len().min(i + 16384)], c) } else { 0 };
         if run >= 3 {
             o.push(if c == 0 { 0x80 } else { 0xc0 } | ((run - 1) >> 8) as u8);
             o.push((run - 1) as u8);
@@ -628,6 +830,25 @@ mod tests {
             .collect();
         Mask { w, h, v }
     }
+    /// A mask of the system as large as the picture is the same bytes as when its places were sampled as those of larger masks are: every value of a
+    /// float that comes near a step of 255, those beyond 0 and 1, both zeros and what is no number.
+    #[test]
+    fn a_mask_as_large_as_the_picture_is_what_sampling_gave() {
+        let mut r = Rng::new(7);
+        let mut v: Vec<f32> = (0..200_000).map(|_| (r.unit() * 1.4 - 0.2) as f32).collect();
+        for k in 0..=255u32 {
+            let s = (k as f32 + 0.5) / 255.0;
+            v.extend([s, f32::from_bits(s.to_bits() - 1), f32::from_bits(s.to_bits() + 1), k as f32 / 255.0]);
+        }
+        v.extend([0.0, -0.0, 1.0, -1.0, 2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE, 1e-30]);
+        while v.len() % 512 != 0 {
+            v.push(0.5)
+        }
+        let m = RawMask { w: 512, h: (v.len() / 512) as u32, v };
+        assert_eq!(Mask::from_raw(&m, m.w, m.h), Mask::sampled(&m, m.w, m.h));
+        // (one that is larger is sampled as before)
+        assert_eq!(Mask::from_raw(&m, 256, m.h / 2), Mask::sampled(&m, 256, m.h / 2));
+    }
     #[test]
     fn an_outline_without_a_place_is_everything_that_was_found() {
         let one = |id: u32, first: i64, c: [f32; 2]| {
@@ -645,6 +866,26 @@ mod tests {
         o.at = Some([12.0 / 16.0; 2]);
         assert_eq!(chosen(tracks, &o).unwrap().instance, 2);
         assert!(chosen(vec![], &o).is_none());
+    }
+    /// A thing pressed on is followed when the system takes it for another thing for some frames (it gave it another number), and what else stands there
+    /// stays out of it.
+    #[test]
+    fn a_thing_taken_for_another_for_a_while_is_followed() {
+        let at = |i: i64| [40.0 + 6.0 * i as f32, 45.0];
+        let (mut a, mut b, mut c) = (MaskTrack::new(1, 0, Subject::Objects, 1, 0, 160, 90), MaskTrack::new(1, 0, Subject::Objects, 2, 0, 160, 90), MaskTrack::new(1, 0, Subject::Objects, 3, 0, 160, 90));
+        for i in 0..8 {
+            let (own, other) = (disc(160, 90, at(i), 15.0, 1.0), Mask::empty(160, 90));
+            let (x, y) = if (3..5).contains(&i) { (other, own) } else { (own, other) };
+            a.push(&x);
+            b.push(&y);
+            c.push(&disc(160, 90, [130.0, 20.0 + 4.0 * i as f32], 12.0, 1.0));
+        }
+        let o = pn_model::Outline { of: pn_model::OutlineOf::Objects, at: Some([40.0 / 160.0, 0.5]), frame: 0, first: 0, last: 7, size: 160, ..Default::default() };
+        let t = chosen(vec![a, b, c], &o).unwrap();
+        for i in 0..8 {
+            let m = t.get(i).unwrap();
+            assert!(m.at([at(i)[0] / 160.0, 0.5]) > 0.9 && m.at([130.0 / 160.0, (20.0 + 4.0 * i as f32) / 90.0]) < 0.1, "frame {i}");
+        }
     }
     #[test]
     fn an_outline_without_end_comes_in_pieces() {
@@ -668,6 +909,35 @@ mod tests {
         let empty = MaskTrack::new(1, 0, Subject::People, 1, 128, 8, 8);
         assert!(MaskTrack::from_bytes(&empty.to_bytes()).unwrap().get(130).is_none());
     }
+    /// `pack` as it counted one place after the other (until 2026-12-15): the files of masks are the same bytes.
+    fn pack_before(v: &[u8]) -> Vec<u8> {
+        if v.iter().all(|v| *v == 0) {
+            return vec![];
+        }
+        let mut o = vec![];
+        let mut i = 0;
+        while i < v.len() {
+            let c = v[i];
+            let run = if c == 0 || c == 255 { v[i..].iter().take(16384).take_while(|x| **x == c).count() } else { 0 };
+            if run >= 3 {
+                o.push(if c == 0 { 0x80 } else { 0xc0 } | ((run - 1) >> 8) as u8);
+                o.push((run - 1) as u8);
+                i += run;
+                continue;
+            }
+            let start = i;
+            while i < v.len() && i - start < 128 {
+                let c = v[i];
+                if (c == 0 || c == 255) && v[i..].iter().take(3).take_while(|x| **x == c).count() == 3 {
+                    break;
+                }
+                i += 1;
+            }
+            o.push((i - start - 1) as u8);
+            o.extend_from_slice(&v[start..i]);
+        }
+        o
+    }
     #[test]
     fn packing_round_trips_and_is_small() {
         let mut r = Rng::new(5);
@@ -688,6 +958,10 @@ mod tests {
                 })
                 .collect();
             assert_eq!(unpack(&pack(&v), n).unwrap(), v);
+            assert_eq!(pack(&v), pack_before(&v));
+        }
+        for m in [disc(960, 540, [480.0, 270.0], 150.0, 3.0), disc(700, 300, [0.0, 10.0], 90.0, 1.0), Mask::empty(300, 200), Mask { w: 300, h: 200, v: vec![255; 60_000] }] {
+            assert_eq!(pack(&m.v), pack_before(&m.v));
         }
         let m = disc(960, 540, [480.0, 270.0], 150.0, 3.0);
         let d = pack(&m.v);

@@ -13,8 +13,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Import files and folders (recursive) into the media pool. Probes codec, size, rate, audio, timecode, camera metadata, sidecars (DJI .LRF becomes the proxy) and detects the log/gamut color space with evidence. Already imported files are returned as existing. The first footage of a project whose rate and size nobody chose decides those of new timelines (in the diff); chosen ones stay. Folders stay folders, as bins inside the bin (bins=false: everything flat). Recordings that a camera wrote as several files (GoPro chapters, DJI and AVCHD pieces, the sound files of P2) are one item. Numbered pictures are stills (listed as alike); as_sequence=true, or a pattern as a path (a.%04d.png, a.####.png), makes one clip of them (time-lapses, camera RAW too; one file named: of all beside it; holes of up to 10 numbers are in sequence.missing and show a neighbour, pictures of another shape in sequence.other_shape). EXR and DPX in numbers, and photographs taken at equal intervals (24 and more of one shape: lapses), are clips unless as_sequence=false. watch=<folder> (bin?, proxy?, wait?) instead of paths: what is written into it from now on is imported, each file once, when it has not changed for 2 s and is there to its end (longer when it does not say its length: 5 s, 30 s), or for wait seconds when that is longer; numbered pictures that a program writes one by one (renders, EXR, DPX) come as one sequence when the newest are whole; a writer that pauses longer than that brings a part, which is taken up again whole in a step of its own and marked grew (media_get); another recording saved under a name that came is a new item; stop=true ends it; watched lists them with their wait, what is there and waits: rests, incomplete, room (taken, not written), no_end (does not say its length), zeros (ends with zeros), written (open in another program), sequence (more pictures come), unreadable.",
             schema: || obj(json!({"watch": st("A folder: what is written into it from now on is imported when it is whole (media_proxy op=watch: proxies of it)."), "stop": boolean("watch: no more."), "wait": num("watch: seconds a file stands still at least before it comes (default 2; 0 = the default; at most 3600)."), "paths": strs("Absolute paths of files or folders (~ allowed)."), "as_sequence": boolean("Numbered pictures are one clip."), "parts": boolean("Every layer of a Photoshop document and every page of a PDF as an item of its own (blend mode and opacity of a layer are in its metadata)."), "rate": st("Frame rate of image sequences (24, 23.976, 60000/1001); default: what the files say, else the timeline's."), "bin": st("Bin id to import into."), "bins": boolean("Folders become bins, as they are nested (default true).")})), run: import }.into(),
         D { name: "media_get", title: "Media info", zh: "媒体信息", core: true, ro: true, destr: false, idem: true, ops: &[],
-            desc: "Query media pool items: filter by ids, text, camera, space, bin, kind (video/audio/still), unused=true. text is the search language of the pool: words match names, metadata, notes, keywords; field:value terms cam, space, codec, fps, res, iso, lens, label, rating, used, kind, dur, date, reel, note, key, bin, offline, proxy, sure, person, meta (meta:iso=800) with >= <= > < (e.g. \"cam:zf fps:60 rating:>=3 -used:0\"); a | b either, (…) groups, -(…) not. fields: basic (default), streams, meta, color, usage, layers (of ids: OpenEXR, Photoshop), peaks (of ids: lowest and highest sample of each of bins (100) equal parts of the first stream of sound, between from and to (seconds); 400 values in all at most; with rms the RMS as a third; not_yet while the sound is made ready), rms. Durations in seconds. as=tape lays what was found end to end as one clip (order: name, timecode, camera, duration, date, bin): at names the clip and its time at a second of the tape, from/to gives the sources of a stretch, ready for place(sources).",
-            schema: || obj(json!({"ids": strs("media:7 ..."), "text": st("Search."), "camera": st("Camera make/model contains."), "space": st("Color space id."), "bin": st("Bin id or name; bin:0 the main one; a smart bin gives what it shows; bins that Pounce fills: bin:all, bin:unused, bin:offline, bin:rejected, bin:unsure, bin:camera-1a2b."), "kind": en(&["video", "audio", "still"], "Media kind."), "unused": boolean("Only items not used in any timeline."), "offline": boolean("Only missing files."), "fields": strs("basic, streams, meta, color, usage, layers, peaks, rms"), "limit": int("Max items (default 100)."), "offset": int("Skip items."), "bins": int("Parts of the sound."), "max_tokens": int("Answer no longer than this; left_out says what is missing."), "as": en(&["list", "tape"], "How it is shown."), "order": en(super::story::reel::ORDERS, "as=tape: order."), "at": num("as=tape: second of the tape."), "from": num("Seconds."), "to": num("Seconds.")})), run: get }.into(),
+            desc: "Query media pool items: filter by ids, text, camera, space, bin, kind (video/audio/still), unused=true. text is the search language of the pool: words match names, metadata, notes, keywords; field:value terms cam, space, codec, fps, res, iso, lens, label, rating, used, kind, dur, date, reel, note, key, bin, offline, proxy, sure, person, meta (meta:iso=800) with >= <= > < (e.g. \"cam:zf fps:60 rating:>=3 -used:0\"); a | b either, (…) groups, -(…) not. fields: basic (default), streams, meta, color, usage, layers (of ids: OpenEXR, Photoshop), peaks (of ids: lowest and highest sample of each of bins (100) equal parts of the first stream of sound, between from and to (seconds); 400 values in all at most; with rms the RMS as a third; not_yet while the sound is made ready), rms, extensions (the media extensions that read, decode and develop it). Durations in seconds. as=tape lays what was found end to end as one clip (order: name, timecode, camera, duration, date, bin): at names the clip and its time at a second of the tape, from/to gives the sources of a stretch, ready for place(sources).",
+            schema: || obj(json!({"ids": strs("media:7 ..."), "text": st("Search."), "camera": st("Camera make/model contains."), "space": st("Color space id."), "bin": st("Bin id or name; bin:0 the main one; a smart bin gives what it shows; bins that Pounce fills: bin:all, bin:unused, bin:offline, bin:rejected, bin:unsure, bin:camera-1a2b."), "kind": en(&["video", "audio", "still"], "Media kind."), "unused": boolean("Only items not used in any timeline."), "offline": boolean("Only missing files."), "fields": strs("basic, streams, meta, color, usage, layers, peaks, rms, extensions"), "limit": int("Max items (default 100)."), "offset": int("Skip items."), "bins": int("Parts of the sound."), "max_tokens": int("Answer no longer than this; left_out says what is missing."), "as": en(&["list", "tape"], "How it is shown."), "order": en(super::story::reel::ORDERS, "as=tape: order."), "at": num("as=tape: second of the tape."), "from": num("Seconds."), "to": num("Seconds.")})), run: get }.into(),
         D { name: "media_set", title: "Edit media items", zh: "修改媒体", core: false, ro: false, destr: true, idem: true, ops: &["set", "mark", "transform", "trash", "restore", "trash_empty", "remove", "duplicate", "order", "bin_create", "bin_set", "bin_rename", "bin_remove", "bin_move", "bin_auto"],
             desc: "op=set(ids, values:{name,label,rating(-1 rejects),notes,keywords, meta:{scene,shot,take,camera,reel,comments,keywords,field:<name of one's own>}, custom:{<field of media_table op=define>: value}, audio_map ([2,1]: the channel of the file at every place, 0 = none; \"\" = as it is), color_space,range(auto|video|full),exposure,proxy_path, growing (a file still being written: its length and pictures follow it), alpha(auto|ignore|straight|premultiplied), par (pixel aspect, 0 = file's; 1.33 desqueezes anamorphic), rotation (degrees clockwise, on top of the file's: 0, 90, 180, 270), start_timecode (hh:mm:ss:ff, \"\" = file's), sequence_rate, part (PSD layer, PDF page), long_side (vector graphics, px), sound_field (auto|ambix|fuma|n3d: what sound of 4, 9 or 16 channels is, where its file does not say it), raw:{space,exposure,temperature,tint,highlights,noise,sharpness,lens,size}}); mark(ids, in, out, sound_in?, sound_out?: marks of the sound where they are others) source marks (empty string clears); transform(ids, mode=managed|lut|bypass|inherit, lut?, lut_input?, lut_mix?, look?, look_mix?) how these items reach the screen, stronger than the camera rule (color_manage rule_set); trash(ids: media, timelines, bins with all they hold) puts them into the Trash bin, timelines keep the clips, restore(ids, bin?) takes them out again, trash_empty removes for good what is in the Trash and not used elsewhere; remove(ids, force) removes from the project (force also deletes timeline clips); order(ids, by: places | before: id | after: id) manual order of media inside a bin, or of bins among their neighbours; duplicate(ids: media, timelines, bins with all they hold, bin?) adds second items of the same files with their own metadata, marks and colour; bin_create(name, parent, query?) (a bin with a query is a smart bin showing every match of the search language), bin_set(bin, name?, parent?, label?, query?, enabled?) (a disabled bin is left out of searches and smart bins), bin_rename(bin,name), bin_remove(bin) keeps its contents one level up; bin_move(ids, bin) moves media, timelines and bins; bin_auto(kinds: camera, date, space, rate, keyword, person (who speaks, by name), content, quality, people, unused, offline; default all) makes smart bins by what there is, again only for what is new.",
             schema: || obj(json!({"ids": strs("media ids (timelines and bins too for bin_move)"), "values": free("Properties to change."), "in": st("Source in (seconds or frames)."), "out": st("Source out."), "sound_in": st("Source in of its sound, where it is another."), "sound_out": st("Source out of its sound."), "force": boolean("Remove even when used."), "bin": st("Bin id."), "by": int("Places, negative = towards the start."), "before": st("media id"), "after": st("media id"), "enabled": boolean("Bin takes part in searches and smart bins."), "name": st("Bin name."), "parent": st("Parent bin id."), "query": st("Search of a smart bin."), "kinds": strs("bin_auto: camera, date, space, rate, keyword, person, content, quality, people, unused, offline."), "label": st("Undo label; with bin_set the label color goes into color."), "color": st("Label color of a bin."), "mode": en(&["managed", "lut", "bypass", "inherit"], "Transform mode."), "lut": st("LUT path or builtin:<id>."), "lut_input": st("Space the LUT expects: auto, native or an id."), "lut_output": st("Space the LUT emits."), "lut_mix": num("0..1"), "look": st("Creative look."), "look_mix": num("0..1")})), run: set }.into(),
@@ -424,7 +424,7 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let trash = if query.is_empty() && smart.is_none() && camera.is_none() { p.trashed_bins() } else { p.quiet_bins() };
     let bin_names = pn_engine::query::bin_paths(&p);
     let fields = a.strings("fields");
-    const FIELDS: &[&str] = &["basic", "streams", "meta", "color", "usage", "layers", "peaks", "rms"];
+    const FIELDS: &[&str] = &["basic", "streams", "meta", "color", "usage", "layers", "peaks", "rms", "extensions"];
     if let Some(f) = fields.iter().find(|f| !FIELDS.contains(&f.as_str())) {
         bail!("fields: no '{f}'; there are {}", FIELDS.join(", "))
     }
@@ -533,6 +533,9 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             if has("layers") {
                 o["layers"] = layers(m)?
             }
+            if has("extensions") {
+                o["extensions"] = made_by(m)
+            }
             if has("usage") {
                 let clips: Vec<String> = p
                     .sequences
@@ -545,6 +548,25 @@ fn get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         })
         .collect::<Result<_>>()?;
     Ok(json!({"total": total, "items": out}).into())
+}
+/// The media extensions that read, decode and develop a file (null: none, the system's own or Pounce's), and of a movie of a sensor who develops it.
+fn made_by(m: &MediaItem) -> Value {
+    let reader = m.info.meta.get("reader").and_then(|r| r.strip_suffix(" (a media extension)"));
+    let v = m.info.video.first();
+    let decoder = v.and_then(|v| pn_media::decoder_extension(&v.codec, &v.fourcc));
+    let mut o = json!({"reader": reader, "decoder": decoder});
+    if super::decode::get(m, "raw_processor").is_some() {
+        let (by, extension) = pn_media::processor_of_codec(&v.map_or(String::new(), |v| v.fourcc.clone()));
+        o["processor"] = json!(if by == "extension" { Some(extension) } else { None });
+        o["developed_by"] = json!(if m.decode.raw.processor == pn_model::decode::RawProcessor::System { "system" } else { "pounce" });
+        match by {
+            "none" => o["note"] = json!(format!("no RAW processor of macOS for it: {}", pn_media::PROCESSOR_FROM)),
+            "off" => o["note"] = json!("the RAW processor of a media extension for it is switched off (System Settings, General, Login Items & Extensions)"),
+            // (what it can be set to, as the processor says)
+            _ => o["processor_settings"] = json!(pn_media::processing(std::path::Path::new(&m.path)).map(|p| p.parameters).unwrap_or_default()),
+        }
+    }
+    o
 }
 /// The layers of a picture file, by the number that `part` takes.
 fn layers(m: &MediaItem) -> Result<Value> {
@@ -755,13 +777,14 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             "remove" => {
                 need()?;
                 let clips = |s: &Sequence| s.tracks().flat_map(|t| t.clips.iter()).filter(|c| ids.contains(&c.media)).map(|c| c.id).collect::<Vec<Id>>();
-                let mut used: Vec<String> = p.sequences.values().flat_map(|s| clips(s).into_iter().map(|c| format!("clip:{c} in {}", s.name)).collect::<Vec<_>>()).collect();
+                // (of timelines that are not read, only those whose text names one of them are read for it)
+                let mut used: Vec<String> = p.sequences.having_ids(ids.clone()).flat_map(|s| clips(s).into_iter().map(|c| format!("clip:{c} in {}", s.name)).collect::<Vec<_>>()).collect();
                 // whoever loads it shows nothing then; the composition itself stays
                 let loads = p.comps.values().filter(|g| g.sources().0.iter().any(|m| ids.contains(m)));
                 used.extend(loads.map(|g| format!("comp:{} {}", g.id, g.name)));
                 // a transition that shows it goes on without it
                 let drives = |c: &Clip| pn_model::transition::pictures(c).any(|i| ids.contains(&i));
-                used.extend(p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| t.clips.iter()).filter(|c| drives(c)).map(|c| format!("a transition or a matte of clip:{} in {}", c.id, s.name)).collect::<Vec<_>>()));
+                used.extend(p.sequences.having_ids(ids.clone()).flat_map(|s| s.tracks().flat_map(|t| t.clips.iter()).filter(|c| drives(c)).map(|c| format!("a transition or a matte of clip:{} in {}", c.id, s.name)).collect::<Vec<_>>()));
                 // the recording of a right eye is the pair's (`immersive op=pair`): with force the pair is parted, the left one shows itself in both eyes
                 let pairs: Vec<Id> = p.media.values().filter(|m| !ids.contains(&m.id) && m.decode.right_eye.is_some_and(|r| ids.contains(&r.media))).map(|m| m.id).collect();
                 used.extend(pairs.iter().map(|l| format!("the pair of media:{l} {} as its right eye", p.media[l].name)));
@@ -774,14 +797,14 @@ fn set(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     crate::value::warn(format!("the pair of media:{l} {} is parted: it shows itself in both eyes", m.name));
                 }
                 pn_model::merge::unload_media(p, &ids);
-                let sids: Vec<Id> = p.sequences.keys().copied().collect();
+                let sids: Vec<Id> = p.sequences.having_ids(ids.clone()).map(|s| s.id).collect();
                 for s in sids {
                     let cl = p.seq(s).map(|s| clips(s)).unwrap_or_default();
                     if !cl.is_empty() {
                         pn_model::edit::remove_clips(p, s, &cl, false, false)?
                     }
                 }
-                let sids: Vec<Id> = p.sequences.iter().filter(|(_, s)| s.tracks().any(|t| t.clips.iter().any(|c| drives(c)))).map(|(i, _)| *i).collect();
+                let sids: Vec<Id> = p.sequences.having_ids(ids.clone()).filter(|s| s.tracks().any(|t| t.clips.iter().any(|c| drives(c)))).map(|s| s.id).collect();
                 for s in sids {
                     for t in p.seq_mut(s)?.tracks_mut().filter(|t| t.clips.iter().any(|c| drives(c))) {
                         for c in std::sync::Arc::make_mut(t).clips.iter_mut().filter(|c| drives(c)) {
@@ -1114,7 +1137,9 @@ fn duplicate(p: &mut Project, held: &Held, id: Id, to: Option<Id>, made: &mut Ma
 }
 /// What a copy of a timeline is called: "Film 2".
 pub(super) fn timeline_copy_name(p: &Project, name: &str) -> String {
-    let taken = |n: &str| p.sequences.values().any(|s| sys::same_name(&s.name, n));
+    // (names at a glance: no timeline is read for them)
+    let names: Vec<String> = p.sequences.glances().map(|g| g.name).collect();
+    let taken = |n: &str| names.iter().any(|s| sys::same_name(s, n));
     (2..).map(|k| format!("{name} {k}")).find(|n| !taken(n)).unwrap_or_default()
 }
 /// Bins among their neighbours.

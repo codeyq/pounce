@@ -51,11 +51,11 @@ pub fn turn(s: &mut Session, ui: &mut Ui) {
     if photo == album {
         return;
     }
-    let right = |id: pn_base::Id| s.f.p.seq(id).is_some_and(|q| q.album == photo);
+    let right = |id: pn_base::Id| s.f.p.sequences.glance(&id).is_some_and(|q| q.album == photo);
     let was = s.aside.clone().filter(|a| right(a.seq));
     // the one that was open there, else the one that was made last
     let active = Some(s.f.p.active_sequence).filter(|i| right(*i));
-    let to = was.as_ref().map(|a| a.seq).or(active).or_else(|| s.f.p.sequences.values().filter(|q| q.album == photo && !q.multicam).map(|q| q.id).max());
+    let to = was.as_ref().map(|a| a.seq).or(active).or_else(|| s.f.p.sequences.glances().filter(|q| q.album == photo && !q.multicam).map(|q| q.id).max());
     // without a film the pages of film show none, and no album; without an album the Photo page shows no film
     let Some(to) = to.or_else(|| (!photo && open != 0).then_some(0)).filter(|t| *t != open) else {
         if photo {
@@ -81,7 +81,7 @@ pub fn nothing(ui: &mut Ui, s: &Session, area: Rect) {
     }
     let stills = p.media.values().filter(|m| m.info.is_still()).count();
     let text = match () {
-        _ if p.sequences.values().any(|q| q.album) => tr("photo.choose_album").to_string(),
+        _ if p.sequences.glances().any(|q| q.album) => tr("photo.choose_album").to_string(),
         _ if stills > 0 => trf("photo.loose", &[("n", &stills.to_string())]),
         _ => tr("here.none").to_string(),
     };
@@ -235,7 +235,7 @@ pub(crate) fn names_end(ui: &mut Ui) -> f32 {
     (w + 8.0).clamp(80.0, 120.0)
 }
 /// Rows with the longest names that are no parameter of a node.
-const ROW_NAMES: [&str; 12] = [
+const ROW_NAMES: [&str; 13] = [
     "photo.black_and_white",
     "photo.white_balance",
     "photo.look_amount",
@@ -245,6 +245,7 @@ const ROW_NAMES: [&str; 12] = [
     "photo.texture",
     "photo.straighten",
     "photo.distortion",
+    "photo.edge_distortion",
     "photo.purple_fringe",
     "photo.aberration_red",
     "photo.aberration_blue",
@@ -286,7 +287,7 @@ fn changed(s: &Session, c: &pn_model::Clip) -> u32 {
         Tab::Light => of(&crate::photo_light::LIGHT) || group(&["softclip"]) || node.is_some_and(|n| n.curves != pn_model::Curves::default()) || !part && crate::photo_hdr::changed(c),
         Tab::Colour => of(&["temp", "tint", "saturation", "color_boost", "offset"]) || group(&["slice", "log"]) || !part && (white || !pn_commands::tools::photo_looks::now(c).0.is_empty() || !pn_commands::tools::photo_point::of_photo(&s.f.p, c).is_empty()) || !part && fx(&["black_and_white"]),
         Tab::Detail => of(&crate::photo_detail::NOISE) || part && (of(&crate::photo_detail::PART) || of(&crate::photo_detail::PART_FX)) || !part && fx(&["sharpening", "texture", "clarity", "dehaze", "vignette", "grain"]) || !part && crate::photo_blur::changed(s, c),
-        Tab::Frame => lies(&["crop", "rotation", "pitch", "yaw", "distort", "flip_h", "flip_v"]) || m.is_some_and(|m| m.decode.raw.lens == Some(false)) || fx(&["purple_fringe", "green_fringe"]) || fx(&["aberration_red", "aberration_blue"]) && !pn_engine::photos::likeness(c),
+        Tab::Frame => lies(&["crop", "rotation", "pitch", "yaw", "distort", "distort_edge", "flip_h", "flip_v"]) || m.is_some_and(|m| m.decode.raw.lens == Some(false)) || fx(&["purple_fringe", "green_fringe"]) || fx(&["aberration_red", "aberration_blue"]) && !pn_engine::photos::likeness(c),
         Tab::Repair => !pn_commands::tools::photo_repair::of(c).is_empty(),
         Tab::Info => false,
     }).fold(0, |v, (i, _)| v | 1 << i)

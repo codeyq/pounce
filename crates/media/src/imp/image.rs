@@ -962,14 +962,21 @@ impl Source {
                     m.insert("rating".into(), format!("{r}"));
                 }
             }
-            if let Some(g) = sub(&self.props, kCGImagePropertyGPSDictionary) {
-                if let (Some(a), Some(b)) = (get_f64(&g, kCGImagePropertyGPSLatitude), get_f64(&g, kCGImagePropertyGPSLongitude)) {
-                    let sign = |k: &CFString, c: &str| if get_str(&g, k).is_some_and(|s| s == c) { -1.0 } else { 1.0 };
-                    m.insert("gps".into(), format!("{:+.4}{:+.4}/", a * sign(kCGImagePropertyGPSLatitudeRef, "S"), b * sign(kCGImagePropertyGPSLongitudeRef, "W")));
-                }
-            }
+        }
+        if let Some([a, b]) = self.place() {
+            m.insert("gps".into(), format!("{a:+.4}{b:+.4}/"));
         }
         m
+    }
+    /// Where it was taken, as its camera (or a program since) wrote it: latitude and longitude in degrees, south and west below 0.
+    fn place(&self) -> Option<[f64; 2]> {
+        // SAFETY: constant keys.
+        unsafe {
+            let g = sub(&self.props, kCGImagePropertyGPSDictionary)?;
+            let (a, b) = (get_f64(&g, kCGImagePropertyGPSLatitude)?, get_f64(&g, kCGImagePropertyGPSLongitude)?);
+            let sign = |k: &CFString, c: &str| if get_str(&g, k).is_some_and(|s| s == c) { -1.0 } else { 1.0 };
+            Some([a * sign(kCGImagePropertyGPSLatitudeRef, "S"), b * sign(kCGImagePropertyGPSLongitudeRef, "W")]).filter(|p| pn_model::place_of(&pn_model::place_text(*p)).is_some())
+        }
     }
     /// EXIF in the vocabulary movies use.
     fn camera(&self) -> std::collections::BTreeMap<String, String> {
@@ -998,6 +1005,8 @@ impl Source {
                 put("focal_length", get_f64(&e, kCGImagePropertyExifFocalLength).map(|n| format!("{} mm", plain(n, 2))));
             }
         }
+        // where it was taken is what the file says, as of a film (`pn_model::MediaItem::located`); a place that is told is kept apart from it
+        put("gps", self.place().map(pn_model::place_text));
         m
     }
 }

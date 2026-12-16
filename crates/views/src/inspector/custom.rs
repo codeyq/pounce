@@ -76,6 +76,11 @@ fn row(ui: &mut Ui, f: &FieldDef, now: &str, mixed: bool) -> Option<Value> {
             let o = Dropdown::new(Caption::keyed("value", &f.name), &list).at(at).show(ui, &mut i);
             (o.changed && i != was).then(|| if i == 0 { json!("") } else { json!(f.choices[i - 1]) })
         }
+        FieldKind::Number => {
+            let n = crate::number_field::Number::new("value", &f.name, (-1e12, 1e12)).soft(0.0, 100.0).decimals(6);
+            let has = (!mixed).then(|| now.parse::<f64>().ok()).flatten();
+            n.show(ui, at, has).filter(|x| x.done && x.v != has).map(|x| x.v.map_or(json!(""), |v| json!(v)))
+        }
         _ => {
             let shown = if mixed { "" } else { now };
             typed(ui, "value", &f.name, at, shown).map(|x| json!(x))

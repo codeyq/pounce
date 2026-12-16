@@ -8,7 +8,9 @@ pub const PARTS: &[&str] = &["light", "color", "detail", "effects", "lens", "mas
 pub(super) const USUAL: usize = 6;
 
 /// What is of the one photo that it was done to, whoever it is developed with: values of `photo op=edit`.
-pub(super) const OF_ONE: [&str; 11] = ["crop", "aspect", "compose", "straighten", "flip_h", "flip_v", "turn", "upright", "vertical", "horizontal", "distortion"];
+pub(super) const OF_ONE: [&str; 12] = ["crop", "aspect", "compose", "straighten", "flip_h", "flip_v", "turn", "upright", "vertical", "horizontal", "distortion", "edge_distortion"];
+/// Of them, what is done about the lens: the photos of a set were taken with one.
+pub(super) const LENS: [&str; 2] = ["distortion", "edge_distortion"];
 /// How camera RAW is developed, as far as it is seen. (What is not here says how its file is read: size, space, gamut.)
 pub(super) const RAW: [(&str, &str); 9] = [
     ("raw_exposure", "light"),
@@ -55,7 +57,7 @@ pub fn of_clip(id: &str) -> Option<&'static str> {
         // (how its frame is filled is the album's)
         ("fit", _) => return None,
         (_, "crop" | "transform" | "input_sizing" | "sphere") => "frame",
-        ("distort", _) => "lens",
+        ("distort" | "distort_edge", _) => "lens",
         (_, "upscale") => "detail",
         (_, "composite" | "lens" | "stabilization" | "eyes" | "cinematic") => "effects",
         _ => return None,
@@ -64,7 +66,7 @@ pub fn of_clip(id: &str) -> Option<&'static str> {
 /// A value of `photo op=edit`. None: a photo has no such thing.
 pub fn of_value(k: &str) -> Option<&'static str> {
     match k {
-        "distortion" => Some("lens"),
+        "distortion" | "edge_distortion" => Some("lens"),
         "white_balance" => Some("color"),
         k if OF_ONE.contains(&k) => Some("frame"),
         k if hdr::is(k) => Some("light"),
@@ -174,11 +176,12 @@ mod tests {
             ("color", &["temp", "tint", "white_balance", "raw_temperature", "color_boost", "saturation", "black_and_white", "look", "purple_hue", "red_saturation", "grading_balance", "log_shadow"]),
             ("detail", &["sharpening", "sharpening_radius", "texture", "clarity", "dehaze", "nr_luma", "nr_chroma", "raw_noise"]),
             ("effects", &["vignette", "grain", "lens_blur"]),
-            ("lens", &["distortion", "raw_lens", "purple_fringe", "aberration_red"]),
+            ("lens", &["distortion", "edge_distortion", "raw_lens", "purple_fringe", "aberration_red"]),
             ("frame", &["crop", "straighten", "turn", "flip_h", "vertical"]),
         ] {
             all.iter().for_each(|k| assert_eq!(of_value(k), Some(g), "{k}"))
         }
         assert_eq!((of_effect("retouch"), of_clip("crop"), of_clip("pitch"), of_clip("distort")), (Some("repair"), Some("frame"), Some("frame"), Some("lens")));
+        assert_eq!(of_clip("distort_edge"), Some("lens"));
     }
 }

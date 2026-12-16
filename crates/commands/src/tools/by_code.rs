@@ -67,15 +67,13 @@ pub fn pieces(p: &Project, s: &Sequence, media: Id, a: Time, b: Time) -> Vec<Pie
             // a frame of the timeline shows what is recorded at its time
             let mut source = from - late - at[0];
             let mut from = from;
-            // (a timeline's frame that begins before the recording does shows its first picture, when that is the nearest; pictures that are shorter than that begin
-            // with the next frame, each at its time)
-            let one = p.media_item(media).and_then(|m| m.info.video.first().map(|v| v.rate.frame_dur())).unwrap_or(s.rate.frame_dur());
-            if source.0 * 2 < -one.0 {
+            // (a timeline's frame that begins before the recording does shows nothing of it: the next one shows its picture of that time. Its first picture there
+            // would put every picture behind it as much too early)
+            if source < -Time(64) {
                 from += s.rate.frame_dur();
                 source += s.rate.frame_dur();
             }
             // (its last frame there begins before the recording ends: rounded up, there would be nothing left of it)
-            let fd = s.rate.frame_dur();
             let to = if source + (to - from) > b + Time(64) { s.rate.snap_down(from + (b - source)).max(from) } else { to };
             (to > from && source >= -half).then(|| Piece { from, len: to - from, source: source.max(Time::ZERO), over })
         })
@@ -84,10 +82,18 @@ pub fn pieces(p: &Project, s: &Sequence, media: Id, a: Time, b: Time) -> Vec<Pie
 /// Places them on the first track above that is free there.
 pub fn put(p: &mut Project, seq: Id, media: Id, list: &[Piece], sound: bool) -> Result<Vec<Id>> {
     let mut made = vec![];
+    let rate = p.media_item(media).and_then(|m| m.info.video.first().map(|v| v.rate));
     for x in list {
-        let mut one = |p: &mut Project, len: Time| {
-            let src = ed::SourceSpec { media, src_in: Some(x.source), src_out: Some(x.source + len), want_audio: sound, ..Default::default() };
-            ed::place(p, seq, &src, ed::PlaceMode::PlaceOnTop, x.from, None, None, Some(len))
+        let one = |p: &mut Project, len: Time| -> Result<ed::Placed> {
+            // placed from the beginning of the picture that runs then (a place begins on the nearest one), then at its very time: every frame of the timeline shows
+            // the picture whose time it is, and there is as much of it as there is time
+            let from = rate.map_or(x.source, |r| r.snap_down(x.source + Time(64)).min(x.source));
+            let src = ed::SourceSpec { media, src_in: Some(from), src_out: Some(x.source + len), want_audio: sound, ..Default::default() };
+            let r = ed::place(p, seq, &src, ed::PlaceMode::PlaceOnTop, x.from, None, None, Some(len))?;
+            for id in r.video.iter().chain(&r.audio) {
+                p.clip_mut(seq, *id)?.src_in = x.source
+            }
+            Ok(r)
         };
         // (its last frame may begin behind the last picture of the recording)
         let fd = p.seq(seq).map_or(Time::ZERO, |s| s.rate.frame_dur());

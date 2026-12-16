@@ -83,19 +83,27 @@ pub(crate) struct Spatial {
     pub alpha: bool,
 }
 pub(crate) fn spatial(c: &mut Ctx, t: &Tex, s: &Spatial) -> Result<Tex> {
+    spatial_by(c, t, s, None)
+}
+/// `told`: how strong the noise is (1 x 1), instead of what is measured in `t`; and of how many frames around it `t` was fused (alpha: its share of them), whose noise it
+/// does not have.
+fn spatial_by(c: &mut Ctx, t: &Tex, s: &Spatial, told: Option<(&Tex, usize)>) -> Result<Tex> {
     let Spatial { luma, chroma, radius, mode, blend, alpha } = *s;
-    // (measured beside the smaller pictures: `Ctx::overlap`)
-    let blocks = blocks(c, t, alpha)?;
     let (sy, sc) = (portion(luma.max(chroma * 0.35)), portion(chroma));
     let levels = radius.clamp(0, 2) as usize;
-    let (mut pyr, mut level) = (vec![t.clone()], None);
+    let mut pyr = vec![t.clone()];
+    let level = match told {
+        Some((l, _)) => l.clone(),
+        // (measured beside the smaller pictures: `Ctx::overlap`)
+        None => {
+            let blocks = blocks(c, t, alpha)?;
+            of_whole(c, &blocks, 1)?
+        }
+    };
     for i in 0..levels {
         pyr.push(blur::down2(c, &pyr[i])?);
-        if level.is_none() {
-            level = Some(of_whole(c, &blocks, 1)?)
-        }
     }
-    let level = level.map_or_else(|| of_whole(c, &blocks, 1), Ok)?;
+    let fused = told.map_or(0, |t| t.1);
     let mut diff: Option<Tex> = None;
     for i in (0..=levels).rev() {
         let (last, src) = (i == 0, &pyr[i]);
@@ -113,9 +121,10 @@ pub(crate) fn spatial(c: &mut Ctx, t: &Tex, s: &Spatial) -> Result<Tex> {
             (3, Const::Bool(luma > 0.0)),
             (4, Const::Bool(chroma > 0.0)),
             (6, Const::Bool(alpha)),
+            (7, Const::Bool(fused > 0)),
         ];
         let corr = diff.as_ref().unwrap_or(src);
-        let u = [[sy * fall(0.5), sc * fall(0.62), blend, 0.0]];
+        let u = [[sy * fall(0.5), sc * fall(0.62), blend, fused as f32]];
         let pass = c.pass(&M, "nr_spatial").consts(&fc).ins(&[src, corr, &level]).u(&u).grid(Grid::Tiles(32));
         diff = Some(if last { pass.out(src)? } else { pass.within().at(src.width(), src.height(), fmt::RGBA16F)? });
     }
@@ -169,33 +178,74 @@ pub(crate) fn temporal(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], how: Temporal,
     let pass = c.pass(&M, "nr_temporal").consts(&[(5, Const::Int(n))]).ins(&ins).u(&u);
     if last { pass.out(t) } else { pass.within().like(t) }
 }
-/// What the network goes on from.
-fn own_of(c: &mut Ctx, fused: &Tex) -> Result<Tex> {
-    spatial(c, fused, &Spatial { luma: 0.45, chroma: 0.45, radius: 1, mode: 1, blend: 1.0, alpha: false })
+/// What the network goes on from: Pounce's own noise reduction of what was fused (`fused`, of `n` frames around it), told how much noise is left in each of its pixels:
+/// that of the frame (`noise`), less what the frames around it took out (`spatial_by`). Measured in the fused picture itself, the noise was the fine texture that fusing
+/// keeps, where a photograph has it everywhere (of a tennis player before a wire fence eight times the noise there was): it took the texture out with the noise, and the
+/// network did not bring it back.
+fn own_of(c: &mut Ctx, fused: &Tex, noise: &Tex, n: usize) -> Result<Tex> {
+    spatial_by(c, fused, &Spatial { luma: 0.45, chroma: 0.45, radius: 1, mode: 1, blend: 1.0, alpha: false }, Some((noise, n)))
 }
 /// What the network for film makes of it (`pn_vision::film_noise`): `amount` 0..1 of the way there.
 pub(crate) fn film(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], range: pn_model::FlowRange, amount: f32) -> Result<Tex> {
-    let (near, per, level) = film_sees(c, t, near, range)?;
-    let (q, f) = (c.env.q, film_noise::Film { frame: t, near: &near, per, level: &level });
+    let Sees { near, per, level, own, coarse, told } = film_sees(c, t, near, range)?;
+    let (q, f) = (c.env.q, film_noise::Film { frame: t, near: &near, per, level: &level, fine: &own, coarse: &coarse, told: &told });
     let net = networks::of(&c.env.plan.project, nets::For::FilmNoise)?.net;
     let made = film_noise::fused(c.cmd, q, &f)?;
-    let own = own_of(c, &made[0])?;
+    let own = own_of(c, &made[0], &told, near.len())?;
     film_noise::clean(c.cmd, q, &net, &f, &made, &own, amount)
 }
-type Sees = (Vec<(Tex, Tex)>, [f32; 2], Tex);
+/// What the network sees: frames around it with their motion, in pixels of `per` of the frame's; how strong the noise is (`level`, the larger of what the frame and what
+/// the frames around it say); and how strong it is for its own noise reduction (`own`): what the frame says, but no more than what the frames around it say (`nr_still`),
+/// which texture does not raise. (Where nothing but noise is, the two are as near as the measures are to each other: 0.89 to 0.95 and 0.88 to 0.92 of it, at 0.8 to 3 %.)
+/// `coarse`: the same of means of `film_noise::COARSE` x `COARSE` pixels, measured as `own` is; what the network changes is held to it. `told`: what its own noise
+/// reduction is told, `own` and a little more where the picture has grain of its own (`nr_told`).
+struct Sees {
+    near: Vec<(Tex, Tex)>,
+    per: [f32; 2],
+    level: Tex,
+    own: Tex,
+    coarse: Tex,
+    told: Tex,
+}
+/// Means of `m` x `m` pixels.
+fn means(c: &mut Ctx, t: &Tex, m: u32) -> Result<Tex> {
+    c.pass(&M, "nr_box").ins(&[t]).u(&[[m as f32, 0.0, 0.0, 0.0]]).at(t.width().div_ceil(m), t.height().div_ceil(m), fmt::RGBA16F)
+}
 fn film_sees(c: &mut Ctx, t: &Tex, near: &[(i32, Tex)], range: pn_model::FlowRange) -> Result<Sees> {
     let mut noise = level(c, t)?;
+    let (mut own, mut told) = (noise.clone(), None);
     let a = around(c, t, near, film_noise::NEAR, range)?;
     let (w, h) = (t.width(), t.height());
     let per = [w as f32 / a.size.0 as f32, h as f32 / a.size.1 as f32];
+    let m = film_noise::COARSE;
+    let tm = means(c, t, m)?;
+    let blocks_m = blocks(c, &tm, false)?;
+    let mut coarse = of_whole(c, &blocks_m, 2)?;
     if let Some(p) = a.pics.first() {
         let n = a.pics.len().min(2) - 1;
         let step = 16 * ((w as f32 * h as f32 / 5e5).sqrt().round() as u32).max(1);
-        let apart = c.pass(&M, "nr_apart").ins(&[t, p, &a.pics[n], &a.flows[0], &a.flows[n]]).u(&[[step as f32, per[0], per[1], 0.0]]).at(w.div_ceil(step), h.div_ceil(step), Fmt::RG16Float)?;
+        let ins = [t, p, &a.pics[n], &a.flows[0], &a.flows[n]];
+        let u = [[step as f32, per[0], per[1], 0.0]];
+        let apart = c.pass(&M, "nr_apart").ins(&ins).u(&u).at(w.div_ceil(step), h.div_ceil(step), Fmt::RG16Float)?;
         let apart = measure(c, &apart)?;
-        noise = c.pass(&M, "nr_most").ins(&[&noise, &apart]).at(1, 1, Fmt::RG16Float)?
+        let still = c.pass(&M, "nr_still").ins(&ins).u(&u).at(w.div_ceil(step), h.div_ceil(step), Fmt::RG16Float)?;
+        let still = measure(c, &still)?;
+        own = c.pass(&M, "nr_least").ins(&[&noise, &still]).at(1, 1, Fmt::RG16Float)?;
+        told = Some((noise.clone(), still));
+        noise = c.pass(&M, "nr_most").ins(&[&noise, &apart]).at(1, 1, Fmt::RG16Float)?;
+        // the same of the means, each of the two frames beside it at the mean its motion leads to
+        let (pm, qm) = (means(c, p, m)?, means(c, &a.pics[n], m)?);
+        let step = 16 * ((tm.width() as f32 * tm.height() as f32 / 5e5).sqrt().round() as u32).max(1);
+        let u = [[step as f32, per[0] / m as f32, per[1] / m as f32, 0.0]];
+        let still = c.pass(&M, "nr_still").ins(&[&tm, &pm, &qm, &a.flows[0], &a.flows[n]]).u(&u).at(tm.width().div_ceil(step), tm.height().div_ceil(step), Fmt::RG16Float)?;
+        let still = measure(c, &still)?;
+        coarse = c.pass(&M, "nr_least").ins(&[&coarse, &still]).at(1, 1, Fmt::RG16Float)?
     }
-    Ok((a.pics.into_iter().zip(a.flows).collect(), per, noise))
+    let told = match told {
+        Some((frame, still)) => c.pass(&M, "nr_told").ins(&[&frame, &still, &coarse, &own]).at(1, 1, Fmt::RG16Float)?,
+        None => own.clone(),
+    };
+    Ok(Sees { near: a.pics.into_iter().zip(a.flows).collect(), per, level: noise, own, coarse, told })
 }
 /// What the network sees of a frame (0 of `frames`) and what it would see if that had no noise, for those who teach it (`examples/film_pairs.rs`): channels of
 /// `w` x `h` places in layers of four, and how strong the noise is.
@@ -208,10 +258,10 @@ pub fn film_pair(q: &Queue, frames: &[(i32, Tex)], clean: &Tex, w: usize, h: usi
     let env = Env { plan: &plan, frames: &none, q, below: None };
     let mut cmd = q.cmd("film pair");
     let mut c = Ctx::new(&mut cmd, &env, Time::ZERO, pn_color::space("rec709"));
-    let (near, per, level) = film_sees(&mut c, t, &near, Default::default())?;
-    let f = film_noise::Film { frame: t, near: &near, per, level: &level };
+    let Sees { near, per, level, own, coarse, told } = film_sees(&mut c, t, &near, Default::default())?;
+    let f = film_noise::Film { frame: t, near: &near, per, level: &level, fine: &own, coarse: &coarse, told: &told };
     let made = film_noise::fused(c.cmd, q, &f)?;
-    let own = own_of(&mut c, &made[0])?;
+    let own = own_of(&mut c, &made[0], &told, near.len())?;
     let b = [0; 2].map(|_| q.buffer(w * h * film_noise::SEEN.0 * 2));
     film_noise::seen(&mut cmd, &f, &made, &own, [0, 0], (w, h), &b[0])?;
     film_noise::seen(&mut cmd, &film_noise::Film { frame: clean, ..f }, &made, &own, [0, 0], (w, h), &b[1])?;

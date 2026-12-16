@@ -4,6 +4,7 @@
 use crate::session::Session;
 use pn_base::{Rect, rect};
 use pn_model::*;
+use pn_model::timelines::Glance;
 use pn_ui::core::Demo;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
@@ -33,30 +34,43 @@ struct Step {
     cmd: &'static str,
     done: fn(&Project) -> bool,
 }
-/// Timelines of a film: albums are of photos.
-fn films(p: &Project) -> impl Iterator<Item = &SequenceRef> {
-    p.sequences.values().filter(|q| !q.album)
-}
-fn clips(p: &Project) -> impl Iterator<Item = &ClipRef> {
-    films(p).flat_map(|q| q.tracks().flat_map(|t| t.clips.iter()))
+/// Something is in a timeline (`f`): those that are read are looked through first; of the others only those that `may` have it, by what they are at a
+/// glance and what their text has, and only when it is found nowhere in those that are read. `films`: albums, which are of photos, are left out.
+fn found(p: &Project, films: bool, may: impl Fn(&Glance, &dyn Fn(&str) -> bool) -> bool, f: impl Fn(&Sequence) -> bool) -> bool {
+    let wanted = |q: &Sequence| (!films || !q.album) && f(q);
+    p.sequences.loaded().any(|(_, q)| wanted(q)) || p.sequences.read_where(|g, has| (!films || !g.album) && may(g, has)).any(|q| wanted(q))
 }
 fn photos(p: &Project) -> impl Iterator<Item = &ClipRef> {
-    p.sequences.values().filter(|q| q.album).flat_map(|q| q.video.iter().flat_map(|t| t.clips.iter()))
+    p.sequences.albums().flat_map(|q| q.video.iter().flat_map(|t| t.clips.iter()))
 }
 const STEPS: [Step; 10] = [
     Step { id: "import", cmd: "media.import", done: |p| !p.media.is_empty() },
-    Step { id: "place", cmd: "place.append", done: |p| clips(p).next().is_some() },
+    Step { id: "place", cmd: "place.append", done: |p| p.sequences.glances().any(|g| !g.album && g.clips > 0) },
     // a part of what there was
-    Step { id: "trim", cmd: "trim.tail", done: |p| clips(p).any(|c| c.src_in.0 > 0) || p.sequences.values().any(|q| q.video.iter().any(|t| t.clips.len() > 1)) },
-    Step { id: "grade", cmd: "grade.auto", done: |p| clips(p).any(|c| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| !n.params.is_empty()))) },
-    Step { id: "sound", cmd: "page.audio", done: |p| films(p).any(|q| q.audio.iter().any(|t| t.clips.iter().any(|c| !c.audio.is_empty() || c.fade_in.0 > 0 || c.fade_out.0 > 0))) },
-    Step { id: "title_step", cmd: "title.add", done: |p| clips(p).any(|c| c.kind == ClipKind::Title) },
+    Step {
+        id: "trim",
+        cmd: "trim.tail",
+        done: |p| {
+            let trimmed = |q: &Sequence| !q.album && q.tracks().flat_map(|t| &t.clips).any(|c| c.src_in.0 > 0);
+            found(p, false, |g, has| !g.album && has("\"src_in\": ") || g.pictures > 1, |q| trimmed(q) || q.video.iter().any(|t| t.clips.len() > 1))
+        },
+    },
+    Step { id: "grade", cmd: "grade.auto", done: |p| found(p, true, |_, has| has("\"grade\": "), |q| q.tracks().flat_map(|t| &t.clips).any(|c| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| !n.params.is_empty())))) },
+    Step {
+        id: "sound",
+        cmd: "page.audio",
+        done: |p| {
+            let heard = |q: &Sequence| q.audio.iter().any(|t| t.clips.iter().any(|c| !c.audio.is_empty() || c.fade_in.0 > 0 || c.fade_out.0 > 0));
+            found(p, true, |_, has| has("\"fade_in\": ") || has("\"fade_out\": ") || has("\"audio\": {"), heard)
+        },
+    },
+    Step { id: "title_step", cmd: "title.add", done: |p| found(p, true, |_, has| has("\"kind\": \"title\""), |q| q.tracks().flat_map(|t| &t.clips).any(|c| c.kind == ClipKind::Title)) },
     // whoever comes for photos
-    Step { id: "album", cmd: "media.album", done: |p| photos(p).next().is_some() },
+    Step { id: "album", cmd: "media.album", done: |p| p.sequences.glances().any(|g| g.album && g.clips > 0) },
     // (how camera RAW begins, and that a set was evened, nobody did)
     Step { id: "develop", cmd: "page.photo", done: |p| photos(p).any(|c| pn_commands::tools::photo_cull::edited(p, c)) },
     // (the albums of a catalogue come in a bin of its name; albums made here lie at the top until they are put into one)
-    Step { id: "lightroom", cmd: "photo.fromLightroom", done: |p| p.sequences.values().any(|q| q.album && q.bin != 0) },
+    Step { id: "lightroom", cmd: "photo.fromLightroom", done: |p| p.sequences.glances().any(|q| q.album && q.bin != 0) },
     // films and photos alike
     Step { id: "deliver", cmd: "page.deliver", done: |p| !p.queue.is_empty() },
 ];

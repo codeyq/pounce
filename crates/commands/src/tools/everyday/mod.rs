@@ -22,7 +22,7 @@ pub(crate) mod retime;
 pub(super) fn tools() -> Vec<ToolDef> {
     [gap::tool, nudge::tool, length::tool, replace::tool, matching::tool, build::tool, versus::tool, flags::tool, crop::tool, fades::tool, pan::tool, playback::tool, stills::tool, table::tool].iter().map(|f| f().into()).collect()
 }
-pub(crate) use crop::{fitted, ratio};
+pub(crate) use crop::{fitted, ratio, source};
 pub(crate) use flags::matches as flagged;
 /// (can be rehearsed, can be taken back with a batch); None = as other edits.
 pub(super) fn outside(tool: &str, op: &str) -> Option<(bool, bool)> {

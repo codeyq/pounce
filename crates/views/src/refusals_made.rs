@@ -559,6 +559,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{} is not a project file", "It is not a project file", "这不是项目文件"),
     ("{} is not what was written", "It is not what was written", "写入的内容不一致"),
     ("{} is no folder", "It is no folder", "这不是文件夹"),
+    ("{} is not there now: its sounds stay in the list", "{0} is not there now: its sounds stay in the list", "{0} 现在不在，其中的声音保留在列表中"),
     ("a library needs a name", "A library needs a name", "库需要名称"),
     ("there is a library '{}' already", "There is a library {0} already", "已有库 {0}"),
     ("{} is a library already", "It is a library already", "它已是库"),
@@ -693,6 +694,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("{} cannot reach Pounce", "{0} cannot reach Pounce", "{0} 无法连接到 Pounce"),
     ("cannot {}: this Mac does not allow agents to{}", "This Mac does not allow agents to: Settings › Agent", "本机不允许代理执行此操作：设置 › 代理"),
     ("cannot {}: a person decides about that{}", "A person decides about that", "此操作由使用者决定"),
+    ("{}: a person decides about each run of a provider{}", "A provider runs at your cost: you say yes to each run in the window", "生成服务的费用由你承担：每次运行都需你在窗口中同意"),
     // what others do at the same time, steps
     ("{} is reserved by {} for {} s more ({}){}", "It is reserved by {1}", "已被 {1} 保留"),
     ("{} was changed by {} in revision {}{}", "It was changed by {1} meanwhile: nothing was applied", "已被 {1} 更改，未应用"),

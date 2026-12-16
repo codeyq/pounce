@@ -441,7 +441,17 @@ impl Timeline {
             if pulled != 0.0 {
                 keys.set_height(ui, l.id, keys.row_height(l.id) + (pulled * 0.2).round().abs().max(1.0) * pulled.signum());
             }
-            if o.dragging && o.delta.y != 0.0 {
+            // (Esc in the middle: as high as before)
+            let was = id.child("before");
+            if o.pressed || o.drag_started {
+                *ui.state::<Option<f32>>(was) = keys.own_height_of(l.id);
+            }
+            if ui.taken_back(&o) {
+                match *ui.state::<Option<f32>>(was) {
+                    Some(h) => keys.set_height(ui, l.id, h),
+                    None => keys.own_height(ui, l.id),
+                }
+            } else if o.dragging && o.delta.y != 0.0 {
                 let n = keys.rows(l.id).map_or(1, |r| r.rows.iter().filter(|x| matches!(x.2, Row::Param { .. }) && x.1 > 0.0).count()).max(1) as f32;
                 let t: &mut f32 = ui.state::<f32>(id);
                 *t += if grammar::careful(m) { grammar::FINE } else { 1.0 } * o.delta.y;
@@ -482,7 +492,7 @@ impl Timeline {
                     s.place_playhead(h.at, false);
                 }
                 if o.double_clicked {
-                    // its value for typing (GT-2)
+                    // a keyframe is an object: a double-click opens it, its value for typing (GT-2)
                     if let Some(Obj::Key(a, _)) = h.keys.first().map(|k| k.0.clone()) {
                         s.place_playhead(h.at, false);
                         ui.type_over(&a);

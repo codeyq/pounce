@@ -119,6 +119,8 @@ const NAMES: [&str; 38] = [
     "rules.f.album",
     "rules.f.place",
 ];
+/// Fields whose value is one number.
+const NUMBERS: [&str; 7] = ["fps", "iso", "rating", "used", "dur", "sure", "group"];
 /// What a rule of this field begins with.
 fn first(field: &str) -> (&'static str, &'static str) {
     match field {
@@ -346,6 +348,11 @@ fn rule(ui: &mut Ui, x: &Rule, path: &Path, depth: u32, out: &mut Option<Change>
     let set = values(x.field);
     if set.is_empty() {
         if let Some(v) = typed(ui, "value", tr("rules.value").text, r, &x.value) {
+            // (a rule that compares numbers takes what every number takes: 1600/2)
+            let v = match pn_ui::core::value::parse_number(&v, x.value.parse().unwrap_or(0.0), "").filter(|_| NUMBERS.contains(&x.field)) {
+                Some(n) => format!("{n}"),
+                None => v,
+            };
             *out = Some(Change::Value(path.clone(), v));
         }
     } else {

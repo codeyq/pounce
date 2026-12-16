@@ -2,7 +2,7 @@
 //!
 //! Everything runs on-device and needs no permission. Every object lives inside one call on the calling thread (or inside a `!Send` handle that
 //! stays on its thread), inputs are `Picture`s, outputs are owned values in normalized top-left coordinates. Vision is not thread-affine, so
-//! different threads may call these functions at the same time.
+//! different threads may call these functions at the same time, and each answers what it answers alone (`BODIES`).
 #![allow(unsafe_code)]
 use crate::frames::Picture;
 use crate::geom::Box2;
@@ -117,6 +117,17 @@ fn perform(what: &str, pb: &PixelBuffer, r: &VNRequest) -> Result<Retained<VNIma
     let h = handler(pb);
     h.performRequests_error(&NSArray::from_slice(&[r])).or_else(|e| failed(what, e))?;
     Ok(h)
+}
+/// Vision has one network of a process for the joints of bodies and one for those of hands. Each takes pictures in some shapes (wide, upright, square), and of requests that
+/// are made at the same time for pictures of different shapes some are answered in the shape of another: other joints than the picture alone has, or none (macOS 27.2: up to
+/// two of three answers; `what_is_asked_beside_others_is_answered_the_same`). So each of the two looks at one picture at a time, which is how Vision works through them anyway.
+/// Every other request answers the same beside everything. Whoever holds a turn waits for Vision and for nothing of ours: no lock, no command to the GPU, no task of a pool is
+/// begun in it, so each turn ends and nobody can wait in a circle.
+static BODIES: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+static HANDS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+fn perform_in_turn(turn: &parking_lot::Mutex<()>, what: &str, pb: &PixelBuffer, r: &VNRequest) -> Result<Retained<VNImageRequestHandler>> {
+    let _alone = turn.lock();
+    perform(what, pb, r)
 }
 /// Initialized request of a class whose plain `init` is public.
 fn fresh<T: Message>(a: Allocated<T>, init: unsafe fn(Allocated<T>) -> Retained<T>) -> Retained<T> {
@@ -291,7 +302,7 @@ pub const LIMBS: [(usize, usize); 16] = [(0, 7), (7, 5), (7, 6), (5, 8), (8, 10)
 pub fn bodies(p: &Picture) -> Result<Vec<Body>> {
     autorelease(|| {
         let r = fresh(VNDetectHumanBodyPoseRequest::alloc(), VNDetectHumanBodyPoseRequest::init);
-        perform("body poses", &p.buffer()?, &r)?;
+        perform_in_turn(&BODIES, "body poses", &p.buffer()?, &r)?;
         // SAFETY: constants of the framework.
         let names = unsafe {
             [
@@ -318,6 +329,48 @@ pub fn bodies(p: &Picture) -> Result<Vec<Body>> {
         };
         // SAFETY: results of a performed request; a joint that is not there is an error, plain property reads otherwise.
         let of = |o: &VNHumanBodyPoseObservation| names.map(|n| unsafe { o.recognizedPointForJointName_error(n).ok().map(|q| (q.location(), q.confidence())) }.filter(|q| q.1 > 0.0).map_or([0.0; 3], |(q, c)| { let q = point(q); [q[0], q[1], c] }));
+        // SAFETY: as above.
+        Ok(unsafe { r.results() }.map(|v| v.iter().map(|o| of(&o)).collect()).unwrap_or_default())
+    })
+}
+/// Joints of a hand, in the order of `hands`: the wrist, then of the thumb and of each finger from the hand outwards (four each): where each is, and how sure
+/// it is (0: not seen).
+pub type Hand = [[f32; 3]; 21];
+/// The hands in a picture, the largest `most` of them (Vision's `VNDetectHumanHandPoseRequest`, at most six).
+pub fn hands(p: &Picture, most: usize) -> Result<Vec<Hand>> {
+    autorelease(|| {
+        let r = fresh(VNDetectHumanHandPoseRequest::alloc(), VNDetectHumanHandPoseRequest::init);
+        // SAFETY: plain property write before the request is performed, in the documented range (1 to 6).
+        unsafe { r.setMaximumHandCount(most.clamp(1, 6)) };
+        perform_in_turn(&HANDS, "hand poses", &p.buffer()?, &r)?;
+        // SAFETY: constants of the framework.
+        let names = unsafe {
+            [
+                VNHumanHandPoseObservationJointNameWrist,
+                VNHumanHandPoseObservationJointNameThumbCMC,
+                VNHumanHandPoseObservationJointNameThumbMP,
+                VNHumanHandPoseObservationJointNameThumbIP,
+                VNHumanHandPoseObservationJointNameThumbTip,
+                VNHumanHandPoseObservationJointNameIndexMCP,
+                VNHumanHandPoseObservationJointNameIndexPIP,
+                VNHumanHandPoseObservationJointNameIndexDIP,
+                VNHumanHandPoseObservationJointNameIndexTip,
+                VNHumanHandPoseObservationJointNameMiddleMCP,
+                VNHumanHandPoseObservationJointNameMiddlePIP,
+                VNHumanHandPoseObservationJointNameMiddleDIP,
+                VNHumanHandPoseObservationJointNameMiddleTip,
+                VNHumanHandPoseObservationJointNameRingMCP,
+                VNHumanHandPoseObservationJointNameRingPIP,
+                VNHumanHandPoseObservationJointNameRingDIP,
+                VNHumanHandPoseObservationJointNameRingTip,
+                VNHumanHandPoseObservationJointNameLittleMCP,
+                VNHumanHandPoseObservationJointNameLittlePIP,
+                VNHumanHandPoseObservationJointNameLittleDIP,
+                VNHumanHandPoseObservationJointNameLittleTip,
+            ]
+        };
+        // SAFETY: results of a performed request; a joint that is not there is an error, plain property reads otherwise.
+        let of = |o: &VNHumanHandPoseObservation| names.map(|n| unsafe { o.recognizedPointForJointName_error(n).ok().map(|q| (q.location(), q.confidence())) }.filter(|q| q.1 > 0.0).map_or([0.0; 3], |(q, c)| { let q = point(q); [q[0], q[1], c] }));
         // SAFETY: as above.
         Ok(unsafe { r.results() }.map(|v| v.iter().map(|o| of(&o)).collect()).unwrap_or_default())
     })

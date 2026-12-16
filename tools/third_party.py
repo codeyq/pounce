@@ -29,6 +29,7 @@ COLOUR = [
     ("telemetry-parser", "https://github.com/AdrianEddy/telemetry-parser", "names and numbers of the motion that cameras record, and how they are scaled", "telemetry-parser.txt"),
     ("gpmf-parser", "https://github.com/gopro/gpmf-parser", "the GPMF documentation of GoPro", "gpmf-parser.txt"),
     ("CLDR, Unihan and the Universal Declaration of Human Rights in Unicode", "https://www.unicode.org", "how frequent characters are in Chinese, Korean and Japanese", "unicode-3.0.txt"),
+    ("The Unicode Character Database 15.1", "https://www.unicode.org/ucd", "canonical decompositions, the compositions that are left out and the combining classes, by which letters and their marks are composed on paper", "unicode-3.0.txt"),
     ("minimp3", "https://github.com/lieff/minimp3", "code tables, bands and window of MP3", "minimp3.txt"),
     ("Alembic", "https://github.com/alembic/alembic", "the layout of Ogawa archives and what their schemas mean", "alembic.txt"),
     ("OpenUSD", "https://github.com/PixarAnimationStudios/OpenUSD", "the layout of binary USD files and what its schemas mean", "openusd.txt"),

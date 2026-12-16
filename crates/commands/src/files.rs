@@ -961,7 +961,7 @@ mod tests {
             ("panels.rs", "write_atomic(", 1),
             ("recent.rs", "remove_file(", 1),
             ("recent.rs", "write_atomic(", 2),
-            ("steps.rs", "OpenOptions", 2),
+            ("steps.rs", "append_own(", 2),
             // (Pounce's own: the steps of earlier sessions of a project that is locked with a key are not kept)
             ("steps.rs", "remove_file(", 1),
             ("steps.rs", "write_atomic(", 1),
@@ -988,7 +988,9 @@ mod tests {
             ("providers.rs", "write_atomic(", 1),
             // (what a provider made: new names in the folder Generated beside the project)
             ("tools/generate.rs", "Output::clone_of(", 1),
-            // (beside the project, under a name that is free; of a rehearsal among what goes by itself)
+            // (beside the project, under a name that is free, taken before it is written: two pieces composed at once are two files; of a rehearsal among
+            // what goes by itself)
+            ("tools/score.rs", "OpenOptions", 1),
             ("tools/score.rs", "write_wav(", 2),
             ("tools/story/cover.rs", "Output::create(", 1),
             // (a sound that comes with Pounce, beside the project)
@@ -1062,7 +1064,7 @@ mod tests {
             ("calibration.rs", "write_own(", 2),
             ("tools/calibrate.rs", "write_own(", 2),
         ];
-        let calls = ["fs::write(", "File::create(", "OpenOptions", "write_atomic(", "write_output(", "write_own(", "Output::create(", "Output::own(", "Output::clone_of(", "fs::rename(", "fs::copy(", "sys::copy_file(", "save_image(", "write_wav(", "save_project(", "create_writer(", "serialize::prepare(", "rename_new(", "rename_exclusive(", "remove_file(", "remove_dir(", "remove_dir_all("];
+        let calls = ["fs::write(", "File::create(", "OpenOptions", "write_atomic(", "write_output(", "write_own(", "append_own(", "Output::create(", "Output::own(", "Output::clone_of(", "fs::rename(", "fs::copy(", "sys::copy_file(", "save_image(", "write_wav(", "save_project(", "create_writer(", "serialize::prepare(", "rename_new(", "rename_exclusive(", "remove_file(", "remove_dir(", "remove_dir_all("];
         let mut files = vec![root.clone()];
         let mut seen: Vec<(String, &str, usize)> = vec![];
         while let Some(f) = files.pop() {

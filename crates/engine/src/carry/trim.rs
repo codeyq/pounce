@@ -1,6 +1,9 @@
 //! Parts of movies without changing a picture: the packets that are needed are copied, tables are written anew, pictures and sound stay bit for
 //! bit what the camera wrote. The part begins at a picture that can be decoded by itself (long groups of pictures keep what comes before it),
-//! timecode goes on from there. For QuickTime and MP4 files whose tables lie in one place; every other file is copied as a whole.
+//! timecode goes on from there. For QuickTime and MP4 files whose tables lie in one place, MXF, AVI and Matroska of pictures that are each whole by themselves
+//! (`pn_mxf::cut`, `avi`, `mkv`), and runs of numbered pictures (each picture is a file: the part is the files of its pictures); every other file is copied as a whole.
+mod avi;
+mod mkv;
 use pn_base::*;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
@@ -347,15 +350,84 @@ impl Movie {
 }
 /// The part of a movie that holds all `ranges` and can be cut out of it; None when the file has to be copied as a whole, or almost.
 pub fn plan(path: &Path, ranges: &[(Time, Time)]) -> Result<Option<(Time, Time)>> {
-    let (Some(a), Some(b)) = (ranges.iter().map(|r| r.0).min(), ranges.iter().map(|r| r.1).max()) else { return Ok(None) };
+    Ok(planned(path, ranges)?.ok())
+}
+/// The same, or why the file is copied whole, in words.
+pub fn planned(path: &Path, ranges: &[(Time, Time)]) -> Result<std::result::Result<(Time, Time), String>> {
+    let (Some(a), Some(b)) = (ranges.iter().map(|r| r.0).min(), ranges.iter().map(|r| r.1).max()) else { return Ok(Err("nothing of it is used".into())) };
     let ext = file_ext(&path.to_string_lossy());
-    if !["mov", "mp4", "m4v", "qt", "m4a"].contains(&ext.as_str()) {
-        return Ok(None);
+    match ext.as_str() {
+        "mxf" => return mxf_plan(path, (a, b)),
+        "avi" => return avi::plan(path, (a, b)),
+        "mkv" | "webm" => return mkv::plan(path, (a, b)),
+        "mov" | "mp4" | "m4v" | "qt" | "m4a" => {}
+        _ => return Ok(Err(format!("{} files are copied whole; QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut", ext.to_uppercase()))),
     }
-    let Some(m) = open(path)? else { return Ok(None) };
-    let Some((from, to)) = m.part(a, b) else { return Ok(None) };
+    let Some(m) = open(path)? else { return Ok(Err("its tables are in pieces, as in a fragmented movie, or damaged: it is copied whole".into())) };
+    let Some((from, to)) = m.part(a, b) else { return Ok(Err("its pictures cannot be cut apart there without decoding: it is copied whole".into())) };
     let worth = (to - from).secs() < m.end().secs() * WORTH;
-    Ok((worth && from < to && from <= a.max(Time::ZERO) && from.0 >= 0).then_some((from, to)))
+    if !worth {
+        return Ok(Err("what is used, with what its pictures depend on, is nearly all of it: it is copied whole".into()));
+    }
+    Ok(if from < to && from <= a.max(Time::ZERO) && from.0 >= 0 { Ok((from, to)) } else { Err("its pictures cannot be cut apart there without decoding: it is copied whole".into()) })
+}
+// ------------------------------------------------------------------ MXF
+/// The edit rate of an MXF file that can be cut, as a rate of frames.
+fn mxf_rate(path: &Path) -> Result<std::result::Result<(FrameRate, u64), String>> {
+    let c = match pn_mxf::cut::cuttable(path).map_err(|e| anyhow!("{}: {e}", path.display()))? {
+        Ok(c) => c,
+        Err(why) => return Ok(Err(format!("{why}: it is copied whole"))),
+    };
+    let r = FrameRate::new(i32::try_from(c.rate.num).unwrap_or(0), i32::try_from(c.rate.den).unwrap_or(0));
+    Ok(if r.num > 0 && r.den > 0 { Ok((r, c.units)) } else { Err("it does not say its edit rate: it is copied whole".into()) })
+}
+/// Whole edit units of an MXF file that hold [a, b).
+fn mxf_plan(path: &Path, (a, b): (Time, Time)) -> Result<std::result::Result<(Time, Time), String>> {
+    let (r, units) = match mxf_rate(path)? {
+        Ok(x) => x,
+        Err(why) => return Ok(Err(why)),
+    };
+    let all = units as i64;
+    let x = r.to_frame(a.max(Time::ZERO)).clamp(0, all);
+    let y = (r.to_frame(b - Time(1)) + 1).clamp(x, all);
+    if (y - x) as f64 > all as f64 * WORTH {
+        return Ok(Err("what is used is nearly all of it: it is copied whole".into()));
+    }
+    Ok(if x < y { Ok((r.from_frame(x), r.from_frame(y))) } else { Err("nothing of it is used".into()) })
+}
+fn mxf_write(src: &Path, dst: &Path, (from, to): (Time, Time), step: &mut dyn FnMut(f64) -> Result<()>) -> Result<()> {
+    let (r, _) = mxf_rate(src)?.map_err(|why| anyhow!("{} cannot be cut: {why}", src.display()))?;
+    let units = r.to_frame_round(from).max(0) as u64..r.to_frame_round(to).max(0) as u64;
+    pn_mxf::cut::cut(src, dst, units, &mut |f| step(f).map_err(|e| std::io::Error::other(format!("{e:#}")))).map_err(|e| anyhow!("{e}"))
+}
+// ------------------------------------------------------------------ runs of pictures
+/// A run of numbered pictures cut to a part: the files of it that are there, the number of its first picture, how many pictures it has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunPart {
+    pub files: Vec<std::path::PathBuf>,
+    pub first: i64,
+    pub frames: u32,
+}
+/// The part of a run of numbered pictures that holds [a, b): whole pictures, beginning with one that is there (where one is missing, the one before it is shown). None: it is no
+/// run, or the part is almost all of it.
+pub fn run_plan(m: &pn_model::MediaItem, (a, b): (Time, Time)) -> Option<(Time, Time)> {
+    let (pn_model::Pictures::Run { first, frames, .. }, Some(r)) = (m.pictures(), m.info.video.first().map(|v| v.rate).filter(|r| r.num > 0)) else { return None };
+    let n = numbered::Numbered::any(Path::new(&m.path))?;
+    let all = frames as i64;
+    let mut x = r.to_frame(a.max(Time::ZERO)).clamp(0, all);
+    let y = (r.to_frame(b - Time(1)) + 1).clamp(x, all);
+    while x > 0 && !n.has(first + x) {
+        x -= 1
+    }
+    ((y - x) as f64 <= all as f64 * WORTH && x < y).then(|| (r.from_frame(x), r.from_frame(y)))
+}
+/// What `run_plan` gave, as files.
+pub fn run_part(m: &pn_model::MediaItem, (a, b): (Time, Time)) -> Option<RunPart> {
+    let (pn_model::Pictures::Run { first, .. }, Some(r)) = (m.pictures(), m.info.video.first().map(|v| v.rate).filter(|r| r.num > 0)) else { return None };
+    let n = numbered::Numbered::any(Path::new(&m.path))?;
+    let (x, y) = (r.to_frame_round(a), r.to_frame_round(b));
+    let files = (first + x..first + y).filter(|k| n.has(*k)).map(|k| n.path(k)).collect();
+    Some(RunPart { files, first: first + x, frames: u32::try_from(y - x).ok()? })
 }
 // ------------------------------------------------------------------ writing
 fn runs<T: PartialEq + Copy>(v: impl Iterator<Item = T>) -> Vec<(u32, T)> {
@@ -408,6 +480,12 @@ fn set_times(d: &mut [u8], v0: usize, v1: usize, value: u64) {
 }
 /// Writes the part [from, to) of a movie, as `plan` gave it, into a new file. `step` is told how much is done and may stop it.
 pub fn write(src: &Path, dst: &Path, part: (Time, Time), step: &mut dyn FnMut(f64) -> Result<()>) -> Result<()> {
+    match file_ext(&src.to_string_lossy()).as_str() {
+        "mxf" => return mxf_write(src, dst, part, step),
+        "avi" => return avi::write(src, dst, part, step),
+        "mkv" | "webm" => return mkv::write(src, dst, part, step),
+        _ => {}
+    }
     let m = open(src)?.with_context(|| format!("{} cannot be cut without decoding it", src.display()))?;
     let (from, to) = part;
     ensure!(from < to, "the part is empty");

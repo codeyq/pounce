@@ -26,7 +26,15 @@ enum Of {
     Picture { seq: Id, clip: Id, media: Id, stream: u32, tail: bool, frames: i64, rate: FrameRate, size: (u32, u32), span: (i64, i64), inner: Option<Id> },
     /// Sound before or after one: samples. `end`: where it ends of which there may be more.
     Sound { seq: Id, clip: Id, media: Id, stream: u32, tail: bool, frames: i64, end: Option<i64>, inner: Option<Id> },
-    New { size: (u32, u32) },
+    /// Something new; onto a timeline where one was asked for.
+    New { size: (u32, u32), onto: Option<Onto> },
+}
+/// Where what is made goes, as it was when it was asked for: a run takes as long as a service does, and meanwhile another timeline may be shown, or the playhead moved.
+#[derive(Clone, Copy)]
+struct Onto {
+    seq: Id,
+    at: Time,
+    track: Option<Id>,
 }
 pub(crate) struct Plan {
     pub p: Provider,
@@ -46,6 +54,44 @@ fn extended<'a>(p: &'a Project, k: &Clip) -> Option<&'a SequenceRef> {
     let s = p.seq(k.sequence).filter(|_| matches!(k.kind, ClipKind::Multicam | ClipKind::Compound))?;
     let [t] = s.tracks().collect::<Vec<_>>()[..] else { return None };
     t.clips.iter().any(|c| p.media.get(&c.media).is_some_and(|m| m.fields.get(KEPT[1]).is_some_and(|f| f == "extend"))).then_some(s)
+}
+/// A copy of a film for other applications: every clip that was extended is its recording again, with its reel and time code, as it was before (handles are for what is
+/// done to a cut afterwards, also elsewhere; what was made beyond the recording is in no file that they open). Of these, the clips of which more is seen than was recorded:
+/// (timeline, name).
+pub(crate) fn as_recordings(p: &mut Project) -> Vec<(Id, String)> {
+    let mut beyond = vec![];
+    for id in p.sequences.keys().copied().collect::<Vec<_>>() {
+        let Some(s) = p.seq(id) else { continue };
+        let mut now: Vec<(Id, Clip)> = vec![];
+        for c in s.tracks().flat_map(|t| &t.clips) {
+            let Some(inner) = extended(p, c) else { continue };
+            let made = |x: &&ClipRef| p.media.get(&x.media).is_some_and(|m| m.fields.get(KEPT[1]).is_some_and(|f| f == "extend"));
+            let Some(r) = inner.tracks().next().and_then(|t| t.clips.iter().find(|x| !made(x))) else { continue };
+            let shift = r.src_in - r.start;
+            let mut n = Clip::clone(c);
+            (n.kind, n.media, n.stream, n.sequence, n.angle, n.angle_grade) = (ClipKind::Media, r.media, r.stream, 0, 0, AngleGrade::default());
+            (n.input, n.channel_mode, n.channel_order) = (r.input.clone(), r.channel_mode, r.channel_order.clone());
+            n.src_in += shift;
+            n.remap.iter_mut().for_each(|x| x.src += shift);
+            let (a, b) = c.source_range();
+            if a < r.start || b > r.end() {
+                beyond.push((id, c.name.clone()))
+            }
+            now.push((c.id, n));
+        }
+        if now.is_empty() {
+            continue;
+        }
+        let Ok(q) = p.seq_mut(id) else { continue };
+        for t in q.tracks_mut() {
+            for c in Arc::make_mut(t).clips.iter_mut() {
+                if let Some((_, n)) = now.iter().find(|x| x.0 == c.id) {
+                    *c = Arc::new(n.clone())
+                }
+            }
+        }
+    }
+    beyond
 }
 /// What a call asks for; nothing is done.
 pub(crate) fn plan(app: &App, a: &Args) -> Result<Plan> {
@@ -93,14 +139,19 @@ pub(crate) fn plan(app: &App, a: &Args) -> Result<Plan> {
         }
     } else {
         let seq = app.seq(a).ok();
-        // (where it goes is looked at before anything is paid for)
+        // (where it goes is looked at before anything is paid for, and is where it goes)
+        let mut onto = None;
         if ["at", "track", "timeline"].iter().any(|k| a.get(k).is_some()) {
             let s = app.seq(a)?;
-            a.time("at", app, &s)?;
-            if let Some(t) = a.track("track", &s)?.and_then(|t| s.track(t)) {
+            let at = a.time("at", app, &s)?;
+            let track = a.track("track", &s)?;
+            if let Some(t) = track.and_then(|t| s.track(t)) {
                 let sound = matches!(kind.as_str(), "music" | "sfx");
                 ensure!(t.kind == if sound { TrackKind::Audio } else { TrackKind::Video }, "track: {} is asked for", if sound { "an audio track" } else { "a video track" });
                 ensure!(!t.locked, "track {} is locked", s.track_label(t.id))
+            }
+            if a.get("at").is_some() || track.is_some() {
+                onto = Some(Onto { seq: s.id, at: at.unwrap_or_else(|| app.playhead(&s)), track })
             }
         }
         let dur = a.dur("dur", seq.as_ref().map_or(app.project().default_rate, |s| s.rate))?.map(|d| d.secs());
@@ -117,7 +168,7 @@ pub(crate) fn plan(app: &App, a: &Args) -> Result<Plan> {
             _ => bail!("size: width and height, such as [1920, 1080]"),
         };
         ensure!((16..=16384).contains(&size.0) && (16..=16384).contains(&size.1), "size: 16 to 16384 each way");
-        (seconds, Of::New { size }, String::new())
+        (seconds, Of::New { size, onto }, String::new())
     };
     if let Some(most) = p.manifest.kinds.get(&kind).and_then(|k| k.most_seconds) {
         ensure!(seconds <= most, "provider {} makes at most {} s at once, not {} s", p.manifest.id, secs(most), secs(seconds))
@@ -131,7 +182,7 @@ impl Plan {
         let words = plain::line(a.str("prompt").unwrap_or("").trim());
         let (frames, size) = match self.of {
             Of::Picture { frames, size, .. } => (Some(frames), Some(size)),
-            Of::New { size } if matches!(self.kind.as_str(), "image" | "video") => (None, Some(size)),
+            Of::New { size, .. } if matches!(self.kind.as_str(), "image" | "video") => (None, Some(size)),
             _ => (None, None),
         };
         Asked {
@@ -153,11 +204,11 @@ pub(crate) fn preview(app: &App, a: &Value) -> Result<Asked> {
     let a = Args::new(a.clone())?;
     Ok(plan(app, &a)?.asked(&a))
 }
-/// What has to be asked before a call of an agent runs: None where it makes nothing (it is refused as it is), or where the person has said that it may.
+/// What has to be asked before a call of an agent runs, every time: None where it makes nothing (it is refused as it is).
 pub(crate) fn asks(app: &App, a: &Value) -> Option<Asked> {
     let a = Args::new(a.clone()).ok()?;
     let p = plan(app, &a).ok()?;
-    (a.str("cost") == Some(&providers::cost_text(&p.cost)) && !providers::unasked(&p.p, &p.cost)).then(|| p.asked(&a))
+    (a.str("cost") == Some(&providers::cost_text(&p.cost))).then(|| p.asked(&a))
 }
 
 // ------------------------------------------------------------------ the command
@@ -169,8 +220,8 @@ fn shown(k: &Known, whole: bool, texts: bool) -> Value {
             let m = &p.manifest;
             let w = |x: &providers::Words| json!({"en": plain::shown(&x.en), "zh": plain::shown(&x.zh)});
             let kinds: serde_json::Map<String, Value> = m.kinds.iter().map(|(k, v)| (k.clone(), match &v.price { None => json!("unknown"), Some(x) => json!({"currency": x.currency, "each": x.each, "second": x.second}) })).collect();
-            let (spent, left) = providers::today(&k.id).unwrap_or_default();
-            for (key, v) in [("name", json!(m.called())), ("name_zh", json!(plain::name(&m.name.zh, 60))), ("by", json!(plain::name(&m.by, 100))), ("price", Value::Object(kinds)), ("sends", w(&m.sends)), ("to", json!(plain::name(&m.to, 100))), ("hash", json!(p.hash)), ("per_day", json!(k.per_day)), ("spent_today", json!(spent)), ("left_today", json!(left))] {
+            let spent = providers::today(&k.id).unwrap_or_default();
+            for (key, v) in [("name", json!(m.called())), ("name_zh", json!(plain::name(&m.name.zh, 60))), ("by", json!(plain::name(&m.by, 100))), ("price", Value::Object(kinds)), ("sends", w(&m.sends)), ("to", json!(plain::name(&m.to, 100))), ("hash", json!(p.hash)), ("spent_today", json!(spent))] {
                 o[key] = v
             }
             if !m.key.en.trim().is_empty() {
@@ -224,7 +275,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if dry {
                 return would(format!("provider {id} may run from now on, as it is now"));
             }
-            providers::allow(id, hash, a.f64("per_day").unwrap_or(0.0))?;
+            providers::allow(id, hash)?;
             shown(&providers::find(id)?, false, false)
         }
         "provider_key" => {
@@ -264,8 +315,7 @@ fn generate(app: &App, c: &Ctx, a: &Args, dry: bool) -> Result<Out> {
     let cost = providers::cost_text(&p.cost);
     if dry {
         let q = p.asked(a);
-        let asks = if providers::unasked(&p.p, &p.cost) { "" } else { "; the person is asked when an agent calls" };
-        return Ok(json!({"dry_run": true, "done": false, "undoable": false, "provider": q.id, "cost": cost, "would": format!("run {q}"), "note": format!("cost=\"{cost}\" in the call has it made{asks}")}).into());
+        return Ok(json!({"dry_run": true, "done": false, "undoable": false, "provider": q.id, "cost": cost, "would": format!("run {q}"), "note": format!("cost=\"{cost}\" in the call has it made; the person is asked in the window when an agent calls, each time")}).into());
     }
     match a.str("cost") {
         Some(x) if x == cost => {}
@@ -273,13 +323,13 @@ fn generate(app: &App, c: &Ctx, a: &Args, dry: bool) -> Result<Out> {
         None => bail!("it costs {cost}: cost=\"{cost}\" in the call says that this is known, and has it made (dry_run=true shows what is sent). Nothing was made"),
     }
     by_whom(app, c, "pays for it")?;
-    // (an agent's run that nobody was asked about is one that the person lets it pay for)
+    // (the person's own hand, or their yes to exactly this run, with what it costs: nothing else pays)
     let own = crate::makers::own(&crate::doors::maker(app, c));
-    let within = !own && !crate::rights::provider_agreed(&p.asked(a));
+    ensure!(own || crate::rights::provider_agreed(&p.asked(a)), "the person at this Mac did not say yes to this run of provider {}: they are asked for each in the window, with what it costs. Nothing was made", p.p.manifest.id);
     let work = Work::new()?;
     let (job, name) = job(app, c, a, &p, &work)?;
     (c.progress)(0.0, "generating");
-    let said = providers::generate(&p.p, &p.kind, job, &work, &p.cost, within, c)?;
+    let said = providers::generate(&p.p, &p.kind, job, &work, &p.cost, c)?;
     // (what was made was paid for: what cannot be used is kept, and said)
     let kept = |e: AnyError| match put_aside(app, &work.all(), &name) {
         Ok(d) if !work.all().is_empty() => anyhow!("provider {}: {e:#}. Nothing was put into the film; what it made lies in {}", p.p.manifest.id, d.display()),
@@ -290,7 +340,7 @@ fn generate(app: &App, c: &Ctx, a: &Args, dry: bool) -> Result<Out> {
     let by = if model.is_empty() { format!("{} (provider)", p.p.manifest.called()) } else { format!("{}, {model} (provider)", p.p.manifest.called()) };
     let m = checked(&p, &files).and_then(|_| taken(app, &p, &files, &name)).map_err(kept)?;
     let mut m = m;
-    let paid = said["cost"].as_f64().filter(|x| (0.0..=1e6).contains(x)).zip(p.cost.as_ref()).map(|(x, k)| (x, k.1.clone())).or(p.cost.clone());
+    let paid = providers::said_cost(&said).zip(p.cost.as_ref()).map(|(x, k)| (x, k.1.clone())).or(p.cost.clone());
     for (k, v) in KEPT.iter().zip([by.clone(), p.kind.clone(), a.str("prompt").unwrap_or("").trim().to_string(), providers::cost_text(&paid)]) {
         if !v.is_empty() {
             m.fields.insert(k.to_string(), v);
@@ -300,7 +350,7 @@ fn generate(app: &App, c: &Ctx, a: &Args, dry: bool) -> Result<Out> {
     m.by_ai.entry(by.clone()).or_default().insert(if p.kind == "extend" { "extended" } else { "generated" }.into());
     let file = m.path.clone();
     let mut o = match &p.of {
-        Of::New { .. } => place(app, a, m),
+        Of::New { onto, .. } => place(app, a, m, *onto),
         _ => extend(app, a, &p, m),
     }
     .map_err(|e| anyhow!("{e:#}. What was made lies in {file}"))?;
@@ -312,7 +362,10 @@ fn generate(app: &App, c: &Ctx, a: &Args, dry: bool) -> Result<Out> {
     {
         value::warn(format!("it says that it cost {}, and {cost} was agreed to", providers::cost_text(&paid)))
     }
-    if let Of::New { size } = p.of
+    if !said["cost"].is_null() && providers::said_cost(&said).is_none() {
+        value::warn(format!("it says that it cost {}, which is no amount; {} is noted", plain::line(&said["cost"].to_string()), providers::cost_text(&paid)))
+    }
+    if let Of::New { size, .. } = p.of
         && let Some(v) = app.project().media.values().find(|m| m.path == file).and_then(|m| m.info.video.first().map(|v| (v.width, v.height)))
         && matches!(p.kind.as_str(), "image" | "video")
         && v != size
@@ -332,12 +385,15 @@ fn job(app: &App, c: &Ctx, a: &Args, p: &Plan, work: &Work) -> Result<(Value, St
     let mut name = if words.is_empty() { p.kind.clone() } else { words };
     let q = app.project();
     match &p.of {
-        Of::New { size } => {
+        Of::New { size, onto } => {
             if matches!(p.kind.as_str(), "image" | "video") {
                 (j["width"], j["height"]) = (json!(size.0), json!(size.1))
             }
             if p.kind == "video" {
-                let r = app.seq(a).map_or(q.default_rate, |s| s.rate);
+                let r = match onto {
+                    Some(o) => q.seq(o.seq).map_or(q.default_rate, |s| s.rate),
+                    None => app.seq(a).map_or(q.default_rate, |s| s.rate),
+                };
                 j["rate"] = json!([r.num, r.den])
             }
         }
@@ -520,39 +576,45 @@ fn of_the_recording(app: &App, media: Id, m: &mut MediaItem) {
         (m.exposure, m.pipeline) = (r.exposure, r.pipeline.clone());
     }
 }
-/// Into the bin Generated; with `at` or `track` onto the timeline.
-fn place(app: &App, a: &Args, m: MediaItem) -> Result<Value> {
-    let on = a.get("at").is_some() || a.get("track").is_some();
-    let seq = if on { Some(app.seq(a)?) } else { None };
-    let at = match &seq {
-        Some(s) => a.time("at", app, s)?.unwrap_or_else(|| app.playhead(s)),
-        None => Time::ZERO,
-    };
-    let track = seq.as_ref().map(|s| a.track("track", s)).transpose()?.flatten();
+/// Into the bin Generated; with `at` or `track` onto the timeline that was asked for, wherever the person is by now (`Onto`).
+fn place(app: &App, a: &Args, m: MediaItem, onto: Option<Onto>) -> Result<Value> {
     let sound = !m.info.has_video();
     let (o, info) = app.mutate(a, "Generate", |p| {
         let b = bin(p, "Generated");
         let media = p.add_media(MediaItem { bin: b, ..m.clone() });
-        let Some(s) = &seq else { return Ok(json!({"media": mid(media)})) };
+        let Some(Onto { seq, at, track }) = onto else { return Ok(json!({"media": mid(media)})) };
         let long = if m.info.is_still() { Time::SECOND * 5 } else { m.info.duration };
-        let free = |t: &Track| !t.locked && t.clips.iter().all(|x| x.end() <= at || x.start >= at + long);
         let kind = if sound { TrackKind::Audio } else { TrackKind::Video };
-        let q = p.seq(s.id).context("timeline")?;
-        if let Some(t) = track {
-            ensure!(q.track(t).is_some_and(|t| t.kind == kind), "track: {} is asked for", if sound { "an audio track" } else { "a video track" })
-        }
-        let to = match track {
+        // (over nothing: above what is there. Each of its sounds goes onto a track of its own that has nothing there, beside its picture as alone)
+        let sounds = m.info.audio.len();
+        let (to, beside) = {
+            let q = p.seq(seq).context("the timeline that it was asked for is not there any more")?;
+            if let Some(t) = track {
+                ensure!(q.track(t).is_some_and(|t| t.kind == kind), "track: {} is asked for", if sound { "an audio track" } else { "a video track" })
+            }
+            let free = |t: &Track| !t.locked && t.clips.iter().all(|x| x.end() <= at || x.start >= at + long);
+            // (the first of so many tracks in a row that are free: those that are not there yet are)
+            let run = |l: &[TrackRef], n: usize| (0..l.len()).find(|i| l[*i..(*i + n).min(l.len())].iter().all(|t| free(t))).map(|i| l[i].id);
+            let to = match track {
+                Some(t) => Some(t),
+                None if sound => run(&q.audio, sounds.max(1)),
+                None => run(&q.video, 1),
+            };
+            (to, (!sound && sounds > 0).then(|| run(&q.audio, sounds)))
+        };
+        let to = match to {
             Some(t) => t,
-            // (over nothing: above what is there)
-            None => match if sound { q.audio.iter().find(|t| free(t)) } else { q.video.iter().find(|t| free(t)) } {
-                Some(t) => t.id,
-                None => ed::add_track(p, s.id, kind, None, "")?,
-            },
+            None => ed::add_track(p, seq, kind, None, "")?,
+        };
+        let beside = match beside {
+            Some(Some(t)) => Some(t),
+            Some(None) => Some(ed::add_track(p, seq, TrackKind::Audio, None, "")?),
+            None => None,
         };
         let src = ed::SourceSpec { media, want_video: !sound, want_audio: true, ..Default::default() };
-        let (v, au) = if sound { (None, Some(to)) } else { (Some(to), None) };
-        let placed = ed::place(p, s.id, &src, ed::PlaceMode::Overwrite, at, v, au, None)?;
-        let q = p.seq(s.id).context("timeline")?;
+        let (v, au) = if sound { (None, Some(to)) } else { (Some(to), beside) };
+        let placed = ed::place(p, seq, &src, ed::PlaceMode::Overwrite, at, v, au, None)?;
+        let q = p.seq(seq).context("timeline")?;
         let clips: Vec<String> = placed.video.iter().chain(&placed.audio).map(|i| cid(*i)).collect();
         Ok(json!({"media": mid(media), "clips": clips, "track": q.track_label(to), "at": at.secs()}))
     })?;
@@ -595,7 +657,8 @@ fn extend(app: &App, a: &Args, pl: &Plan, m: MediaItem) -> Result<Value> {
                 let x = ed::place(p, q, &src, ed::PlaceMode::Overwrite, own, Some(t), None, None)?;
                 // (how the clip read its recording is how that is read in here)
                 p.clip_mut(q, *x.video.first().context("nothing was placed")?)?.input = k.input.clone();
-                let src = ed::SourceSpec { media: made, src_in: Some(Time::ZERO), src_out: Some(long), want_audio: false, ..Default::default() };
+                let (from, to) = joining(p, made, long, tail);
+                let src = ed::SourceSpec { media: made, src_in: Some(from), src_out: Some(to), want_audio: false, ..Default::default() };
                 ed::place(p, q, &src, ed::PlaceMode::Overwrite, new, Some(t), None, None)?;
                 (q, if tail { Time::ZERO } else { long }, frames)
             }
@@ -609,7 +672,8 @@ fn extend(app: &App, a: &Args, pl: &Plan, m: MediaItem) -> Result<Value> {
                 let x = ed::place(p, q, &src, ed::PlaceMode::Overwrite, own, None, Some(t), None)?;
                 let c = p.clip_mut(q, *x.audio.first().context("nothing was placed")?)?;
                 (c.channel_mode, c.channel_order) = (k.channel_mode, k.channel_order.clone());
-                let src = ed::SourceSpec { media: made, src_out: Some(long), src_in: Some(Time::ZERO), want_video: false, ..Default::default() };
+                let (from, to) = joining(p, made, long, tail);
+                let src = ed::SourceSpec { media: made, src_in: Some(from), src_out: Some(to), want_video: false, ..Default::default() };
                 ed::place(p, q, &src, ed::PlaceMode::Overwrite, new, None, Some(t), None)?;
                 (q, if tail { Time::ZERO } else { long }, frames)
             }
@@ -659,7 +723,21 @@ fn further(p: &mut Project, inner: Id, made: Id, long: Time, tail: bool) -> Resu
             }
         }
     }
-    let src = ed::SourceSpec { media: made, src_in: Some(Time::ZERO), src_out: Some(long), want_video: picture, want_audio: !picture, ..Default::default() };
+    let (from, to) = joining(p, made, long, tail);
+    let src = ed::SourceSpec { media: made, src_in: Some(from), src_out: Some(to), want_video: picture, want_audio: !picture, ..Default::default() };
     ed::place(p, inner, &src, ed::PlaceMode::Overwrite, if tail { end } else { Time::ZERO }, picture.then_some(t), (!picture).then_some(t), None)?;
     Ok(())
+}
+/// Of what was made, the part that joins the recording: its beginning after the recording's end, its end before the recording's beginning. A movie or a sound may be
+/// longer than was asked for: before a clip, its first frames would meet the recording with a jump.
+fn joining(p: &Project, made: Id, long: Time, tail: bool) -> (Time, Time) {
+    if tail {
+        return (Time::ZERO, long);
+    }
+    let end = p.media.get(&made).map_or(long, |m| match m.info.video.first().filter(|_| !m.info.is_still()) {
+        Some(v) => v.rate.from_frame(if v.frames > 0 { v.frames } else { v.rate.to_frame_round(m.info.duration) }),
+        None => m.info.duration,
+    });
+    let from = (end - long).max(Time::ZERO);
+    (from, from + long)
 }

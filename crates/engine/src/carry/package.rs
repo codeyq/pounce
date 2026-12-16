@@ -235,7 +235,8 @@ pub fn only(p: &Project, timelines: &[Id], used_only: bool) -> Project {
     let mut q = p.clone();
     if !timelines.is_empty() {
         let keep = needs::reached(p, timelines);
-        q.sequences.retain(|id, _| keep.contains(id));
+        // (those that go are not read for it)
+        q.sequences.retain_ids(|id| keep.contains(id));
         if !q.sequences.contains_key(&q.active_sequence) {
             q.active_sequence = timelines.iter().copied().find(|t| q.sequences.contains_key(t)).unwrap_or(0);
         }
@@ -256,7 +257,8 @@ pub fn only(p: &Project, timelines: &[Id], used_only: bool) -> Project {
     }
     if used_only {
         let (used, named) = (needs::uses(&q, &[]), pn_model::merge::named_media(&q));
-        q.media.retain(|id, _| used.contains_key(id) || named.contains(id));
+        // (those that stay are put together: of a film of 5,000 a timeline needs some ten, and taking the others out took seven tenths of this)
+        q.media = used.into_keys().chain(named).filter_map(|id| Some((id, q.media.get(&id)?.clone()))).collect::<BTreeMap<_, _>>().into();
     }
     q
 }
@@ -909,13 +911,13 @@ fn source_frames(p: &mut Project, id: Id, by: i64) {
         };
         if c.takes.iter().any(|t| t.media == id && t.stabilization.is_some()) {
             let takes = Arc::make_mut(c).takes.iter_mut().filter(|t| t.media == id);
-            takes.filter_map(|t| t.stabilization.as_mut()).for_each(move_);
+            takes.filter_map(|t| t.stabilization.as_deref_mut()).for_each(move_);
         }
         if c.media != id {
             return;
         }
         let c = Arc::make_mut(c);
-        c.stabilization.iter_mut().for_each(move_);
+        c.stabilization.as_deref_mut().into_iter().for_each(move_);
         c.fx.iter_mut().for_each(|f| super::tied::effect(&f.kind, &mut f.params, by));
         c.grade.iter_mut().chain(&mut c.versions).for_each(grade);
     };

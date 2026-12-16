@@ -1151,7 +1151,7 @@ mod tests {
             retime: RetimeMode::Blend, flow: Flow { range: FlowRange::Large, quality: FlowQuality::Best }, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear, ..Default::default() }],
             key_origin: t(2), video: set(schemas::clip_video(), &[("opacity", 50.0)]), fx: vec![Effect::new(9, "glow")],
             grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), by_frame: true, trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "SDR".into(), ..Default::default() })], group: 6,
-            gen_params: set(schemas::title(), &[("tracking", 5.0)]), generator: "noise".into(), stabilization: Some(Stabilize::default()),
+            gen_params: set(schemas::title(), &[("tracking", 5.0)]), generator: "noise".into(), stabilization: Some(Box::new(Stabilize::default())),
             audio: set(schemas::clip_audio(), &[("volume", -6.0)]), afx: vec![Effect::new(10, "eq")], channel_mode: 2, channel_order: vec![2, 1], fade_in: t(2), fade_out: t(3),
             fade_in_part: Beyond { before: t(1), after: t(2) }, fade_out_part: Beyond { before: t(3), after: t(4) }, life: Beyond { before: t(5), after: t(6) },
             head: Some(tr.clone()), tail: Some(tr), markers: vec![Marker { id: 11, ..Default::default() }], words: vec![CaptionWord::default()],

@@ -70,7 +70,8 @@ struct State {
 /// Albums of a bin, with the bins that hold some, as rows.
 fn rows(p: &pn_model::Project, closed: &HashSet<Num>) -> Vec<(Key, u16, Option<bool>, String, usize)> {
     let photos = |q: &pn_model::Sequence| q.video.iter().flat_map(|t| &t.clips).filter(|c| p.media.get(&c.media).is_some_and(|m| m.info.is_still())).count();
-    let all: Vec<_> = p.sequences.values().filter(|q| q.album).collect();
+    // (timelines that are not albums are not read for it)
+    let all: Vec<_> = p.sequences.having(&["\"album\": true"]).filter(|q| q.album).collect();
     // bins on the way to an album
     let mut on: HashSet<Num> = HashSet::new();
     for q in &all {
@@ -167,7 +168,16 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
             st.chosen = Some(o)
         }
         match e {
-            ItemEvent::Selected(_) => match st.sel.lead {
+            // (the key that opens has nothing left to do: what is chosen by keys is open already)
+            ItemEvent::Open(_) if ui.input.pressed.is_none() && ui.input.released.is_none() => {}
+            // a double-click opens it, as a press does: an album its photos, a bin its albums; it never names it (G-18): Return and its menu do
+            ItemEvent::Open(Key::Bin(b)) => {
+                if !st.closed.remove(b) {
+                    st.closed.insert(*b);
+                }
+                ui.relayout()
+            }
+            ItemEvent::Selected(_) | ItemEvent::Open(_) => match st.sel.lead {
                 Some(Key::Album(q)) => {
                     // (what a smart album looks for goes with it)
                     crate::photo_card::close(ui);
@@ -195,13 +205,6 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) -> Option<std::path::PathBuf
             ItemEvent::Menu(k, _) => {
                 st.menu = *k;
                 ui.open_context_menu(id)
-            }
-            // (a press opens it: two name it; the key that opens has nothing left to do)
-            ItemEvent::Open(_) if ui.input.pressed.is_none() && ui.input.released.is_none() => {}
-            ItemEvent::Open(k) => {
-                if let Some(name) = name_of(*k) {
-                    TreeView::rename(ui, "albums", *k, &name)
-                }
             }
             ItemEvent::Verb(v) => crate::verbs::media::object(s, ui, v),
             _ => {}
@@ -285,7 +288,7 @@ fn remove(s: &mut Session, ui: &mut Ui, o: &Obj) {
 fn still(p: &pn_model::Project, o: &Obj) -> Option<Num> {
     let m = match o {
         Obj::Media(m) => *m,
-        Obj::Clip(c) => p.sequences.values().find_map(|q| q.clip(*c))?.media,
+        Obj::Clip(c) => p.sequences.having_id(*c).find_map(|q| q.clip(*c))?.media,
         _ => return None,
     };
     p.media.get(&m).filter(|m| m.info.is_still()).map(|m| m.id)
@@ -293,7 +296,7 @@ fn still(p: &pn_model::Project, o: &Obj) -> Option<Num> {
 /// The photos that are selected, as their media; with an album chosen, as a press on it does, those that were before it. (Only asked when somebody wants them: thousands of clips may be selected.)
 fn chosen(s: &Session) -> Vec<String> {
     let ids: HashSet<Num> = s.ids(Kind::Clip).into_iter().chain(s.photos_before()).collect();
-    let clips = s.f.p.sequences.values().flat_map(|q| q.video.iter().flat_map(|t| &t.clips)).filter(|c| ids.contains(&c.id));
+    let clips = s.f.p.sequences.having_ids(ids.iter().copied().collect()).flat_map(|q| q.video.iter().flat_map(|t| &t.clips)).filter(|c| ids.contains(&c.id));
     clips.filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())).map(|c| format!("media:{}", c.media)).collect()
 }
 /// What was chosen of the menu of the list. True: the row is to be named.
@@ -320,7 +323,7 @@ fn menu(ui: &mut Ui, s: &mut Session, id: Id, of: Option<Key>, asked: &str) -> b
         m
     };
     let Some(c) = ui.context_menu_at(id, made) else { return false };
-    let n = s.f.p.sequences.values().filter(|q| q.album).count() + 1;
+    let n = s.f.p.sequences.glances().filter(|q| q.album).count() + 1;
     match (c.as_str(), of) {
         ("of" | "new", _) => {
             let name = trf("day.album", &[("n", &n.to_string())]);
@@ -384,7 +387,7 @@ fn come_in(ui: &mut Ui, s: &mut Session, p: &pn_model::ProjectRef, st: &mut Stat
 }
 fn take_in(ui: &mut Ui, s: &mut Session, ids: &[String]) {
     let name = tr("photo.all").text;
-    let there = s.f.p.sequences.values().find(|q| q.album && (q.name == name || ["All photos", "所有照片"].contains(&q.name.as_str()))).map(|q| q.id);
+    let there = s.f.p.sequences.glances().find(|q| q.album && (q.name == name || ["All photos", "所有照片"].contains(&q.name.as_str()))).map(|q| q.id);
     let mut a = json!({"op": "album", "ids": ids, "apart": s.prefs.photo_apart, "plain": true, "label": name});
     match there {
         Some(q) => a["album"] = json!(format!("timeline:{q}")),

@@ -942,7 +942,7 @@ impl Ed<'_> {
             // (one that comes back to its timeline is called as it was)
             // (where the others are paired by their places, it is too)
             let by_id = a.list(t.kind).is_empty() || a.list(t.kind).iter().any(|x| list.iter().any(|y| y.id == x.id));
-            let back = by_id && t.id < self.p.given() && self.p.sequences.contains_key(&b.id) && !self.p.sequences.values().any(|s| s.track(t.id).is_some()) && self.s.track(t.id).is_none();
+            let back = by_id && t.id < self.p.given() && self.p.sequences.contains_key(&b.id) && !self.p.sequences.having_id(t.id).any(|s| s.track(t.id).is_some()) && self.s.track(t.id).is_none();
             let id = if back { t.id } else { id };
             let mut n = Track { id, clips: vec![], feed: Feed { format: t.feed.format, channels: t.feed.channels, auto: t.feed.auto, ..Default::default() }, locked: false, ..(**t).clone() };
             n.fx.iter_mut().chain(&mut n.afx).for_each(|e| fresh_fx(self.p, e));

@@ -306,8 +306,8 @@ fn later_heirs(base: &Project, after: &Project) -> Vec<Heir> {
             }
         }
     }
-    // timelines made now, with what they take of the project
-    for q in after.sequences.values().filter(|q| !base.sequences.contains_key(&q.id)) {
+    // timelines made now, with what they take of the project (only those: one that was there before is not read for it)
+    for q in after.sequences.all_keys().filter(|k| !base.sequences.contains_key(k)).filter_map(|k| after.sequences.get(k)) {
         let size = (q.width, q.height) == (after.default_w & !1, after.default_h & !1);
         let v = who(&[
             ("rate", q.rate == after.default_rate),
@@ -361,7 +361,7 @@ struct Found {
 fn found(base: &Project, p: &Project) -> Found {
     let mut f = Found::default();
     let none = Sequence::default();
-    for q in p.sequences.values().filter(|q| !base.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))) {
+    for q in p.sequences.changed(&base.sequences).filter(|q| !base.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))) {
         let was = base.sequences.get(&q.id).map_or(&none, |b| b);
         let c = q.changes_since(was);
         // what is taken away, switched off, moved to another time or track, or what tracks lie over which: the cut of the timeline (a clip that is only
@@ -378,7 +378,10 @@ fn found(base: &Project, p: &Project) -> Found {
                 }
                 None => vec![if b.kind == ClipKind::Title { "text" } else { "cut" }],
             };
-            f.clips.push((q.id, *id, did))
+            // (one that is only moved has nothing done to it: nothing is noted on it)
+            if !did.is_empty() {
+                f.clips.push((q.id, *id, did))
+            }
         }
         // what is done to a whole track, and to all of the timeline
         for t in q.tracks() {
@@ -516,7 +519,7 @@ fn heirs(base: &Project, p: &Project) -> Vec<(Id, Id, Vec<String>)> {
         return vec![];
     }
     let (none, mut all) = (Sequence::default(), vec![]);
-    for q in p.sequences.values().filter(|q| !base.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))) {
+    for q in p.sequences.changed(&base.sequences).filter(|q| !base.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))) {
         let was = base.sequences.get(&q.id).map_or(&none, |b| b);
         let c = q.changes_since(was);
         for id in c.changed.iter().chain(&c.added) {
@@ -559,7 +562,7 @@ fn inherit(heirs: Vec<(Id, Id, Vec<String>)>, p: &mut Project) -> bool {
 /// becomes a value. (What the agent changes there later is read with the film: `seen_clip`.) Whether it noted anything.
 fn by_links(base: &Project, p: &mut Project) -> bool {
     let mut all: Vec<(Id, Id, Vec<(String, &'static str)>)> = vec![];
-    for q in p.sequences.values() {
+    for q in p.sequences.changed(&base.sequences) {
         let was = base.sequences.get(&q.id);
         if was.is_some_and(|b| Arc::ptr_eq(b, q)) {
             continue;
@@ -569,7 +572,9 @@ fn by_links(base: &Project, p: &mut Project) -> bool {
             if old.is_some_and(|b| Arc::ptr_eq(b, t)) {
                 continue;
             }
-            for c in t.clips.iter().filter(|c| crate::links::linked(c)) {
+            // (of thousands of clips only those that are not the same objects at both ends of the track)
+            let (_, _, clips) = clips_apart(old.map_or(&[][..], |b| &b.clips), &t.clips);
+            for c in clips.iter().filter(|c| crate::links::linked(c)) {
                 let before = was.and_then(|b| b.clip(c.id));
                 if before.is_some_and(|b| Arc::ptr_eq(b, c)) {
                     continue;
@@ -911,6 +916,7 @@ fn of_medium(a: &MediaItem, b: &MediaItem) -> Vec<&'static str> {
         fisheye_beside: _,
         fov_beside: _,
         curve_beside: _,
+        processor_beside: _,
         hdr_beside: _,
         hdrs_beside: _,
         // (of an opening: said in its notes, then forgotten)

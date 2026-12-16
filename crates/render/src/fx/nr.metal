@@ -6,7 +6,8 @@ constant bool FC_CORR [[function_constant(2)]];   // low frequencies were cleane
 constant bool FC_LUMA [[function_constant(3)]];
 constant bool FC_CHROMA [[function_constant(4)]];
 constant bool FC_ALPHA [[function_constant(6)]];  // premultiplied picture: work on straight colour, weighted by coverage
-struct NrU { float4 s; /* luma, chroma: noise to take out in units of what there is */ };
+constant bool FC_FUSED [[function_constant(7)]];  // fused over time: of the noise that `amount` says, each pixel keeps 1 / √(1 + u.s.w · alpha) (alpha: its share of the u.s.w frames around it)
+struct NrU { float4 s; /* luma, chroma: noise to take out in units of what there is; blend; frames around (FC_FUSED) */ };
 
 inline float3 rgb2opp(float3 c) { return float3((c.r + c.g + c.b) / 3, (c.r - c.b) * 0.5f, (2 * c.g - c.r - c.b) * 0.25f); }
 inline float3 opp2rgb(float3 o) { return float3(o.x + o.y - o.z * (2.0f / 3), o.x + o.z * (4.0f / 3), o.x - o.y - o.z * (2.0f / 3)); }
@@ -66,7 +67,7 @@ kernel void nr_spatial(texture2d<float, access::write> o [[texture(0)]], texture
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (g.x > uint(mx.x) || g.y > uint(mx.y)) return;
     int c = (int(lp.y) + A) * S + int(lp.x) + A; half3 p = raw[c].xyz, fp = feat[c].xyz;
-    float sh = noise_shade(float(fp.x) / NR_UNIT); float2 sg = u.s.xy * clamp(amount.read(uint2(0)).rg, 2e-4f, 0.06f) * (sh * NR_UNIT), iv = 1 / (max(sg, 5e-3f) * max(sg, 5e-3f));
+    float sh = noise_shade(float(fp.x) / NR_UNIT) * (FC_FUSED ? rsqrt(1 + u.s.w * t.read(g).a) : 1.0f); float2 sg = u.s.xy * clamp(amount.read(uint2(0)).rg, 2e-4f, 0.06f) * (sh * NR_UNIT), iv = 1 / (max(sg, 5e-3f) * max(sg, 5e-3f));
     // each term has expectation ~1 for pure noise of the assumed strength (variances of the 3x3 filters: 0.14, 0.19)
     const half3 kf = half3(float3(0.40f / (2 * 0.1406f), 0.20f / (2 * 0.1875f), 0.20f / (2 * 0.1875f)) * iv.x); const half kr = half(0.20f * 0.5f * iv.x), kc = half(0.5f / 3.0f * iv.y);
     half3 acc = half3(0); half wy = 1, wc = 1;
@@ -125,3 +126,29 @@ kernel void nr_apart(texture2d<float, access::write> o [[texture(0)]], texture2d
     o.write(float4((s.x + s.y < r.x + r.y ? s : r) * (1.2533f * 0.7071f / 16), 0, 0), g);
 }
 kernel void nr_most(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], uint2 g [[thread_position_in_grid]]) { o.write(max(a.read(g), b.read(g)), g); }
+// The same where texture cannot raise it: each of the two frames beside it at the pixel that its motion leads to, as it is (an interpolation would smooth the noise of the
+// other frame, the more so the less sure the motion is: by 0.8 at noise of 3 %). What moves otherwise, or comes in front, is left to the flatter blocks
+kernel void nr_still(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], texture2d<float> a [[texture(5)]], texture2d<float> b [[texture(6)]], texture2d<float> fa [[texture(7)]], texture2d<float> fb [[texture(8)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float2 is = 1.0f / tsize(t); float2 s = float2(0); int2 mx = int2(t.get_width(), t.get_height()) - 1;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+        float2 p = min(float2(int2(g) * int(u.x) + int2(i, j) * 4) + 0.5f, tsize(t) - 0.5f); float3 c = rgb2opp(t.read(uint2(p)).rgb);
+        int2 qa = clamp(int2(floor(p + fa.sample(sLin, p * is, level(0)).rg * u.yz)), int2(0), mx), qb = clamp(int2(floor(p + fb.sample(sLin, p * is, level(0)).rg * u.yz)), int2(0), mx);
+        float3 d = abs(rgb2opp(a.read(uint2(qa)).rgb) - c), e = abs(rgb2opp(b.read(uint2(qb)).rgb) - c);
+        s += float2(d.x, length(d.yz) * 0.7071f) + float2(e.x, length(e.yz) * 0.7071f);
+    }
+    o.write(float4(s * (1.2533f * 0.7071f / 32), 0, 0), g);
+}
+kernel void nr_least(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], uint2 g [[thread_position_in_grid]]) { o.write(min(a.read(g), b.read(g)), g); }
+// What its own noise reduction is told (`a`: the noise of the frame as it is, `b`: as the frames around it have it, `c`: that of means of 4 x 4, `n`: the lesser of the first
+// two): `n`, and up to a twentieth more where the frame says more than the frames around it, so that it has grain of its own, and the noise is even from pixel to pixel
+// (means of 4 x 4 keep a quarter of it). Told `n` alone, it left noise in pictures with grain that both of the others took out: they take the grain for noise as well
+kernel void nr_told(texture2d<float, access::write> o [[texture(0)]], texture2d<float> a [[texture(4)]], texture2d<float> b [[texture(5)]], texture2d<float> c [[texture(6)]], texture2d<float> n [[texture(7)]], uint2 g [[thread_position_in_grid]]) {
+    float2 f = max(n.read(g).rg, 1e-5f), grain = clamp((a.read(g).rg / max(b.read(g).rg, 1e-5f) - 1.02f) / 0.08f, 0.0f, 1.0f), even = 1 - clamp((c.read(g).rg / f * 4 - 1.2f) / 0.3f, 0.0f, 1.0f);
+    o.write(float4(n.read(g).rg * (1 + 0.05f * grain * even), 0, 0), g);
+}
+// Means of u.x x u.x pixels: of noise that is even from pixel to pixel 1 / u.x of it is left in them, of what is blotchy more
+kernel void nr_box(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant float4& u [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    int m = int(u.x); float2 is = 1.0f / tsize(t); float4 c = float4(0);
+    for (int j = 0; j < m / 2; j++) for (int i = 0; i < m / 2; i++) c += t.sample(sLin, (float2(int2(g) * m + int2(i, j) * 2) + 1) * is, level(0));
+    o.write(c / float(m * m / 4), g);
+}

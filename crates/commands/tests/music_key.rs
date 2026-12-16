@@ -37,7 +37,14 @@ fn the_key_of_music_is_the_one_it_was_written_in() {
     let v = |id: &str| e.params.get(s, s.find(id).unwrap(), Time::ZERO)[0] as usize;
     assert_eq!(v("tonic"), tonic(&last.1));
     assert_eq!(s.defs[s.find("scale").unwrap()].choices[v("scale")], last.1.split(' ').nth(1).unwrap());
-    // silence has no key
-    let e = k.no("audio_process", json!({"op": "key", "clips": ["clip:999999"]}));
-    assert!(!e.is_empty());
+    // silence has no key: a clip of four seconds of it is refused, and says so
+    let f = k.dir.join("silence.wav");
+    pn_audio::offline::write_wav(&f, 48000, 2, 32, &vec![0.0f32; 2 * 48000 * 4]).unwrap();
+    let m = k.ok("media_import", json!({"paths": [f]}))["imported"][0]["id"].clone();
+    k.ok("place", json!({"source": {"media": m}, "mode": "append"}));
+    let media: u64 = m.as_str().and_then(|m| m.trim_start_matches("media:").parse().ok()).unwrap();
+    let quiet = k.p().active().unwrap().audio.iter().flat_map(|t| t.clips.iter()).find(|c| c.media == media).map(|c| format!("clip:{}", c.id)).unwrap();
+    let e = k.no("audio_process", json!({"op": "key", "clips": [quiet]}));
+    println!("silence: {e}");
+    assert!(e.contains("no key"), "{e}");
 }

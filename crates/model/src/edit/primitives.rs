@@ -103,9 +103,11 @@ pub fn fresh_where_taken(p: &mut Project, c: &mut Clip) {
     let mut mine = std::collections::HashSet::new();
     inside(c, &mut |id| drop(mine.insert(id)));
     let mut taken = false;
-    let others = p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).filter(|x| x.id != c.id);
+    // (of timelines that are not read, those whose text has one of these numbers)
+    let of: Vec<&SequenceRef> = p.sequences.having_ids(mine.iter().copied().collect()).collect();
+    let others = of.iter().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).filter(|x| x.id != c.id);
     others.for_each(|x| inside(x, &mut |id| taken |= mine.contains(&id)));
-    for s in p.sequences.values() {
+    for s in of {
         let fx = s.master_fx.iter().chain(&s.fx).chain(s.buses.iter().flat_map(|b| &b.afx)).chain(s.tracks().flat_map(|t| t.afx.iter().chain(&t.fx)));
         taken |= fx.map(|e| e.id).any(|id| mine.contains(&id))
     }

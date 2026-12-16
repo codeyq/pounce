@@ -33,8 +33,6 @@ pub const STRINGS: &[Entry] = &[
     ("providers.key_there", "A key is in the keychain; type another one to replace it", "钥匙串中已有密钥；输入新密钥可替换"),
     ("providers.keep_key", "Keep in keychain", "存入钥匙串"),
     ("providers.key_kept", "The key of {name} is in the keychain", "{name} 的密钥已存入钥匙串"),
-    ("providers.per_day", "Per day without asking", "每日免询问额度"),
-    ("providers.set", "Set", "设定"),
     ("providers.text", "Files of the provider", "生成服务的文件"),
     ("providers.can", "It is a program. Once you allow it, it can do whatever you can on this Mac: read, change and send your files", "它是一个程序。一旦允许，它就能在这台 Mac 上做你能做的任何事：读取、更改和发送你的文件"),
     ("providers.price", "Price", "价格"),
@@ -79,7 +77,6 @@ pub struct Providers {
     dur: Option<usize>,
     edge: usize,
     key: String,
-    per_day: String,
     /// What the form asks for, as the command understands it, and for what it was asked.
     preview: Preview,
     looked: String,
@@ -351,7 +348,6 @@ fn list(ui: &mut Ui, s: &mut Session) {
             let w = &mut s.win.providers;
             (w.open, w.whole, w.asked) = (if open { String::new() } else { id.clone() }, Value::Null, None);
             w.key.clear();
-            w.per_day = p["per_day"].as_f64().filter(|x| *x > 0.0).map(|x| num!("{}", x)).unwrap_or_default();
             ui.relayout()
         } else if open && !damaged {
             ui.scope(("whole", i), |ui| whole(ui, s, &id, p, allowed))
@@ -427,17 +423,8 @@ fn whole(ui: &mut Ui, s: &mut Session, id: &str, p: &Value, allowed: bool) {
             if s.driven { ui.held_back(tr("providers.persons").text) } else { ask(s, ui, json!({"op": "provider_key", "id": id, "key": key.trim()})) }
         }
     }
-    let per_day = |s: &Session| s.win.providers.per_day.trim().replace(',', ".").parse::<f64>().unwrap_or(0.0).max(0.0);
+    // (what an agent asks it for is asked of the person each time, with what it costs)
     if allowed {
-        let r = ui.alloc_fill(28.0).inset2(10.0, 3.0);
-        let mut b = r;
-        let press = b.cut_r(60.0);
-        b.cut_r(6.0);
-        let name = if currency.is_empty() { tr("providers.per_day").text.to_string() } else { format!("{} ({currency})", tr("providers.per_day").text) };
-        TextField::new(Caption::keyed("per-day", &name)).placeholder(&name).at(b).show(ui, &mut s.win.providers.per_day);
-        if Button::new(tr("providers.set")).small().at(press).show(ui).clicked {
-            if s.driven { ui.held_back(tr("providers.persons").text) } else { ask(s, ui, json!({"op": "provider_allow", "id": id, "hash": w["hash"], "per_day": per_day(s)})) }
-        }
         return;
     }
     note(ui, "can", tr("providers.can").text, t.warn);

@@ -321,7 +321,8 @@ pub fn between(a: &Project, b: &Project) -> Vec<Change> {
         return vec![];
     }
     let mut l = List(vec![]);
-    for (id, q) in &b.sequences {
+    // (what neither has read is the same)
+    for (id, q) in b.sequences.changed_pairs(&a.sequences) {
         match a.sequences.get(id) {
             None => l.put(Obj::Timeline(*id), What::Added, false),
             Some(x) if Arc::ptr_eq(x, q) => {}

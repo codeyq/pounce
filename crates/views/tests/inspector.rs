@@ -277,7 +277,7 @@ fn rows_are_typed_dragged_reset_and_taken_back() {
         let field = if kind.comps() > 1 { format!("{path}/{comp}") } else { format!("{path}/value") };
         let v = (lo + (hi - lo) * 0.75).round();
         let v = if v == def { (lo + (hi - lo) * 0.25).round() } else { v };
-        r.run(&format!("dblclick {field}\nkey cmd+a\ntype {v}\nkey enter"));
+        r.run(&format!("click {field}\nkey cmd+a\ntype {v}\nkey enter"));
         assert_ne!(r.bytes(), before, "{addr} typed");
         // what was typed is what is there
         let shown = r.h.tree().find(&field).unwrap_or_else(|| panic!("{field}")).value.clone();
@@ -457,7 +457,7 @@ fn several_clips_change_together() {
     r.step();
     let row = r.path("clip:12.opacity");
     assert!(r.h.tree().find(&row).unwrap().flags.has(Flags::MIXED));
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 70\nkey enter"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 70\nkey enter"));
     let v = |r: &Rig, i: Id| r.clip(i).video.float(schemas::clip_video(), "opacity", Time::ZERO);
     assert_eq!((v(&r, 11), v(&r, 12)), (70.0, 70.0));
     r.s.app.engine.doc.undo();
@@ -1035,7 +1035,7 @@ fn the_picker_of_a_solid() {
     near(of(&r), [18.0 / 255.0, 52.0 / 255.0, 86.0 / 255.0, 0.25], "from the screen");
     for (k, v, want) in [("R", "255", 0), ("G", "128", 1), ("B", "0", 2), ("A", "100", 3)] {
         let p = path(&r, &format!("/{k}"));
-        r.run(&format!("dblclick {p}\nkey cmd+a\ntype {v}\nkey enter\nwait 0.1"));
+        r.run(&format!("click {p}\nkey cmd+a\ntype {v}\nkey enter\nwait 0.1"));
         let max = if want == 3 { 100.0 } else { 255.0 };
         assert!((of(&r)[want] - v.parse::<f32>().unwrap() / max).abs() < 0.003, "{k}: {:?}", of(&r));
     }
@@ -1252,7 +1252,7 @@ fn nudges_keep_the_ratio_and_stand_alone() {
     r.h.ui.persist.remove("param/ratio");
     // a typed value is a step of its own, the keys after it are another
     let row = r.path("clip:11.opacity");
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 50\nkey enter\nclick {row}/value\nkey ]\nkey ]"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 50\nkey enter\nclick {row}/slider\nkey ]\nkey ]"));
     assert_eq!(r.v(11, "opacity")[0], 52.0);
     while r.v(11, "opacity")[0] > 50.0 {
         assert!(r.s.app.engine.doc.undo());
@@ -1275,7 +1275,7 @@ fn tab_goes_through_the_parameters() {
     assert_eq!(r.h.ui.subject(), order[at]);
     // while typing: the value is kept, the next parameter opens, and subject and caret are one
     let row = r.path("clip:11.opacity");
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 33\nkey tab"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 33\nkey tab"));
     r.step();
     r.step();
     assert_eq!(r.v(11, "opacity")[0], 33.0);
@@ -1283,7 +1283,7 @@ fn tab_goes_through_the_parameters() {
     assert_eq!(r.h.ui.subject(), order[k + 1], "{order:?}");
     // through the components of a vector, then on
     let row = r.path("clip:11.position");
-    r.run(&format!("dblclick {row}/X\nkey cmd+a\ntype 40\nkey tab"));
+    r.run(&format!("click {row}/X\nkey cmd+a\ntype 40\nkey tab"));
     r.step();
     r.run("key cmd+a\ntype 30\nkey tab");
     r.step();
@@ -1346,7 +1346,7 @@ fn the_size_of_a_window_is_its_whole_size() {
     let half = w.params.get(schemas::window(), schemas::window().find("size").unwrap(), Time::ZERO)[0];
     let shown: f32 = r.h.tree().find(&format!("{row}/W")).unwrap().value.trim_end_matches(['%', ' ']).parse().unwrap();
     assert!((shown - half * 200.0).abs() < 0.01, "{shown} {half}");
-    r.run(&format!("dblclick {row}/W\nkey cmd+a\ntype 50\nkey enter"));
+    r.run(&format!("click {row}/W\nkey cmd+a\ntype 50\nkey enter"));
     let w = r.clip(11).grade.as_ref().unwrap().nodes[0].windows[0].clone();
     let got = w.params.get(schemas::window(), schemas::window().find("size").unwrap(), Time::ZERO);
     assert!((got[0] - 0.25).abs() < 1e-5, "{got:?} {shown} {half}");
@@ -1467,17 +1467,17 @@ fn keyframes_have_all_verbs() {
     assert_eq!((k[2].0, k[2].1, k[2].2), (3.0, 0.0, Interp::Hold), "{k:?}");
     // a parameter without keyframes says why nothing is removed
     let row = r.path("clip:11.rotation");
-    r.run(&format!("click {row}/value"));
+    r.run(&format!("click {row}/slider"));
     let before = r.bytes();
     r.run("key backspace");
     assert_eq!(r.bytes(), before);
     assert!(!r.h.ui.hint().is_empty());
     // ⌥⌘V on a parameter is the value
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 12\nkey enter\nclick {row}/value\nkey cmd+c"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 12\nkey enter\nclick {row}/slider\nkey cmd+c"));
     let pan = r.path("clip:11.opacity");
     r.s.place_playhead(Time::SECOND * 9 / 2, false);
     r.step();
-    r.run(&format!("click {pan}/value\ncommand object.pasteOnto"));
+    r.run(&format!("click {pan}/slider\ncommand object.pasteOnto"));
     assert!(keys(&r).iter().any(|k| k.1 == 12.0), "{:?}", keys(&r));
 }
 /// Nothing jumps (ui-spec, I-10): while the LUT folders are searched the panel has the height it has afterwards.
@@ -1538,7 +1538,7 @@ fn title_alignment_is_shown_and_written() {
     r.open();
     let row = r.path("transition:11.head.align");
     assert!(r.h.tree().find(&format!("{row}/value")).unwrap().value.starts_with("50"));
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 25\nkey enter"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 25\nkey enter"));
     assert_eq!(r.clip(11).head.as_ref().unwrap().align, 0.25);
 }
 /// An automatic value is the word and the number with its unit, no slider and nobody's change; typing takes over, `R` gives it back.
@@ -1553,7 +1553,7 @@ fn automatic_numbers_have_no_slider() {
         let dot = |r: &Rig| r.h.tree().nodes.iter().any(|n| n.path.starts_with(&row) && n.command == "object.reset" && n.rect.w > 0.0);
         assert!(!slider(&r) && !dot(&r), "{addr}\n{}", r.h.dump());
         if addr.starts_with("job") {
-            r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 600\nkey enter"));
+            r.run(&format!("click {row}/value\nkey cmd+a\ntype 600\nkey enter"));
             assert!(slider(&r) && dot(&r));
             r.run("command object.reset");
             assert!(!slider(&r));
@@ -1647,7 +1647,7 @@ fn the_automatic_place_of_a_title_says_why_and_yields() {
     assert!(shown(&r, "Y") < a[1] * 100.0 - 0.5, "{} {}", shown(&r, "Y"), a[1]);
     // touching one component takes over the place it has: nothing jumps
     let y = shown(&r, "Y");
-    r.run(&format!("dblclick {row}/X\nkey cmd+a\ntype 30\nkey enter"));
+    r.run(&format!("click {row}/X\nkey cmd+a\ntype 30\nkey enter"));
     let b = stored(&r);
     assert!((b[0] - 0.3).abs() < 1e-4 && (b[1] * 100.0 - y).abs() < 0.2, "{b:?} {y}");
     r.step();
@@ -1760,7 +1760,7 @@ fn characters_have_looks_of_their_own() {
     r.step();
     r.step();
     let row = r.path("title:13.chars[1-3].size");
-    r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype 150\nkey enter"));
+    r.run(&format!("click {row}/value\nkey cmd+a\ntype 150\nkey enter"));
     let runs = r.clip(13).runs.clone();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!((runs[0].from, runs[0].to, runs[0].size), (1, 3, Some(1.5)));
@@ -1887,7 +1887,7 @@ fn typed_values_equal_commands() {
                 let v = [0.75f32, 0.25].map(|k| ((x.lo + (x.hi - x.lo) * k) * fine).round() / fine).into_iter().find(|v| *v != x.def).unwrap();
                 let before = r.bytes();
                 let steps = r.s.app.engine.doc.position().0;
-                r.run(&format!("dblclick {field}\nkey cmd+a\ntype {v}\nkey enter"));
+                r.run(&format!("click {field}\nkey cmd+a\ntype {v}\nkey enter"));
                 let typed = r.bytes();
                 // (the first band of an equaliser is a cut, which has no gain; the handles of a curve count while it is one's own)
                 if x.reason || addr.ends_with(".eq1_gain") || addr.starts_with("transition:") && (addr.ends_with(".ease_from") || addr.ends_with(".ease_to")) {

@@ -57,6 +57,20 @@ pub fn blade_at(ui: &Ui, s: &Session, g: &Geom, seq: &Sequence, h: &Hit) -> (Tim
     let k = if s.toggles.snap && !grammar::careful(mods(ui)) { f.snap(&[Offer { t: exact }], None) } else { None };
     (k.as_ref().map_or(h.t, |k| k.t), k)
 }
+/// A keyframe is an object: a double-click opens it, its value for typing where it stands (GT-2), on a clip and in the lanes of a track alike.
+fn open_key(ui: &mut Ui, s: &mut Session, addr: &str, at: Time) {
+    s.place_playhead(at, false);
+    ui.choose_subject(addr);
+    ui.run("object.edit");
+}
+/// A line, a fade or the speed is a value: a double-click puts it back (G-31) where it is seen: of a line with keyframes the default is written where it is
+/// double-clicked, also when the playhead stands elsewhere (`R` writes at the playhead); on a clip and in the lanes of a track alike.
+fn put_back(ui: &mut Ui, s: &mut Session, g: &Geom, addr: &str, line: Option<&lines::Line>) {
+    match line.filter(|k| !k.keys().is_empty()) {
+        Some(k) => s.reset_at(ui, addr, k.key_time(&g.ax, ui.input.mouse.x)),
+        None => ui.run("object.reset"),
+    }
+}
 impl Timeline {
     pub(super) fn cx<'a>(&'a self, s: &'a Session, seq: &'a SequenceRef, g: &'a Geom) -> Cx<'a> {
         make_cx(&self.links, &self.speed, &self.soloed, &self.keyrows, self.hover.clip().map(|h| h.clip), s, seq, g)
@@ -608,9 +622,7 @@ impl Timeline {
                                 let at = k.zero + q.t;
                                 self.pick_key(s, &k.addr(), k.keys(), q.t, at, mode);
                                 if o.double_clicked {
-                                    let a = k.addr();
-                                    ui.choose_subject(&a);
-                                    ui.run("object.edit");
+                                    open_key(ui, s, &k.addr(), at);
                                 }
                             }
                         }
@@ -627,7 +639,8 @@ impl Timeline {
                         s.set_sub(Obj::Param(a.as_str().into()));
                         ui.choose_subject(&a);
                         if o.double_clicked {
-                            ui.run("object.edit");
+                            let line = (h.part == Part::Line).then(|| seq.clip(h.clip).and_then(|c| lines::of(s, seq, &g.lanes[h.lane], c, h.parts.body))).flatten();
+                            put_back(ui, s, g, &a, line.as_ref());
                         }
                     }
                 }
@@ -660,6 +673,9 @@ impl Timeline {
                     Some(q) => {
                         select(s, Obj::Track(l.id));
                         self.pick_key(s, &addr, k.keys(), q.t, q.t, mode);
+                        if o.double_clicked {
+                            open_key(ui, s, &addr, q.t);
+                        }
                     }
                     None if grammar::makes_copy(mods) && l.track.locked => {
                         ui.answers(|ui| ui.set_hint(tr("tl.locked").text));
@@ -679,6 +695,9 @@ impl Timeline {
                         select(s, Obj::Track(l.id));
                         s.set_sub(Obj::Param(addr.as_str().into()));
                         ui.choose_subject(&addr);
+                        if o.double_clicked && *on_line {
+                            put_back(ui, s, g, &addr, Some(&k));
+                        }
                     }
                 }
             }
@@ -743,21 +762,8 @@ impl Timeline {
         match c.kind {
             ClipKind::Compound | ClipKind::Multicam => self.tabs.enter(ui, s, c.sequence),
             ClipKind::Title if kind == TrackKind::Subtitle => self.typing = Some(super::Typing::subtitle(&c)),
-            ClipKind::Title => crate::viewer::text::edit(ui, s, clip, None),
-            ClipKind::Generator => {
-                if let Some(d) = schemas::generator(&c.generator).and_then(|s| s.defs.first()) {
-                    ui.choose_subject(&format!("generator:{clip}.{}", d.id));
-                }
-            }
-            ClipKind::Adjustment => ui.choose_subject(&format!("clip:{clip}.{}", schemas::clip_video().defs[schemas::cv::OPACITY].id)),
-            ClipKind::Comp => {
-                // its graph: the output node is the subject
-                if let Some((c, n)) = s.f.p.comp(c.comp).map(|g| (g.id, g.output)) {
-                    s.set_sub(if n != 0 { Obj::CompNode(c, n) } else { Obj::Clip(clip) });
-                }
-                ui.run("page.color");
-            }
-            ClipKind::Media => ui.run("go.source"),
+            // (the rest as everywhere)
+            _ => crate::verbs::object::open_object(s, ui, &Obj::Clip(clip)),
         }
     }
     fn right(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom, seq: &SequenceRef, q: Quasi) {

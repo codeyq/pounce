@@ -395,6 +395,15 @@ struct Fields {
     /// Those for which null is a value like any other.
     empty: BTreeSet<&'static str>,
 }
+/// What the fields of this build are, in a word: a file noted so (`older::note_written`) has no field that this build does not know.
+pub(crate) fn fields_mark() -> &'static str {
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        let f = known_fields();
+        let all: Vec<&str> = f.known.iter().chain([&"|"]).chain(&f.empty).copied().collect();
+        format!("{:016x}", pn_base::hash64(all.join(",").as_bytes(), 0))
+    })
+}
 /// Every field name this version has, taken from the types themselves.
 fn known_fields() -> &'static Fields {
     static FIELDS: std::sync::OnceLock<Fields> = std::sync::OnceLock::new();

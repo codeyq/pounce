@@ -33,7 +33,7 @@ macro_rules! indices { ($($m:ident { $($n:ident),* $(,)? })*) => { $(pub mod $m 
 indices! {
     cv { POSITION, ZOOM, ROTATION, ANCHOR, PITCH, YAW, FLIP_H, FLIP_V, CROP, CROP_SOFT, OPACITY, BLEND, FIT, FILTER, DISTORT, MOTION_BLUR, STAB_STRENGTH, STAB_ZOOM, FADE_CURVE, CROP_STAYS, ORIENT, IN_POSITION, IN_ZOOM, IN_ROTATION, IN_PITCH, IN_YAW, IN_FLIP_H, IN_FLIP_V,
         SPHERE, LOOK_YAW, LOOK_PITCH, LOOK_ROLL, LOOK_FOV, CONVERGENCE, SWAP_EYES, APERTURE, FOCUS_POINT,
-        UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE, ALIGN_VERTICAL, ALIGN_ROLL, ALIGN_ZOOM, WINDOW_LEFT, WINDOW_RIGHT }
+        UPSCALE, UPSCALE_BY, UPSCALE_SHARP, UPSCALE_NOISE, ALIGN_VERTICAL, ALIGN_ROLL, ALIGN_ZOOM, WINDOW_LEFT, WINDOW_RIGHT, DISTORT_EDGE }
     ca { VOLUME, PAN, PITCH, FADE_IN_CURVE, FADE_OUT_CURVE, STRETCH, FIELD_YAW, FIELD_PITCH, FIELD_ROLL, FIELD_ON, FIELD_AZIMUTH, FIELD_ELEVATION, FIELD_SPREAD }
     ta { VOLUME, PAN, WIDTH, PHASE, EQ_ON,
         EQ1_TYPE, EQ1_FREQ, EQ1_GAIN, EQ1_Q, EQ2_TYPE, EQ2_FREQ, EQ2_GAIN, EQ2_Q, EQ3_TYPE, EQ3_FREQ, EQ3_GAIN, EQ3_Q, EQ4_TYPE, EQ4_FREQ, EQ4_GAIN, EQ4_Q, EQ5_TYPE, EQ5_FREQ, EQ5_GAIN, EQ5_Q, EQ6_TYPE, EQ6_FREQ, EQ6_GAIN, EQ6_Q,
@@ -134,6 +134,8 @@ static CLIP_VIDEO: [ParamDef; cv::COUNT] = [
     // floating windows: black at the left border of the left eye and at the right border of the right one, at the top and at the bottom of the frame
     v2("window_left", "Floating Window Left", "浮动窗口左边", [0., 0.], [0., 20.], [0., 5.], "%", "eyes"),
     v2("window_right", "Floating Window Right", "浮动窗口右边", [0., 0.], [0., 20.], [0., 5.], "%", "eyes"),
+    // the second term of a lens, beside `distort` (`pn_vision::lens::Model`): what bends the corners more than the middle; of the other sign, a wave
+    f("distort_edge", "Edge Distortion", "边缘畸变", 0., [-1., 1.], [-1., 1.], "", "lens"),
 ];
 /// What a clip does with everything around: nothing (its picture is a picture), a flat view of it, the whole of it turned, or a flat picture placed inside.
 pub const SPHERE: &[&str] = &["off", "view", "turn", "place"];

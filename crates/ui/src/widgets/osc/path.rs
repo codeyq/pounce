@@ -1,6 +1,6 @@
 //! Polygon and Bézier paths: points are objects in the application's selection.
 use super::*;
-use crate::core::{ItemEvent, Items, ItemsOpts, Selection};
+use crate::core::{ItemEvent, Items, ItemsOpts, PopupOpts, Selection, Side};
 use crate::i18n::tr;
 use std::hash::Hash;
 
@@ -61,14 +61,16 @@ pub struct PathOut<K> {
     pub menu: bool,
     /// What is pressed beside the shape: not its own, what lies there answers. (A pull there is a rubber band over the points.)
     pub beside: Option<Response>,
-    /// Double click on a handle of its softness, its middle or its angle; the one of these that is dragged (`OscOut`).
-    pub typed: Option<OscPart>,
+    /// Double click on a handle of its softness, its middle or its angle: the application puts it back; the one of these that is dragged (`OscOut`).
+    pub back: Option<OscPart>,
     pub dragged: Option<OscPart>,
 }
 #[derive(Default, Clone)]
 struct State {
     base: Vec<PathPoint>,
     last: Vec<PathPoint>,
+    /// The point whose x and y are typed.
+    typing: Option<usize>,
 }
 /// Screen polyline of a closed or open path.
 fn flatten(pts: &[PathPoint], closed: bool, bezier: bool, map: &PictureMap, scale: f32) -> (Vec<Vec2>, usize) {
@@ -157,7 +159,7 @@ impl Gizmos {
         let id = ui.make_id(key);
         ui.push_scope_id(id, key);
         ui.draw.push_clip(self.area);
-        let mut out = PathOut { acts: vec![], events: vec![], busy: false, clicked: false, menu: false, beside: None, typed: None, dragged: None };
+        let mut out = PathOut { acts: vec![], events: vec![], busy: false, clicked: false, menu: false, beside: None, back: None, dragged: None };
         let (line, per) = flatten(pts, true, bezier, &self.map, ui.draw.scale);
         let m = ui.input.mouse;
         let index = |k: &K| (0..pts.len()).position(|i| key_of(i) == *k);
@@ -322,7 +324,7 @@ impl Gizmos {
         let clicked = add.clicked;
         let mut parts = vec![(OscPart::Body, body), (OscPart::Segment(seg as u16), edge), (new, add)];
         parts.extend(arms);
-        out.typed = softs.iter().chain(&whole).find(|p| p.1.double_clicked).map(|p| p.0);
+        out.back = softs.iter().chain(&whole).find(|p| p.1.double_clicked).map(|p| p.0);
         parts.extend(whole);
         out.busy |= softs.iter().any(|(_, r)| r.hovered || r.held);
         out.busy |= parts.iter().any(|(_, r)| r.hovered || r.held);
@@ -490,9 +492,17 @@ impl Gizmos {
                         sel.clear();
                     }
                 }
+                // a point is an object: a double-click (or Enter) opens it, x and y for typing (GT-2), as a point of a curve
+                ItemEvent::Open(k) | ItemEvent::Rename(k) => {
+                    if let Some(i) = index(k) {
+                        ui.state::<State>(id).typing = Some(i);
+                        ui.open_popup(id.child("type"), id);
+                    }
+                }
                 _ => {}
             }
         }
+        self.path_typing(ui, id, &cur, look.addr, &mut out.acts);
         out.events = events;
         ui.draw.pop_clip();
         ui.pop_scope();
@@ -576,6 +586,41 @@ impl Gizmos {
         let pid = ui.id_of("center");
         let r = self.handle(ui, pid, "center", tr("ui.position").text, HandleKind::Cross, c, 0.0, live == Some(OscPart::Anchor));
         whole.push((OscPart::Anchor, r));
+    }
+    /// Popover with x and y of a point, in pixels of the picture; its arms go with it. Its numbers are of the point (`window:3[1].x`): typed, the
+    /// shape stays the subject that has its handles.
+    fn path_typing(&self, ui: &mut Ui, id: Id, pts: &[PathPoint], addr: &str, acts: &mut Vec<PathAct>) {
+        let pid = id.child("type");
+        let Some(i) = ui.state::<State>(id).typing.filter(|i| *i < pts.len()) else { return };
+        let p = pts[i];
+        let c = self.map.to_screen(p.p);
+        let anchor = rect(c.x - 5.0, c.y - 5.0, 10.0, 10.0);
+        // (a point may lie beyond the frame, as far as the frame is wide and high)
+        let size = self.map.size;
+        let xd = ParamDesc::float("x", "X").range(-size.x, 2.0 * size.x).decimals(1).def(p.p.x);
+        let yd = ParamDesc::float("y", "Y").range(-size.y, 2.0 * size.y).decimals(1).def(p.p.y);
+        ui.popup(pid, &PopupOpts::new(anchor, 148.0).side(Side::Below).align(0.5), |ui| {
+            let (mut x, mut y) = (p.p.x, p.p.y);
+            ui.gap(2.0);
+            let of = |c: &str| if addr.is_empty() { String::new() } else { format!("{addr}[{i}].{c}") };
+            let a = ui.param_look_of(Place::Fill, ParamLook::Inline, &xd, &mut x, &of("x"));
+            let b = ui.param_look_of(Place::Fill, ParamLook::Inline, &yd, &mut y, &of("y"));
+            if a.changed || b.changed || a.ended || b.ended {
+                let mut n = pts.to_vec();
+                n[i] = p.shift(vec2(x - p.p.x, y - p.p.y));
+                let phase = match (a.began || b.began, a.ended || b.ended, a.cancelled || b.cancelled) {
+                    (_, _, true) => EditPhase::Cancel,
+                    (true, true, _) => EditPhase::Once,
+                    (true, false, _) => EditPhase::Begin,
+                    (false, true, _) => EditPhase::End,
+                    _ => EditPhase::Change,
+                };
+                acts.push(PathAct::Set { pts: n, phase });
+            }
+        });
+        if !ui.popup_open(pid) {
+            ui.state::<State>(id).typing = None;
+        }
     }
     fn path_verb(&self, c: &str, pts: &[PathPoint], bezier: bool, which: &[usize], acts: &mut Vec<PathAct>) {
         if which.is_empty() {

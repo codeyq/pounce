@@ -15,6 +15,8 @@ pub struct Cut {
     pub near: Vec<[u32; 4]>,
     /// What may still flow to each.
     cap: Vec<[f32; 4]>,
+    /// What parting neighbours costs, as it was put before anything flowed (`keep`).
+    kept: Vec<[f32; 4]>,
     /// What may still flow in from the one side (above 0) or out to the other.
     end: Vec<f32>,
     tree: Vec<u8>,
@@ -29,11 +31,24 @@ fn back(d: usize) -> usize {
 impl Cut {
     pub fn new(near: Vec<[u32; 4]>) -> Cut {
         let n = near.len();
-        Cut { near, cap: vec![[0.0; 4]; n], end: vec![0.0; n], tree: vec![FREE; n], parent: vec![NONE; n], stamp: vec![0; n], far: vec![0; n] }
+        Cut { near, cap: vec![[0.0; 4]; n], kept: vec![], end: vec![0.0; n], tree: vec![FREE; n], parent: vec![NONE; n], stamp: vec![0; n], far: vec![0; n] }
     }
     pub fn clear(&mut self) {
         self.cap.fill([0.0; 4]);
         self.end.fill(0.0)
+    }
+    /// Keeps what parting neighbours costs, for the next cut of the same places with other costs of their own.
+    pub fn keep(&mut self) {
+        self.kept.clone_from(&self.cap)
+    }
+    /// Begins again with what was kept. False: nothing was.
+    pub fn again(&mut self) -> bool {
+        if self.kept.len() != self.cap.len() || self.kept.is_empty() {
+            return false;
+        }
+        self.cap.clone_from(&self.kept);
+        self.end.fill(0.0);
+        true
     }
     /// What it costs when a place is on the far side (below 0: when it is on the near one).
     pub fn cost(&mut self, p: usize, far: f32) {

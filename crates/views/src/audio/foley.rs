@@ -27,7 +27,8 @@ pub const STRINGS: &[Entry] = &[
 #[derive(Clone, Debug, Default)]
 pub struct Foley {
     sound: Id,
-    key: String,
+    /// None: none yet.
+    key: Option<u8>,
     group: usize,
     device: String,
 }
@@ -89,13 +90,16 @@ pub fn section(ui: &mut Ui, s: &mut Session, id: Id) {
     }
     v.sound = sounds.get(i).map_or(0, |x| x.0);
     let r = row(ui, tr("foley.key").text);
-    TextField::new(Caption::keyed("key", tr("foley.key").text)).placeholder("36").at(r).show(ui, &mut v.key);
+    let note = crate::number_field::Number::new("key", tr("foley.key").text, (0.0, 127.0)).soft(24.0, 96.0);
+    if let Some(x) = note.show(ui, r, v.key.map(f64::from)) {
+        v.key = x.v.map(|x| x as u8)
+    }
     let words: Vec<String> = std::iter::once(tr("foley.no_group").text.to_string()).chain((1..=16).map(|n| n.to_string())).collect();
     let items: Vec<Choice> = words.iter().map(|w| Choice::new(w, w)).collect();
     let r = row(ui, tr("foley.group").text);
     Dropdown::new(Caption::keyed("group", tr("foley.group").text), &items).at(r).show(ui, &mut v.group);
     let media = (v.sound != 0).then_some(v.sound);
-    let key = v.key.trim().parse::<u8>().ok().filter(|k| *k < 128);
+    let key = v.key;
     let why = if media.is_none() { Some(tr("foley.choose").text) } else if key.is_none() { Some(tr("foley.bad_key").text) } else { None };
     let r = ui.alloc_fill(30.0).inset2(10.0, 3.0);
     let give = Button::new(tr("foley.give").text).unavailable(why).at(r).show(ui).clicked;

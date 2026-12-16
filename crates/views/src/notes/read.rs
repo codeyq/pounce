@@ -356,6 +356,7 @@ const WHAT: &[(&str, &str)] = &[
     ("layers of grades: as one correction (ASC_SOP, ASC_SAT)", "调色的节点层：合并写成一个校正（ASC_SOP、ASC_SAT）"),
     ("grades: only what a CDL can say is written (ASC_SOP, ASC_SAT)", "调色：只写出 CDL 能表达的内容（ASC_SOP、ASC_SAT）"),
     ("grading control '{}'", "调色控制“{0}”"),
+    ("a LUT of {} points is up to {} ΔE2000 from the grade", "{0} 点的 LUT 与调色最多相差 {1} ΔE2000"),
     ("hidden tracks", "隐藏的轨道"),
     ("muted tracks", "静音的轨道"),
     ("subtitles", "字幕"),

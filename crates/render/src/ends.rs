@@ -1,6 +1,6 @@
 //! What a finished picture ends with (`cm-gamut-tools`): the white that it is shown with, and the part of the gamut of its output that its colours
 //! stay in; its code values inside of a legal range (`color-broadcast-safe`, `pn_color::legal`). One draw over the picture, and none where nothing was
-//! chosen.
+//! chosen. An output that is a camera's log ends here as well: at the ends of its codes.
 use crate::uniforms::{M3, Tf};
 use crate::*;
 use bytemuck::{Pod, Zeroable};
@@ -41,6 +41,20 @@ pub struct Ends {
     /// what is left is cut.
     pub soft: bool,
     pub legal: Option<Legal>,
+    /// It is a camera's log (`Transfer::signal`), whose codes end at 0 and 1: here, over the finished picture, and nowhere before. What lies over a clip (the grade of the
+    /// timeline, an adjustment clip, a compound clip that is graded) has all of its light.
+    pub log: LogEnd,
+}
+/// Where a camera's log ends.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum LogEnd {
+    /// It is none, or goes on.
+    #[default]
+    No,
+    /// At both ends of its codes.
+    Both,
+    /// At code 0 alone: what is written keeps what lies above 1, and the curve has no codes below 0 for anybody else (`Transfer::ends_at_zero`).
+    Below,
 }
 /// Code values inside of a legal range (`pn_color::legal`).
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -53,9 +67,22 @@ pub struct Legal {
     pub mark: bool,
 }
 impl Ends {
+    /// The end of `out`, which holds scene light; `beyond`: what is written holds codes beyond those of a signal.
+    pub fn log(out: ColorSpace, beyond: bool) -> Option<Ends> {
+        let log = match (out.tf.signal(), beyond) {
+            (true, false) => LogEnd::Both,
+            (true, true) if out.tf.ends_at_zero() => LogEnd::Below,
+            _ => return None,
+        };
+        Some(Ends { limit: None, white: None, soft: false, legal: None, log })
+    }
+    /// Nothing but the ends of a log: a picture that lies within them is as it was, to the bit.
+    pub fn only_log(&self) -> bool {
+        self.log != LogEnd::No
+    }
     pub fn of(c: &ColorSettings, out: ColorSpace) -> Option<Ends> {
         let legal = pn_color::legal::range(&c.broadcast_safe).map(|range| Legal { range, luma: pn_color::legal::luma(out.gamut == Gamut::Rec2020), mark: false });
-        let e = Ends { limit: limit_of(c, out), white: white_of(c).filter(|w| *w != out.gamut.white()), soft: Drt::parse(&c.drt) != Drt::Aces2, legal };
+        let e = Ends { limit: limit_of(c, out), white: white_of(c).filter(|w| *w != out.gamut.white()), soft: Drt::parse(&c.drt) != Drt::Aces2, legal, log: LogEnd::No };
         (e.limit.is_some() || e.white.is_some() || e.legal.is_some()).then_some(e)
     }
     /// Stripes where the legal range brought something inside, when somebody watches and asked for them.
@@ -119,7 +146,7 @@ pub(crate) fn draw(cmd: &mut Cmd, plan: &Plan, target: &Tex) -> Result<()> {
         tf: out.tf.into(),
         luma: [l[0] as f32, l[1] as f32, l[2] as f32, (1.0 / hlg_gamma((plan.peak as f64).clamp(100.0, 10000.0))) as f32],
         rgc: [s[0] as f32, s[1] as f32, s[2] as f32, if e.soft { THRESHOLD } else { 1e9 } as f32],
-        a: [e.limit.is_some() as u8 as f32, top as f32, (e.limit.is_some() || e.white.is_some()) as u8 as f32, 0.0],
+        a: [e.limit.is_some() as u8 as f32, top as f32, (e.limit.is_some() || e.white.is_some()) as u8 as f32, e.log as u8 as f32], // (the order of `LogEnd`)
         legal: e.legal.map_or([0.0; 4], |l| [l.range[0] as f32, l.range[1] as f32, 1.0, l.mark as u8 as f32]),
         k: e.legal.map_or([0.0; 4], |l| [l.luma[0] as f32, l.luma[1] as f32, l.luma[2] as f32, 0.0]),
     };

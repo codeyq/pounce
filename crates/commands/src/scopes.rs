@@ -387,6 +387,32 @@ fn of_project(p: &Project) -> Vec<PathBuf> {
     let all: BTreeSet<PathBuf> = p.media.values().filter_map(|m| dir(&m.path)).chain(dir(&p.path)).collect();
     all.into_iter().collect()
 }
+/// What a panel that sees the project sees: what the person agreed to is the project, one by one. Its file, every file and folder that it reads (its
+/// recordings and their proxies, LUTs, pictures, tables, packages: `places`) and the folders that it works in (`Project::folders`). What only lies beside
+/// them is none of it: a recording from Downloads does not bring Downloads along, nor a film among the Documents the Documents, nor the folder that a film
+/// of its queue goes to (the Desktop) what lies there.
+fn files_of_project(p: &Project) -> Vec<PathBuf> {
+    use pn_model::places::{self, Place};
+    // (a name without a folder is one of a library of this Mac, which is no place of the project)
+    let at = |s: &str| s.starts_with(['/', '~']).then(|| abs_path(s));
+    let named = places::list(p).into_keys().filter(|(k, _)| *k != Place::Render).filter_map(|(_, s)| at(&s));
+    let works_in = [&p.folders.media, &p.folders.proxies, &p.folders.stills, &p.folders.renders, &p.folders.cache].into_iter().chain(&p.folders.shots).filter_map(|f| places::folder(p, f));
+    let all: BTreeSet<PathBuf> = named.chain(works_in).chain(at(&p.path)).filter(|f| f.parent().is_some()).collect();
+    all.into_iter().collect()
+}
+/// The fence of a panel that sees the project (`files_of_project`, as tight as `folders` of the person), made once for each state of the project: every
+/// name in it is looked up on the disk.
+fn of_panel(p: &ProjectRef, folders: Vec<PathBuf>, own: &[PathBuf]) -> Arc<pn_model::fence::Fence> {
+    type Kept = (std::sync::Weak<Project>, Vec<PathBuf>, Vec<PathBuf>, Arc<pn_model::fence::Fence>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    if let Some(k) = KEPT.lock().as_ref().filter(|k| std::ptr::eq(k.0.as_ptr(), Arc::as_ptr(p)) && k.1 == folders && k.2 == own) {
+        return k.3.clone();
+    }
+    let of = |folders| Limits { by: vec![], folders };
+    let f = Arc::new(pn_model::fence::Fence::new(&of(folders.clone()).with(&of(files_of_project(p)), "").1, own, GUEST_PANEL));
+    *KEPT.lock() = Some((Arc::downgrade(p), folders, own.to_vec(), f.clone()));
+    f
+}
 /// The folders that whoever calls is held to (`pn_model::fence`): a call says nothing outside of them, and nothing outside of them comes into the project.
 pub(crate) fn fence(app: &App, actor: &str) -> Option<Arc<pn_model::fence::Fence>> {
     let client = actor.strip_prefix("agent:")?;
@@ -404,6 +430,10 @@ pub(crate) fn fence(app: &App, actor: &str) -> Option<Arc<pn_model::fence::Fence
     let own = if p.path.is_empty() { &own[..] } else { &own[..2] };
     let folders = set.with(&session, client).1;
     let Some(words) = guest else { return Some(Arc::new(pn_model::fence::Fence::new(&folders, own, WHOSE))) };
+    // (a panel: the files of the project, and nothing beside them)
+    if words == GUEST_PANEL {
+        return Some(of_panel(&p, folders, own));
+    }
     // (both, where the person has limited agents to folders as well)
     let of = |folders| Limits { by: vec![], folders };
     let folders = of(folders).with(&of(of_project(&p)), client).1;
@@ -455,12 +485,17 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()>
     if let Some(f) = fence(app, actor) {
         // whoever has the hand in the window goes wherever a person goes
         let hand = t.name == "ui_control" && !matches!(a.op(), "" | "state" | "menu") || t.name == "command_run" && a.str("id").is_some_and(|i| find(i).is_none());
-        let list = || if folders.is_empty() { "those of the project".into() } else { folders.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ") };
+        let list = || if folders.is_empty() { "those of the project".into() } else { pn_model::fence::few(&folders) };
         let python = t.name == "script" && a.op() == "run" && !tools::script::commands_alone(a.raw());
         ensure!(!python, "not allowed: a script of Python reaches every file; {client} is held to folders ({}). {whose}", list());
         ensure!(!hand, "not allowed: {} is the hand of a person in the window, which reaches every file; {client} is held to folders ({}). {whose}", t.name, list());
         let named = files::named(app, t.name, a.raw()).into_iter().map(|n| n.to_string_lossy().into_owned());
         if let Some(n) = files::mentioned(t.name, a.raw()).into_iter().chain(named).find(|n| !f.may_name(n)) {
+            // (a panel is told so in a few words, not with every file of the project)
+            if guest(app, client) == Some(GUEST_PANEL) {
+                let within = if folders.is_empty() { String::new() } else { format!(" in the folders that agents may use ({})", list()) };
+                bail!("not allowed: {n} is none of the files of the project{within}: {client} sees its file, its recordings and what it names, nothing beside them. {GUEST_PANEL}")
+            }
             return Err(f.refused(&n));
         }
     }

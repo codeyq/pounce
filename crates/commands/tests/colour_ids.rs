@@ -103,7 +103,7 @@ fn a_name_that_is_not_known_is_kept_and_said() {
         assert!(v.contains(id), "{id}: {v}");
     }
     let job = |values: Value| RenderJob { params: { let mut x = params::ParamSet::default(); values.as_object().unwrap().iter().for_each(|(k, v)| _ = x.apply_json(schemas::job(), k, v, None).unwrap()); x }, ..Default::default() };
-    let found = |j: &RenderJob| pn_engine::job::quick_check(&a.project(), j).into_iter().filter(|f| f.kind == "colour").map(|f| f.message).collect::<Vec<_>>();
+    let found = |j: &RenderJob| pn_engine::job::quick_check(&a.project(), j, &|_| false).into_iter().filter(|f| f.kind == "colour").map(|f| f.message).collect::<Vec<_>>();
     let all = found(&job(json!({})));
     assert!(all.iter().any(|f| f == "the output colour space 'pq-2031' of the project is unknown here, Rec.709 Gamma 2.4 stands in for it") && all.len() == 5, "{all:#?}");
     let own = found(&job(json!({"color_space": "rec709"})));

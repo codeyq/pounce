@@ -248,15 +248,12 @@ pub struct Controls {
     /// The overlay of an OpenFX plug-in.
     ofx: ofx::Drawn,
 }
-/// Parameters behind a handle, shown where it is: the same numbers, units and keys as in the Inspector (G-52, G-67).
+/// Parameters behind a handle that was double-clicked: they are put back (G-31, G-67).
 struct Numbers {
-    at: Vec2,
     obj: Obj,
     /// Title text parameters instead of the clip's own.
     content: bool,
     ids: &'static [&'static str],
-    /// Passes since it was asked for: the first one opens it, the next one its first number.
-    age: u32,
 }
 /// What became of a handle that is pulled.
 struct Moved {
@@ -327,17 +324,17 @@ impl Controls {
         }
         self.drawn = (ui.frame_no(), Some(of));
         self.take_subjects(ui, s);
-        self.show_numbers(ui, s);
+        self.put_back(ui, s);
         busy
     }
-    /// What a handle changes is said on the plate and typed after a double click as the parameters that the Inspector shows (G-67).
+    /// What a handle changes is said on the plate and put back by a double click: the parameters that the Inspector shows (G-31, G-67).
     fn behind<T>(&mut self, ui: &mut Ui, s: &Session, o: &OscOut<T>, obj: Obj, of: impl Fn(OscPart) -> (bool, &'static [&'static str])) {
-        self.behind_parts(ui, s, (o.typed, o.dragged), obj, of)
+        self.behind_parts(ui, s, (o.back, o.dragged), obj, of)
     }
     fn behind_parts(&mut self, ui: &mut Ui, s: &Session, o: (Option<OscPart>, Option<OscPart>), obj: Obj, of: impl Fn(OscPart) -> (bool, &'static [&'static str])) {
         if let Some(p) = o.0 {
             let (content, ids) = of(p);
-            self.numbers = Some(Numbers { at: ui.input.mouse, obj, content, ids, age: 0 });
+            self.numbers = Some(Numbers { obj, content, ids });
             ui.relayout();
         } else if let Some(p) = o.1 {
             let (content, ids) = of(p);
@@ -355,38 +352,26 @@ impl Controls {
             }
         }
     }
-    fn show_numbers(&mut self, ui: &mut Ui, s: &mut Session) {
-        let Some(n) = &mut self.numbers else { return };
-        let pid = ui.id_of("numbers");
-        if n.age == 0 {
-            let own = ui.make_id("numbers.owner");
-            ui.open_popup(pid, own);
-        }
-        n.age += 1;
+    /// A double-click on a handle puts back what it changes (G-31): the parameters that the Inspector shows for it, as `R` does; one that is there says so.
+    fn put_back(&mut self, ui: &mut Ui, s: &mut Session) {
+        let Some(n) = self.numbers.take() else { return };
         let obj = s.settle(n.obj.clone());
         let keep = |d: &ParamDef| n.ids.contains(&d.id);
-        let params = if ui.popup_open(pid) { Params::table(s, std::slice::from_ref(&obj), if n.content { Table::Content } else { Table::Main }, keep) } else { None };
-        let Some(mut params) = params else {
-            self.numbers = None;
-            return;
-        };
-        if n.age < 3 {
-            ui.repaint();
-        }
-        let first = n.age == 2;
-        let o = PopupOpts::new(rect(n.at.x - 8.0, n.at.y - 8.0, 16.0, 16.0), 296.0).pad(6.0);
-        ui.popup(pid, &o, |ui| {
-            for i in 0..params.count() {
-                let d = params.desc(i);
-                if first && i == 0 {
-                    ui.param_type(&d);
-                }
-                for a in ui.param_row(&d, &params.value(i)) {
-                    params.act(i, a);
-                }
+        let Some(mut params) = Params::table(s, std::slice::from_ref(&obj), if n.content { Table::Content } else { Table::Main }, keep) else { return };
+        let mut any = false;
+        for i in 0..params.count() {
+            let (d, v) = (params.desc(i), params.value(i));
+            if d.is_modified(&v) || v.mixed {
+                params.act(i, ParamAct::Reset);
+                any = true;
             }
-        });
-        params.apply(ui, s);
+        }
+        if any {
+            params.apply(ui, s);
+        } else {
+            let t = format!("{} · {}", ui.cmds.label("object.reset"), tr("ui.is_default").text);
+            ui.say(&t);
+        }
     }
     /// A click on an outline made an object the subject; other panels' messages go on to the shell.
     fn take_subjects(&mut self, ui: &mut Ui, s: &mut Session) {
@@ -554,7 +539,7 @@ impl Controls {
             }
         }
         // the cross in the middle of an untouched picture is no place to type numbers: there the picture opens
-        let opens = o.open || o.typed == Some(OscPart::Anchor) && p.anchor == vec2(0.0, 0.0);
+        let opens = o.open || o.back == Some(OscPart::Anchor) && p.anchor == vec2(0.0, 0.0);
         if opens {
             ui.run("object.open");
             return o.busy;
@@ -753,7 +738,7 @@ impl Controls {
         }
         let framed = b.frame.is_some() && !b.vertical;
         // the cross lies on the words
-        if o.open || o.typed == Some(OscPart::Anchor) {
+        if o.open || o.back == Some(OscPart::Anchor) {
             let at = ui.input.mouse;
             text::edit(ui, s, id, Some(at));
             return o.busy;
@@ -938,7 +923,7 @@ impl Controls {
                 let opts = PathOpts { soft: Some([soft[0] * size.y, soft[1] * size.y]), turns: true };
                 let o = g.path_with(ui, &key, &pts, bezier, &mut sel, &key_of, &look, &opts);
                 s.sub = sel;
-                self.behind_parts(ui, s, (o.typed.filter(|p| matches!(p, OscPart::Softness(_))), o.dragged), Obj::Window(0, 0, w.id), |p| (false, window_params(p)));
+                self.behind_parts(ui, s, (o.back.filter(|p| matches!(p, OscPart::Softness(_))), o.dragged), Obj::Window(0, 0, w.id), |p| (false, window_params(p)));
                 self.beside = o.beside.or(self.beside);
                 // without points the shape itself is the subject again
                 if subject && s.sub.is_empty() && !before.is_empty() {

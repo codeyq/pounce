@@ -27,6 +27,13 @@ GROUPS = [
     ("tab.close", "View, pages and panels", "显示、页面与面板"),
     ("project.new", "Project, media, render", "项目、媒体与渲染"),
 ]
+# a sentence after a group, by its first command: what macOS does with one of its keys (Apple, "Mac keyboard shortcuts": Fn-F11 shows the desktop)
+AFTER = {
+    "place.insert": (
+        "macOS uses `F11` for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.",
+        "macOS 把 `F11` 用于“显示桌面”，除非在系统设置 › 键盘 › 键盘快捷键 › 调度中心中关闭了它。",
+    ),
+}
 # what a key does while it is held (ui-spec GT-5): command, text in English, text in Chinese
 HELD = [
     ("cut.split", "A press splits the clip under the pointer", "按下即在指针处分割片段"),
@@ -175,6 +182,9 @@ def page(lang, rows):
         if none:
             w("")
             w(("没有默认键：" + "、".join(none) + "。") if zh else ("Without a default key: " + ", ".join(none) + "."))
+        if first in AFTER:
+            w("")
+            w(AFTER[first][1] if zh else AFTER[first][0])
     if n != len(rows):
         raise SystemExit(f"the groups hold {n} of {len(rows)} commands: a command stands before the first group, or the order has changed")
     o.append("")

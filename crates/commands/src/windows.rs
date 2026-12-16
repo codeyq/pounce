@@ -5,7 +5,7 @@ use pn_model::*;
 use std::sync::Arc;
 
 /// Parameters that move a clip's picture in the frame.
-const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "stab_strength", "stab_zoom", "input_position", "input_zoom", "input_rotation", "input_pitch", "input_yaw", "input_flip_h", "input_flip_v"];
+const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "distort_edge", "stab_strength", "stab_zoom", "input_position", "input_zoom", "input_rotation", "input_pitch", "input_yaw", "input_flip_h", "input_flip_v"];
 
 /// What may be another one of a track: how many clips lie before it as they did, and the clips that are not the same ones any more.
 fn parts<'a>(old: &'a Track, new: &'a Track) -> (usize, &'a [ClipRef], &'a [ClipRef]) {
@@ -18,7 +18,7 @@ pub(crate) fn held(before: &Project, after: &Project) -> Vec<String> {
     if pn_model::actor() == "person" {
         return out;
     }
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         for t in s.video.iter().chain(&s.audio) {
             let Some(old) = was.track(t.id).filter(|w| !Arc::ptr_eq(w, t)) else { continue };
@@ -46,7 +46,7 @@ pub(crate) fn fades(before: &Project, after: &Project) -> Vec<String> {
     if pn_model::actor() == "person" {
         return out;
     }
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         let f = |t: pn_base::Time| s.rate.to_frame_round(t);
         for t in s.tracks() {
@@ -74,7 +74,7 @@ pub(crate) fn shortened(before: &Project, after: &Project) -> Vec<String> {
         return out;
     }
     let bare = |c: &pn_model::Clip| pn_model::Clip { head: None, tail: None, ..c.clone() };
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         let f = |t: pn_base::Time| s.rate.to_frame_round(t);
         for t in s.video.iter().chain(&s.audio) {
@@ -108,7 +108,7 @@ pub(crate) fn left_behind(before: &Project, after: &Project) -> Vec<String> {
     let shape = |q: &Sequence| q.width as f64 / q.height.max(1) as f64;
     // a frame of the same shape takes the clips with it, and what their windows cover: only what is another than that was moved
     let mut sized = None;
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let larger = before.sequences.get(id).is_some_and(|w| (w.width, w.height) != (s.width, s.height) && (shape(s) / shape(w) - 1.0).abs() <= 1e-6);
         if larger {
             let p = sized.get_or_insert_with(|| before.clone());
@@ -116,7 +116,7 @@ pub(crate) fn left_behind(before: &Project, after: &Project) -> Vec<String> {
         }
     }
     let before = sized.as_ref().unwrap_or(before);
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         let reshaped = (shape(s) / shape(was) - 1.0).abs() > 1e-6;
         // how the picture of a clip is scaled: as it says itself, else as its timeline does
@@ -211,7 +211,7 @@ mod tests {
         let mut p = Project::default();
         let v = VideoStream { codec: "h264".into(), width: 64, height: 64, rate: r, frames: 100, duration: Time::SECOND * 4, par: 1.0, ..Default::default() };
         let m = p.add_media(MediaItem { name: "car".into(), path: "/nowhere/car.mov".into(), offline: true, info: MediaInfo { duration: Time::SECOND * 4, video: vec![v], ..Default::default() }, ..Default::default() });
-        let clip = |p: &mut Project, a: i64| Clip { id: p.new_id(), media: m, name: "car".into(), start: r.from_frame(a), dur: r.from_frame(50), stabilization: Some(Default::default()), ..Default::default() };
+        let clip = |p: &mut Project, a: i64| Clip { id: p.new_id(), media: m, name: "car".into(), start: r.from_frame(a), dur: r.from_frame(50), stabilization: Some(Box::new(Default::default())), ..Default::default() };
         let (a, b) = (clip(&mut p, 0), clip(&mut p, 50));
         let (ia, ib) = (a.id, b.id);
         let t = Track { id: p.new_id(), clips: vec![Arc::new(a), Arc::new(b)], ..Default::default() };

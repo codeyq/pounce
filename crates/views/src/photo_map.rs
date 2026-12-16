@@ -1,6 +1,7 @@
 //! Photos where they were taken, on a map of the world: those that lie near each other on the screen are one mark with their number. A mark is clicked to choose
 //! its photos (⇧ adds them), twice to come nearer; the map is dragged or scrolled, pinched or ⌥-scrolled to come nearer, and fits all of them by the key of
-//! Fit. Its menu puts the chosen photos where it was opened, forgets what was told of their places, or places them by tracks of where one was (GPX). The map is
+//! Fit. Its menu puts the chosen photos where it was opened, forgets what was told of their places, or places them by tracks of where one was (GPX), in the
+//! zone that the camera's clock was set to (as the photos say, or as it is chosen: the last track is read again). The map is
 //! the system's (Apple Maps, drawn on this Mac of what comes over the network); without it, lines of latitude and longitude.
 use crate::objects::{Obj, ObjDrag};
 use crate::session::Session;
@@ -25,11 +26,42 @@ pub const STRINGS: &[Entry] = &[
     ("map.no_map", "No map: {why}", "没有地图：{why}"),
     ("map.mark", "{n} photos", "{n} 张照片"),
     ("map.apple", "Map: Apple", "地图：Apple"),
+    ("map.off", "Lines only: Apple Maps is switched on in Settings, Connections", "只有经纬线：Apple 地图在“设置 · 连接”中开启"),
     ("map.put", "On the map", "放到地图上"),
     ("map.drop", "Put here", "放到这里"),
     ("map.choose", "Choose photos first", "请先选中照片"),
     ("map.only", "Only for photos: the map of an album", "只用于照片：相册的地图"),
+    ("map.clock", "Camera clock", "相机时钟"),
+    ("map.clock.own", "As the photos say", "按照片里写的"),
+    ("map.clock.was", "As the photos say: {zone}", "按照片里写的：{zone}"),
 ];
+/// The zones that a camera's clock may be set to, in hours ahead of UTC: every whole hour, and the others that whole countries keep.
+const ZONES: &[f64] = &[
+    -12.0, -11.0, -10.0, -9.0, -8.0, -7.0, -6.0, -5.0, -4.0, -3.5, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 5.75, 6.0, 6.5, 7.0, 8.0, 9.0,
+    9.5, 10.0, 10.5, 11.0, 12.0, 13.0, 14.0,
+];
+/// A zone as a clock says it: UTC+8, UTC−3:30.
+pub fn utc(h: f64) -> String {
+    let m = (h.abs() * 60.0).round() as i64;
+    let sign = if h < 0.0 { "−" } else { "+" };
+    if m % 60 == 0 { format!("UTC{sign}{}", m / 60) } else { format!("UTC{sign}{}:{:02}", m / 60, m % 60) }
+}
+/// The last track given in an album: its files, the photos that it looked at, and the zones it read their clocks in.
+#[derive(Clone)]
+struct Last {
+    album: Num,
+    files: Vec<String>,
+    ids: Vec<String>,
+    zone: Option<String>,
+}
+impl Last {
+    fn of(album: Num, files: Vec<String>, o: &serde_json::Value) -> Option<Last> {
+        let ids: Vec<String> = ["placed", "left"].iter().flat_map(|k| o[*k].as_array().into_iter().flatten()).filter_map(|r| r["media"].as_str().map(str::to_string)).collect();
+        // ("UTC+5.5 to UTC+6" as the command says it, in the words of a clock)
+        let zone = o["clock"].as_str().map(|z| z.split(" to ").map(|x| x.trim_start_matches("UTC").parse::<f64>().map(utc).unwrap_or_else(|_| x.to_string())).collect::<Vec<_>>().join(" – "));
+        (!ids.is_empty()).then_some(Last { album, files, ids, zone })
+    }
+}
 /// The world is at least so many points wide, and at most as wide as a street is seen at.
 const LEAST: f64 = 256.0;
 const MOST: f64 = 256.0 * 524_288.0;
@@ -37,6 +69,8 @@ const MOST: f64 = 256.0 * 524_288.0;
 const NEAR: f32 = 30.0;
 /// What is moved is asked of the system again when it has rested so long.
 const REST: f64 = 0.3;
+/// A part of the world that did not come is asked again after so many seconds.
+const AGAIN: f64 = 30.0;
 /// Latitude beyond which the square of the world ends.
 const EDGE: f64 = 85.051_128_78;
 
@@ -67,11 +101,16 @@ pub struct Map {
     base: Option<(Tex, [f64; 4])>,
     asked: Option<(Ticket<Result<MapPicture, String>>, [f64; 4])>,
     why: Option<String>,
+    /// What did not come, and when: the same part is asked again only after a while.
+    failed: Option<([f64; 4], f64)>,
     /// When it was moved last.
     moved: f64,
     /// Where its menu was opened, in the world.
     menu_at: [f64; 2],
     track: Option<(Ticket<Vec<PathBuf>>, Vec<String>)>,
+    /// The zone of the camera's clock that tracks are read in, in hours ahead of UTC; None: as each photo says, else as this Mac.
+    clock: Option<f64>,
+    last: Option<Last>,
 }
 /// The map is shown in the viewer.
 pub fn shown(s: &Session) -> bool {
@@ -168,7 +207,10 @@ impl Map {
                     self.base = Some((pn_gpu::gpu().main.texture_from(m.w, m.h, pn_gpu::fmt::RGBA8, &m.px), *of));
                     self.why = None
                 }
-                Err(e) => self.why = Some(e),
+                Err(e) => {
+                    self.failed = Some((*of, now));
+                    self.why = Some(e)
+                }
             }
             self.asked = None;
             ui.repaint()
@@ -176,14 +218,22 @@ impl Map {
         let seen = self.seen(area);
         let k = ui.draw.scale as f64;
         let rests = now - self.moved >= REST && !o.dragging;
+        // (Apple is asked only when the person has switched it on: it learns where the photos are)
+        let allowed = s.prefs.maps;
+        if !allowed {
+            (self.base, self.asked, self.why, self.failed) = (None, None, None, None)
+        }
         let have = self.base.as_ref().map(|b| b.1).or(self.asked.as_ref().map(|a| a.1));
-        if rests && self.asked.is_none() && have != Some(seen) && !placed.is_empty() {
+        let again = self.failed.is_none_or(|(f, at)| f != seen || now - at >= AGAIN);
+        if allowed && rests && self.asked.is_none() && have != Some(seen) && again && !placed.is_empty() {
             let (w, h) = ((area.w as f64 * k).round() as u32, (area.h as f64 * k).round() as u32);
             if w >= 16 && h >= 16 {
                 self.asked = Some((ui.plat.map(MapAsk { of: seen, w, h, dark: !t.opts.light }), seen));
             }
-        } else if !rests {
+        } else if allowed && !rests {
             ui.repaint_after((REST - (now - self.moved)) as f32 + 0.01)
+        } else if allowed && !again && let Some((_, at)) = self.failed {
+            ui.repaint_after((AGAIN - (now - at)) as f32 + 0.01)
         }
         // ---- drawn
         ui.draw.push_clip(area);
@@ -215,6 +265,11 @@ impl Map {
             said = format!("{said} · {}", trf("map.no_map", &[("why", w)]))
         } else if self.base.is_some() {
             said = format!("{said} · {}", tr("map.apple").text)
+        } else if !allowed && !placed.is_empty() {
+            said = format!("{said} · {}", tr("map.off").text)
+        }
+        if let Some(h) = self.clock {
+            said = format!("{said} · {} {}", tr("map.clock").text, utc(h)).trim_start_matches(" · ").to_string()
         }
         if !said.is_empty() {
             let w = (ui.draw.text.width(&said, T11) + 16.0).min(line.w);
@@ -259,7 +314,7 @@ impl Map {
         if let Some(d) = ui.drop_target::<ObjDrag>(area, ok).filter(|d| d.over) {
             ui.drag_plate(tr("map.drop").text, false);
             if d.dropped {
-                let at = place(self.in_world(area, ui.input.mouse));
+                let at = earth(self.in_world(area, ui.input.mouse));
                 let clips: Vec<ClipRef> = d.payload.0.iter().filter_map(|o| if let Obj::Clip(c) = o { q.clip(*c).cloned() } else { None }).collect();
                 run(s, ui, &clips, json!({"at": [round(at[0]), round(at[1])]}), tr("map.put").text)
             }
@@ -268,11 +323,27 @@ impl Map {
         let menu = || {
             let ok = !chosen.is_empty();
             let no = (!ok).then(|| tr("map.choose").text);
-            Menu::new().item("here", tr("map.here").text).unavailable(no).item("forget", tr("map.forget").text).unavailable(no).sep().item("track", tr("map.track").text).item("all", tr("map.all").text)
+            let own = match self.last.as_ref().filter(|l| l.album == q.id).and_then(|l| l.zone.as_deref()) {
+                Some(z) => trf("map.clock.was", &[("zone", z)]),
+                None => tr("map.clock.own").text.to_string(),
+            };
+            let mut clock = Menu::new().item("clock", own).checked(self.clock.is_none()).sep();
+            for h in ZONES {
+                clock = clock.item(&format!("clock:{h}"), utc(*h)).checked(self.clock == Some(*h))
+            }
+            Menu::new()
+                .item("here", tr("map.here").text)
+                .unavailable(no)
+                .item("forget", tr("map.forget").text)
+                .unavailable(no)
+                .sep()
+                .item("track", tr("map.track").text)
+                .sub(tr("map.clock").text, clock)
+                .item("all", tr("map.all").text)
         };
         match ui.context_menu_at(id.child("menu"), menu).as_deref() {
             Some("here") => {
-                let at = place(self.menu_at);
+                let at = earth(self.menu_at);
                 run(s, ui, &chosen, json!({"at": [round(at[0]), round(at[1])]}), tr("map.put").text)
             }
             Some("forget") => run(s, ui, &chosen, json!({"off": true}), tr("map.forget").text),
@@ -285,6 +356,22 @@ impl Map {
                 self.fit(area, &placed.iter().map(|x| x.1).collect::<Vec<_>>());
                 ui.repaint()
             }
+            // the clock is read again by the last track, of the photos that it looked at; else by the next
+            Some(c) if c == "clock" || c.starts_with("clock:") => {
+                self.clock = c.strip_prefix("clock:").and_then(|h| h.parse().ok());
+                if let Some(l) = self.last.clone().filter(|l| l.album == q.id) {
+                    let zone = self.clock.map(utc).unwrap_or_else(|| tr("map.clock.own").text.to_string());
+                    let mut a = json!({"op": "locate", "track": l.files, "ids": l.ids, "label": format!("{} · {zone}", tr("map.clock").text)});
+                    if let Some(h) = self.clock {
+                        a["offset"] = json!(h)
+                    }
+                    if let Some(o) = s.run(ui, "photo", a) {
+                        self.last = Last::of(q.id, l.files, &o.json)
+                    }
+                    self.fitted = None
+                }
+                ui.repaint()
+            }
             _ => {}
         }
         if let Some((tk, ids)) = &self.track
@@ -295,7 +382,12 @@ impl Map {
             if !files.is_empty() {
                 let mut a = json!({"op": "locate", "track": files, "label": tr("map.track").text.trim_end_matches('…')});
                 if ids.is_empty() { a["album"] = json!(format!("timeline:{}", q.id)) } else { a["ids"] = json!(ids) }
-                s.run(ui, "photo", a);
+                if let Some(h) = self.clock {
+                    a["offset"] = json!(h)
+                }
+                if let Some(o) = s.run(ui, "photo", a) {
+                    self.last = Last::of(q.id, files.iter().map(|f| f.to_string_lossy().into_owned()).collect(), &o.json)
+                }
                 self.fitted = None
             }
         }
@@ -327,31 +419,70 @@ fn radius(n: usize) -> f32 {
 fn round(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
-/// Photos that lie close together on the screen are one mark, where the mean of them is.
+/// Where a point of the square of the world, or beside it, is on the earth: the world goes on east and west of itself, and ends at the north and the south.
+fn earth([x, y]: [f64; 2]) -> [f64; 2] {
+    place([x.rem_euclid(1.0), y.clamp(0.0, 1.0)])
+}
+/// Photos that lie close together on the screen are one mark, where the mean of them is, wherever they are on the screen: a photo goes to the first mark that
+/// began closer to it than `NEAR`, and marks whose middles are closer to each other than that become one. Where the world is seen more than once (far out),
+/// each copy of it has its marks.
 fn marks(m: &Map, area: Rect, placed: &[(Num, [f64; 2], String)], s: &Session) -> Vec<Mark> {
-    let mut cells: std::collections::HashMap<(i32, i32), usize> = Default::default();
-    let mut out: Vec<Mark> = vec![];
-    let mut sum: Vec<Vec2> = vec![];
+    type Cells = std::collections::HashMap<(i32, i32), Vec<usize>>;
+    let cell = |p: Vec2| ((p.x / NEAR).floor() as i32, (p.y / NEAR).floor() as i32);
+    let around = |cells: &Cells, p: Vec2| -> Vec<usize> {
+        let (x, y) = cell(p);
+        (x - 1..=x + 1).flat_map(|a| (y - 1..=y + 1).map(move |b| (a, b))).filter_map(|k| cells.get(&k)).flatten().copied().collect()
+    };
+    // (where each began, the sum of where its photos are, and they)
+    let mut out: Vec<(Vec2, Vec2, Vec<(Num, String)>)> = vec![];
+    let mut began = Cells::default();
     for (c, at, name) in placed {
-        let p = m.on_screen(area, world(*at));
-        if !area.inset(-NEAR).contains(p) {
-            continue;
+        let w = world(*at);
+        for copy in [-1.0, 0.0, 1.0] {
+            let p = m.on_screen(area, [w[0] + copy, w[1]]);
+            if !area.inset(-NEAR).contains(p) {
+                continue;
+            }
+            let i = around(&began, p).into_iter().filter(|i| (out[*i].0 - p).len() < NEAR).min().unwrap_or_else(|| {
+                out.push((p, vec2(0.0, 0.0), vec![]));
+                began.entry(cell(p)).or_default().push(out.len() - 1);
+                out.len() - 1
+            });
+            out[i].1 = out[i].1 + p;
+            out[i].2.push((*c, name.clone()));
         }
-        let key = ((p.x / NEAR).floor() as i32, (p.y / NEAR).floor() as i32);
-        let i = *cells.entry(key).or_insert_with(|| {
-            out.push(Mark { at: p, clips: vec![], names: vec![], chosen: false });
-            sum.push(vec2(0.0, 0.0));
-            out.len() - 1
-        });
-        out[i].clips.push(*c);
-        out[i].names.push(name.clone());
-        out[i].chosen |= s.sel.contains(&Obj::Clip(*c));
-        sum[i] = sum[i] + p;
     }
-    for (o, p) in out.iter_mut().zip(sum) {
-        o.at = p * (1.0 / o.clips.len() as f32)
+    let mid = |o: &(Vec2, Vec2, Vec<(Num, String)>)| o.1 * (1.0 / o.2.len().max(1) as f32);
+    loop {
+        let mut middles = Cells::default();
+        out.iter().enumerate().filter(|o| !o.1.2.is_empty()).for_each(|(i, o)| middles.entry(cell(mid(o))).or_default().push(i));
+        let mut joined = false;
+        for i in 0..out.len() {
+            if out[i].2.is_empty() {
+                continue;
+            }
+            for j in around(&middles, mid(&out[i])).into_iter().filter(|j| *j > i) {
+                if !out[j].2.is_empty() && (mid(&out[i]) - mid(&out[j])).len() < NEAR {
+                    let (sum, them) = (out[j].1, std::mem::take(&mut out[j].2));
+                    out[i].1 = out[i].1 + sum;
+                    out[i].2.extend(them);
+                    joined = true
+                }
+            }
+        }
+        if !joined {
+            break;
+        }
     }
-    out
+    out.into_iter()
+        .filter(|o| !o.2.is_empty())
+        .map(|o| {
+            let at = mid(&o);
+            let chosen = o.2.iter().any(|(c, _)| s.sel.contains(&Obj::Clip(*c)));
+            let (clips, names) = o.2.into_iter().unzip();
+            Mark { at, clips, names, chosen }
+        })
+        .collect()
 }
 /// Its photos are chosen, the first of them looked at; with ⇧ they come to those that are.
 fn choose(s: &mut Session, clips: &[Num], add: bool) {

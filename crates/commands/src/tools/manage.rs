@@ -23,8 +23,9 @@ struct Job {
     used: Option<(Time, Time)>,
     /// The part that is used, with handles.
     want: Option<(Time, Time)>,
-    /// What of it can be cut out without decoding.
+    /// What of it can be cut out without decoding, or why it is copied whole.
     cut: Option<(Time, Time)>,
+    whole: String,
     files: usize,
 }
 /// What a call is about: the media, and what of them is used.
@@ -32,12 +33,23 @@ fn wants(p: &Project, a: &Args) -> Result<(Vec<Id>, std::collections::BTreeMap<I
     let ids: Vec<Id> = a.ids("ids", "media")?;
     let mut tl = vec![];
     for t in a.list("timelines") {
-        tl.push(id_of(&t).filter(|i| p.sequences.contains_key(i)).or_else(|| p.sequences.values().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id)).with_context(|| format!("no timeline {t}"))?);
+        tl.push(id_of(&t).filter(|i| p.sequences.contains_key(i)).or_else(|| p.sequences.glances().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id)).with_context(|| format!("no timeline {t}"))?);
     }
     // (the chosen timelines say which media; what is linked is linked for all of them, so that nothing is cut away that another one shows)
     // (what is used, as an archive of that has it: also what only another recording names, as that of the right eye)
     let want: Vec<Id> = if ids.is_empty() { package::only(p, &tl, true).media.keys().copied().collect() } else { ids };
-    Ok((want, needs::uses(p, &[])))
+    Ok((want.clone(), uses_of(p, &want)))
+}
+/// What is used of these media, in every timeline that may use them: whose text names one of them, or a composition that shows one (timelines that are
+/// not read and name none are not read for it), with those inside them.
+fn uses_of(p: &Project, want: &[Id]) -> std::collections::BTreeMap<Id, needs::MediaUse> {
+    let mut named: Vec<Id> = want.to_vec();
+    named.extend(p.comps.values().filter(|g| g.sources().0.iter().any(|m| want.contains(m))).map(|g| g.id));
+    let near: Vec<Id> = p.sequences.having_ids(named).map(|s| s.id).collect();
+    if near.is_empty() {
+        return Default::default();
+    }
+    needs::uses(p, &near)
 }
 /// The files that op=move would move, as they are named at this moment: whoever is asked about it is told of each.
 pub(crate) fn goes(app: &App, a: &Value) -> Vec<PathBuf> {
@@ -72,16 +84,27 @@ fn chosen(app: &App, a: &Args) -> Result<(ProjectRef, Vec<Job>, Vec<Value>)> {
         };
         let size = files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|x| x.len()).sum();
         let shared = p.media.values().any(|o| o.id != id && o.path == m.path);
+        // (a run of numbered pictures is cut by its files: each picture is one)
+        let run = matches!(m.pictures(), Pictures::Run { .. });
         let want = match (handles, uses.get(&id)) {
-            (Some(h), Some(u)) if files.len() == 1 && !m.info.is_still() && !shared && m.limit.is_none() => {
+            (Some(h), Some(u)) if (files.len() == 1 || run) && !m.info.is_still() && !shared && m.limit.is_none() => {
                 let r = u.with_handles(m, h);
                 r.iter().map(|x| x.0).min().map(|t| tied::from(&p, id, t)).zip(r.iter().map(|x| x.1).max())
             }
             _ => None,
         };
-        let cut = want.and_then(|w| trim::plan(&first, &[w]).ok().flatten()).filter(|c| tied::from(&p, id, c.0) == c.0);
+        let part = |w| match run {
+            true => trim::run_plan(m, w).ok_or_else(|| "what is used of the run is nearly all of it: it is copied whole".to_string()),
+            false => trim::planned(&first, &[w]).unwrap_or_else(|e| Err(format!("{e:#}"))),
+        };
+        let (cut, whole) = match want.map(part) {
+            Some(Ok(c)) if tied::from(&p, id, c.0) == c.0 => (Some(c), String::new()),
+            Some(Ok(_)) => (None, "what lies beside its pictures (sound of its own, a matte) begins elsewhere: it is copied whole".into()),
+            Some(Err(why)) => (None, why),
+            None => (None, String::new()),
+        };
         let used = uses.get(&id).and_then(|u| Some((u.ranges.iter().map(|r| r.0).min()?, u.ranges.iter().map(|r| r.1).max()?)));
-        jobs.push(Job { media: id, from: PathBuf::from(&m.path), size, modified: x.modified().unwrap_or(SystemTime::UNIX_EPOCH), used, want, cut, files: files.len() });
+        jobs.push(Job { media: id, from: PathBuf::from(&m.path), size, modified: x.modified().unwrap_or(SystemTime::UNIX_EPOCH), used, want, cut, whole, files: files.len() });
     }
     Ok((p, jobs, failed))
 }
@@ -111,7 +134,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                         o["used_s"] = json!([packages::round(x), packages::round(y)]);
                         o["cut"] = match j.cut {
                             Some((x, y)) => json!({"s": [packages::round(x), packages::round(y)], "bytes": (j.size as f64 * (y - x).secs() / needs::length(m).secs().max(1e-9)) as u64}),
-                            None => json!("whole file: it cannot be cut without decoding, or cutting would save little; transcode can"),
+                            None => json!(format!("whole file: {}; transcode makes a part of it", j.whole)),
                         };
                     }
                     o
@@ -242,7 +265,11 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             if together {
                 let sub = dir.join(names.give("", file_stem(&m.path)));
                 let mut named = sub.join(file_name(&m.path));
-                for (f, rel) in files.into_iter().chain(beside) {
+                // of a run that is cut: the files of its part, called as they were; the first of them names it
+                let part = j.cut.and_then(|c| trim::run_part(m, c));
+                let head = part.as_ref().and_then(|r| r.files.first().cloned()).unwrap_or_else(|| j.from.clone());
+                let files = files.into_iter().filter(|(f, _)| part.as_ref().is_none_or(|r| r.files.contains(f)));
+                for (f, rel) in files.chain(beside) {
                     let x = std::fs::metadata(&f).map_err(|e| anyhow!("{}: {}", f.display(), pn_engine::walk::why(&e)))?;
                     let to = sub.join(rel);
                     folders.push(to.parent().context("no folder")?.into());
@@ -251,7 +278,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
                     folder::copy_file(&f, &to, (x.len(), x.modified()?), true, &mut buf, &w, &mut |_| {})?;
                     worn(&f, &to);
                     put.push((f.clone(), was, to.clone(), Seen::of(&to)));
-                    if f == j.from {
+                    if f == head {
                         named = to;
                     }
                 }
@@ -325,7 +352,7 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
     // linking happens only for what is whole
     let infos: Vec<(Id, PathBuf, Option<(Time, Time)>, MediaInfo)> = made
         .iter()
-        .filter_map(|(id, to, cut)| match there.get(id).and_then(|v| v.iter().find(|x| !x.2.is_file())).map_or_else(|| pn_gpu::autorelease(|| pn_media::probe_as(to, &p.media[id].source())), |x| Err(anyhow!("{}: {}", x.2.display(), "it is not there"))) {
+        .filter_map(|(id, to, cut)| match there.get(id).and_then(|v| v.iter().find(|x| !x.2.is_file())).map_or_else(|| pn_gpu::autorelease(|| pn_media::probe_as(to, &read_as(&p.media[id], *cut))), |x| Err(anyhow!("{}: {}", x.2.display(), "it is not there"))) {
             Ok(i) => Some((*id, to.clone(), *cut, i)),
             Err(e) => {
                 failed.push(json!({"media": mid(*id), "name": p.media[id].name, "error": format!("the copy cannot be read: {e:#}")}));
@@ -354,7 +381,11 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
             if let Some((x, y)) = cut {
                 shift(p, *id, &Cut { from: *x, to: *y });
             }
+            let run = cut.and_then(|c| trim::run_part(&begun.media[id], c));
             let m = p.media_mut(*id)?;
+            if let Some(r) = run {
+                m.info.meta.insert("sequence.first".into(), r.first.to_string());
+            }
             m.path = to.to_string_lossy().into_owned();
             (m.info.fingerprint, m.info.file_size, m.info.mtime_ns) = (i.fingerprint, i.file_size, i.mtime_ns);
             m.info.members = i.members.clone();
@@ -442,6 +473,14 @@ fn carry(app: &App, c: &Ctx, a: &Args, going: bool) -> Result<Value> {
         o["undo"] = json!("undo links the old places again, where the files are no more: media_relink(op=auto, folders=[the new folder]) or redo");
     }
     Ok(with(info, o))
+}
+/// How a copy is read: as the recording was, and a run that was cut from its first picture on.
+fn read_as(m: &MediaItem, cut: Option<(Time, Time)>) -> pn_model::Decode {
+    let mut d = m.source();
+    if let (Some(r), pn_model::Pictures::Run { rate, shape, .. }) = (cut.and_then(|c| trim::run_part(m, c)), d.pictures) {
+        d.pictures = pn_model::Pictures::Run { first: r.first, frames: r.frames, rate, shape }
+    }
+    d
 }
 /// Which file it is, whatever it is called.
 fn id_of_file(f: &Path) -> Option<(u64, u64)> {

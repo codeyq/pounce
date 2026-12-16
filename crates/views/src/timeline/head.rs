@@ -7,7 +7,7 @@ use serde_json::json;
 #[derive(Default)]
 pub struct Heads {
     /// Track whose lower edge is dragged: heights before the drag of everything that changes.
-    resize: Option<(Id, Vec<(Id, f32)>, f32)>,
+    resize: Option<(Id, Vec<(Id, f32, Option<f32>)>, f32)>,
     /// Order drag: track, index before, pointer travel.
     order: Option<(Id, TrackKind, usize, bool)>,
     pub rename: Option<(Id, String)>,
@@ -491,7 +491,7 @@ impl Heads {
             let sel = s.ids(Kind::Track);
             let ids = if sel.contains(&l.id) { sel } else { vec![l.id] };
             let Some(q) = s.seq() else { return };
-            let before = ids.iter().filter_map(|i| q.track(*i)).map(|t| (t.id, tv.height(t))).collect();
+            let before = ids.iter().filter_map(|i| q.track(*i)).map(|t| (t.id, tv.height(t), tv.own_height_of(t))).collect();
             self.resize = Some((l.id, before, 0.0));
         }
         let Some((rid, before, total)) = &mut self.resize else { return };
@@ -502,9 +502,13 @@ impl Heads {
             let before = std::mem::take(before);
             self.resize = None;
             ui.release();
-            for (id, h) in before {
+            // (one that was as high as it comes is so again)
+            for (id, _, h) in before {
                 if let Some(t) = s.seq().and_then(|q| q.track(id)) {
-                    tv.set_height(ui, t, h);
+                    match h {
+                        Some(h) => tv.set_height(ui, t, h),
+                        None => tv.own_height(ui, t),
+                    }
                 }
             }
             return;
@@ -516,14 +520,14 @@ impl Heads {
         *total += if o.dragging { o.delta.y * if grammar::careful(ui.input.mods) { grammar::FINE } else { 1.0 } } else { 0.0 };
         let d = *total;
         let list = before.clone();
-        for (id, h) in &list {
+        for (id, h, _) in &list {
             if let Some(t) = s.seq().and_then(|q| q.track(*id)) {
                 let want = h + d;
                 let want = if grammar::stepped(ui.input.mods) { TrackViews::nearest(want) } else { want };
                 tv.set_height(ui, t, want);
             }
         }
-        if let Some((_, h)) = list.iter().find(|x| x.0 == l.id) {
+        if let Some((_, h, _)) = list.iter().find(|x| x.0 == l.id) {
             let h = s.seq().and_then(|q| q.track(l.id)).map_or(*h, |t| tv.height(t));
             ui.drag_plate(&format!("{h:.0} pt"), false);
         }

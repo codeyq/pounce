@@ -72,6 +72,7 @@ pub const STRINGS: &[Entry] = &[
     ("point.s_own", "Effects that you have kept as a preset.", "你存下来的一组特效。"),
     ("point.h_media", "Drag it onto the timeline to use it; a double-click shows it first", "拖到时间线上使用，双击先看看"),
     ("point.h_open", "A double-click opens it", "双击打开"),
+    ("point.h_back", "{how}; a double-click resets it", "{how}，双击重置"),
     ("point.h_effect", "Drag it onto a clip; a double-click puts it on the one that is chosen", "拖到片段上，双击则用在所选片段上"),
     ("point.h_transition", "Drag it to where two clips meet", "拖到两个片段相接的地方"),
     ("point.h_place", "Drag it onto the timeline; a double-click puts it at the playhead", "拖到时间线上，双击则放在播放头处"),

@@ -11,7 +11,7 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 - A photo that you place in a film comes as it is on the Photo page (camera RAW that is in no album: as its camera showed it), and what you change there afterwards is seen in the film too, until you change that clip in the film: from then on it is the film's. A cropped photo fills the frame as a photo of that shape would. Where it lies in the frame and when are always the film's.
 - Camera RAW and the JPEG or HEIC that the camera wrote beside it are one photo. Settings › Appearance › RAW and JPEG are two photos shows both.
 - A photo whose file is damaged says so in the viewer, also where a part of it can be seen.
-- A right press in the list makes a **New album**, also one of the chosen photos. Drag photos onto an album to add them. `↩`, a double press or Rename in its menu renames an album; Delete in its menu deletes it, and its photos stay in the project. Albums can lie in bins.
+- A right press in the list makes a **New album**, also one of the chosen photos. Drag photos onto an album to add them. `↩` or Rename in its menu renames an album, a double press opens it; Delete in its menu deletes it, and its photos stay in the project. Albums can lie in bins.
 - **Smart album**: search for something, then choose New smart album of this search. It finds photos in all albums and says how many. A press on an album goes back to it.
 - Cards of cameras stand in the list too: a press shows the photos of the card before they are copied. Those that are here already are grey. Give stars, leave photos out with `D`, choose a folder and an album at the right, then press **Copy photos**. Each copy is read back and compared; the photos stay on the card.
 - **Write sidecar files** and **Read sidecar files** (menu of an album) exchange stars, labels, keywords, title, note, artist and copyright with other programs, as XMP files beside the photos. A sidecar of another program is not replaced.
@@ -70,10 +70,10 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 Photos have the place that their camera wrote: phones, drones and cameras with a receiver. Other photos get one from the map's menu (right press):
 
 - **Put the chosen photos here** places them where you pressed.
-- **Places from a track…** reads GPX files of a phone, a watch or a receiver and places each photo where you were when it was taken: the chosen photos, or all of the album. The camera's clock is taken to be in the time zone that the photo names, else in that of this Mac; a command can give another one (`offset`, in hours).
+- **Places from a track…** reads GPX files of a phone, a watch or a receiver and places each photo where you were when it was taken: the chosen photos when several are chosen, else those of the album that have no place yet. The camera's clock is taken to be in the time zone that the photo names, else in that of this Mac. If it was set to another zone (say, it was not changed on a journey), choose that zone under **Camera clock** in the same menu: the photos of the last track are placed again by it, and the next track is read by it too (a command gives it as `offset`, in hours).
 - **Forget where the chosen photos are** takes back what was placed here; what the camera wrote counts again.
 
-Each is one step that `⌘Z` takes back. A sidecar (XMP) carries a place that was given here; rendered photos carry the place only when a command asks for it (`location`). The map is Apple Maps, fetched over the internet for the part that is seen; without a connection there are only lines of latitude and longitude.
+Each is one step that `⌘Z` takes back. A sidecar (XMP) carries a place that was given here; rendered photos carry the place only when a command asks for it (`location`). With **Apple Maps on the photo map** switched on in Settings, Connections, the map is Apple Maps, fetched over the internet for the part that is seen (Apple learns roughly where the photos are). It is off at first; while it is off, or without a connection, there are only lines of latitude and longitude.
 
 ### Keys
 
@@ -145,7 +145,7 @@ Contrast and saturation have the numbers that they have on the Colour page: 0 is
 - **Highlights** brings back a bright sky, **Shadows** opens what is dark; pure white and pure black stay. **Whites** and **Blacks** move the two ends.
 - **White balance**: Auto, or the eyedropper on a place that should have no colour. Where nothing in the photo is surely grey, Auto leaves it as shot and says so. Camera RAW also has Daylight, Cloudy, Shade, Tungsten, Fluorescent and Flash.
 - **Crop**: press `R`, the button beside the title Crop, or the title. A corner keeps the shape, a side changes it, a drag beside the crop turns the photo. No corner is ever empty. Press a shape such as 5:4 again for the upright one. `R`, the button or the title again, `↩` or `⎋` ends it; the crop stays. Crop by hand ends Compare.
-- **Compose**, under the shapes of the crop, places the crop of the shape that the photo has now where it lies best on what is in it (a photo that is not cropped gets one of its own shape, four fifths as wide and high, if a person or a thing stands out in it): no face is cut in two, people are inside, and the main one is on a line of thirds or in the middle, a face about a third from the top.
+- **Compose**, under the shapes of the crop, places the crop of the shape that the photo has now where it lies best on what is in it (a photo that is not cropped gets one of its own shape, four fifths as wide and high, if a person or a thing stands out in it and no face is cut so): no face is cut in two, people are inside, and the main one is on a line of thirds or in the middle, a face about a third from the top.
 - **Profile** (camera RAW): As in the camera, Neutral, the profile in the file, or a `.dcp` file that you import.
 - **Point colour**: press the pipette in Mixer, then a colour in the photo. Its sliders change that colour and what is like it; Range says how much that is.
 - **Perspective**: Auto, Vertical, Horizontal and Full find the lines that should stand or lie; the two sliders set it by hand. With **Draw lines**, draw two to four lines along what should stand or lie.
@@ -174,7 +174,7 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 - **Landscape**: water, plants, buildings, mountains or ground. Far hills with woods count as mountains, roads and snow as ground.
 - **Object**: paint roughly over a thing, draw a line around it, or press it. `[` and `]` change the size of the brush. In a group it is found in each photo.
 - **Light range**: drag the ends of the band between black and white, and the small handles that make them soft, or type the numbers from 0 to 100. **Colour range**: press a colour in the photo; the pipettes choose another one or add one, a press on a swatch takes it out. Width says how much is like it, Softness how it ends. The mask is shown while you drag.
-- The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` or a double press renames it.
+- The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` renames it too; a double press opens it, as a press does.
 - A chosen gradient has handles in the photo: at both ends, at its middle, and one that turns it.
 - In a group, what is found is found in each photo; gradients and ellipses lie at the same place of each; what is painted is of one photo. **One person** is the same one in all of them, wherever they stand: press on somebody in any photo. Where they are not in a photo the mask is empty, and the mask's chip counts it (`4/5`). Hair, clothes and parts of the face of one person go along.
 - Hold `D` while you paint: it takes away.
@@ -226,7 +226,7 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 
 ### Printing
 
-`⌘P` prints the chosen photos or all that are shown: one on a page, or a contact sheet with as many columns and rows as you choose. Choose the paper, the margin and the profile of the printer, then **Print…** or **Save PDF…**. Rejected photos are not printed.
+`⌘P` prints the chosen photos or all that are shown: one on a page, a contact sheet with as many columns and rows as you choose, or a **Book**. A book has the first photo on its cover with a title below it: the name of the album, smart album or view that is shown, unless you type another in **Title**. Then come one or two photos on a page in the order in which they are shown: two that lie one above the other, others side by side, and a photo with four or five stars on a page by itself. The title of a photo stands below it, on more lines where it is long, and the pages are numbered. Names in every language are printed in fonts of this Mac that have their letters; a letter that no font has (an emoji) is left out, and the finished job says which. Chinese characters take the forms of their language: Japanese ones where the words have kana or Pounce is in Japanese, Korean ones where they have Hangul or Pounce is in Korean, else Chinese ones. Words written from the right stand at the right. A book is 21 × 21 cm unless you choose another paper. Choose the paper, the margin and the profile of the printer, then **Print…** or **Save PDF…**. Rejected photos are not printed.
 
 ### Collages
 

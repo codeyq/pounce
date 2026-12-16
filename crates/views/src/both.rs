@@ -47,7 +47,7 @@ fn one(p: &Project, key: &str, text: &str) -> String {
 fn name(p: &Project, object: &str) -> Option<String> {
     let (kind, id) = object.split_once(':')?;
     let id: Id = id.parse().ok()?;
-    let film = |f: &dyn Fn(&Sequence) -> bool| p.sequences.values().find(|s| f(s)).map(|s| &**s);
+    let film = |f: &dyn Fn(&Sequence) -> bool| p.sequences.having_id(id).find(|s| f(s)).map(|s| &**s);
     let (o, seq) = match kind {
         "clip" => (Obj::Clip(id), film(&|s| s.clip(id).is_some())),
         "track" => (Obj::Track(id), film(&|s| s.track(id).is_some())),

@@ -81,7 +81,7 @@ fn side(app: &App, s: &str) -> Result<Side> {
             Side::Grade(what.into(), Box::new(Grade::clone(&x.grade)))
         }
         _ => {
-            let c = p.sequences.values().find_map(|q| q.clip(n)).with_context(|| format!("no clip:{n} in {of}"))?;
+            let c = p.sequences.having_id(n).find_map(|q| q.clip(n)).with_context(|| format!("no clip:{n} in {of}"))?;
             let g = match version {
                 None => c.grade.as_ref().map(|g| Grade::clone(g)).unwrap_or_default(),
                 Some(v) => {
@@ -101,7 +101,7 @@ fn makers(app: &App, s: &str) -> Result<Vec<String>> {
     let id = what.split_once(':').and_then(|x| x.1.split('/').next()).and_then(|n| n.trim().parse::<Id>().ok()).unwrap_or(0);
     Ok(match what.starts_with("still:") {
         true => pn_model::copies::of_still(&p, id),
-        false => p.sequences.values().find_map(|q| q.clip(id)).map(|c| crate::makers::agents_of(&c.by_ai, &["colour"])).unwrap_or_default(),
+        false => p.sequences.having_id(id).find_map(|q| q.clip(id)).map(|c| crate::makers::agents_of(&c.by_ai, &["colour"])).unwrap_or_default(),
     })
 }
 /// (what it is, its value, the kind and place of a difference of it)

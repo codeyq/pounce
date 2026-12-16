@@ -66,6 +66,10 @@ struct Lane {
     /// Shown value of a kept one (G-52a).
     k: crate::params::Factor,
     limits: (f32, f32),
+    /// What it goes back to, shown (G-31); None: it has nothing to go back to (a speed ramp).
+    def: Option<[f32; 4]>,
+    /// Its unit, which may be typed with a number.
+    unit: String,
     /// What its expression makes, over time (shown values).
     made: Option<Rc<Made>>,
 }
@@ -204,7 +208,7 @@ fn time_of(s: &Session, f: f64) -> Time {
 }
 /// A lane as a column of the table.
 fn column(l: &Lane) -> crate::keyframes_sheet::Column {
-    crate::keyframes_sheet::Column { addr: l.addr.clone(), target: l.target.clone(), param: l.param.clone(), comp: l.comp, comps: l.comps, name: l.name.clone(), off: l.off, keys: l.keys.clone(), around: l.around, k: l.k, limits: l.limits }
+    crate::keyframes_sheet::Column { addr: l.addr.clone(), target: l.target.clone(), param: l.param.clone(), comp: l.comp, comps: l.comps, name: l.name.clone(), off: l.off, keys: l.keys.clone(), around: l.around, k: l.k, limits: l.limits, def: l.def, unit: l.unit.clone() }
 }
 type Cell = std::cell::RefCell<HashMap<String, (u64, Option<Rc<Made>>)>>;
 /// The line of an expression over the clip; made anew when anything is another.
@@ -290,6 +294,8 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>, made: &Cell) -> (Vec<Para
                 pace: false,
                 k,
                 limits: (d.min, d.max),
+                def: Some(def.def.map(|x| k.show(x))),
+                unit: d.unit.to_string(),
                 made: None,
             };
             let linked = s.table_ref(&o, table).is_some_and(|r| r.set.link(def.id).is_some() && !r.set.is_off(def.id));
@@ -300,7 +306,7 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>, made: &Cell) -> (Vec<Para
                 // each by its name, as a parameter of its own
                 for (a, l) in axes {
                     let marks = l.iter().map(|x| mark_of(s, x, off, 0, k)).collect::<Vec<_>>();
-                    lanes.push(Lane { addr: format!("{head}.{}", a.id), param: a.id.into(), comp: Some(0), comps: 1, name: crate::params::param_name(a).into(), marks, keys: l, ..base.clone() });
+                    lanes.push(Lane { addr: format!("{head}.{}", a.id), param: a.id.into(), comp: Some(0), comps: 1, name: crate::params::param_name(a).into(), marks, keys: l, def: Some(a.def.map(|x| k.show(x))), ..base.clone() });
                 }
             } else if n > 1 && open {
                 for c in 0..n {
@@ -317,7 +323,7 @@ fn collect(s: &Session, graphs: &HashMap<String, f32>, made: &Cell) -> (Vec<Para
         let keys: Vec<Keyframe> = c.remap.iter().map(|p| Keyframe { interp: p.interp, ease: p.ease, ..Keyframe::new(p.t, p.src.secs() as f32) }).collect();
         let marks = keys.iter().map(|k| mark_of(s, k, off, 0, crate::params::Factor::ONE)).collect();
         let g = ("ramp".to_string(), tr_("keys.speed"));
-        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: crate::params::Factor::ONE, limits, made: None };
+        let lane = |of: &str, name: &'static str, keys, marks, limits, pace| Lane { addr: format!("clip:{}.{of}", c.id), target: format!("clip:{}", c.id), param: of.into(), comp: Some(0), comps: 1, name: tr_(name), group: g.clone(), off, keys, around: Around::STAY, marks, at: None, ramp: Some(c.id), pace, k: crate::params::Factor::ONE, limits, def: None, unit: String::new(), made: None };
         lanes.push(lane("remap", "keys.ramp", keys, marks, (0.0, f32::MAX), false));
         // a ramp whose speed goes evenly from point to point is a curve of speeds too
         if let Some(v) = pn_model::edit::ramps::speeds(&c.remap) {

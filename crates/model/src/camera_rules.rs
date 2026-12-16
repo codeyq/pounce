@@ -74,7 +74,8 @@ impl Project {
         m.decode.over = crate::decode::Over::of(&input.over);
         if let Some(d) = input.raw.filter(|_| m.is_raw()) {
             let space = m.decode.raw.space_id() != d.space_id();
-            m.decode.raw = d;
+            // (who develops it is the medium's: the decoder of a clip is that of its medium)
+            m.decode.raw = crate::decode::Develop { processor: m.decode.raw.processor, ..d };
             // (a movie that is known for longer may be read in another space than this says)
             if space || m.is_raw_photo() {
                 m.set_raw_space();

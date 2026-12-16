@@ -164,6 +164,10 @@ impl TrackViews {
     pub fn set_height(&mut self, ui: &mut Ui, t: &Track, h: f32) {
         self.put(ui, t, |v| v.height = Some(h.clamp(H_MIN, H_MAX).round()));
     }
+    /// The height that the person gave it; None: as high as it comes.
+    pub fn own_height_of(&self, t: &Track) -> Option<f32> {
+        self.view(t).height
+    }
     /// As high as it comes.
     pub fn own_height(&mut self, ui: &mut Ui, t: &Track) {
         self.put(ui, t, |v| v.height = None);

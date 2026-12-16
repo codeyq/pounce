@@ -132,8 +132,9 @@ struct Inner {
     shots: Vec<(Value, Sender<Answer>)>,
     /// Trees to read after a recorded frame.
     trees: Vec<(Value, Sender<Answer>, u64)>,
-    /// The tree is recorded until then.
+    /// The tree is recorded until then, and then again as it was before (VoiceOver has it recorded as well).
     record: Option<Instant>,
+    recorded: bool,
     frame: u64,
     selection: Vec<Id>,
     rects: Vec<(PanelId, pn_base::Rect)>,
@@ -212,7 +213,7 @@ impl Host {
             m.rects = s.win.rects.clone();
             if m.record.is_some_and(|t| t < Instant::now()) {
                 m.record = None;
-                ui.set_recording(false);
+                ui.set_recording(m.recorded);
             }
             m.queue.drain(..).collect()
         };
@@ -501,7 +502,7 @@ fn repaint(o: &mut FrameOut) {
 }
 fn record(m: &mut Inner, ui: &mut Ui) {
     if m.record.is_none() {
-        ui.set_recording(true);
+        m.recorded = ui.set_recording(true);
     }
     m.record = Some(Instant::now() + Duration::from_secs(30));
 }
@@ -631,10 +632,10 @@ fn control(s: &mut Session, ui: &mut Ui, op: &str, a: &Value) -> Result<Value> {
     match op {
         "state" => Ok(state(s, ui)),
         "page" => {
-            let n = a["name"].as_str().context("name is required: media, cut, edit, compose, color, audio, deliver, photo")?;
-            let p = Page::parse(n).with_context(|| format!("no page '{n}'. Pages: media, cut, edit, compose, color, audio, deliver, photo"))?;
+            let n = a["name"].as_str().with_context(|| format!("name is required: {}", Page::listed()))?;
+            let p = Page::parse(n).with_context(|| format!("no page '{n}'. Pages: {}", Page::listed()))?;
             verbs::view::go_page(s, ui, p);
-            Ok(json!({"page": n}))
+            Ok(json!({"page": p.id()}))
         }
         "select" => {
             let mut v: Vec<Obj> = a["clips"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(Obj::Clip).collect();
@@ -789,7 +790,7 @@ fn set_view(s: &mut Session, ui: &mut Ui, k: &str, v: &Value) -> Result<()> {
         return Ok(());
     }
     if let Some(p) = k.strip_prefix("page.") {
-        let id = Page::parse(p).with_context(|| format!("no page '{p}'. Pages: media, cut, edit, compose, color, audio, deliver, photo"))?;
+        let id = Page::parse(p).with_context(|| format!("no page '{p}'. Pages: {}", Page::listed()))?;
         let on = v.as_bool().context("true: in the page bar, false: hidden")?;
         return layout::hide_page(ui, id, !on).map_err(|e| anyhow!("{e}"));
     }
@@ -1104,6 +1105,28 @@ mod tests {
         assert_eq!(t(json!({"path": "a", "kind": "swipe", "value": "left"})).unwrap(), ["swipe a left"]);
         assert_eq!(t(json!({"path": "a", "kind": "force_click"})).unwrap(), ["force a"]);
         assert!(t(json!({"path": "a", "kind": "click"})).unwrap_err().to_string().contains("kind is one of"));
+    }
+    /// An agent looks at the window while something else has its tree recorded (VoiceOver): half a minute later it is recorded still, and not for nobody.
+    #[test]
+    fn the_tree_is_recorded_again_as_it_was_before_an_agent_looked() {
+        use crate::shell::Shell;
+        use pn_ui::prelude::Headless;
+        let _home = pn_base::Home::new();
+        let steps = |sh: &mut Shell, h: &mut Headless| (0..2).for_each(|_| h.step(1.0 / 60.0, &mut |ui: &mut Ui| sh.ui(ui)));
+        for was in [true, false] {
+            let (mut sh, mut h) = (Shell::new(App::new(pn_engine::Engine::new())), Headless::new(1280.0, 800.0, 1.0));
+            h.ui.set_recording(was);
+            steps(&mut sh, &mut h);
+            assert_eq!(h.tree().nodes.is_empty(), !was);
+            // (one that looks twice is one that looks)
+            (0..2).for_each(|_| record(&mut sh.host.m.lock(), &mut h.ui));
+            steps(&mut sh, &mut h);
+            assert!(!h.tree().nodes.is_empty(), "what it asked for");
+            // its half minute is over
+            sh.host.m.lock().record = Instant::now().checked_sub(Duration::from_secs(1));
+            steps(&mut sh, &mut h);
+            assert_eq!(h.tree().nodes.is_empty(), !was, "recorded before: {was}");
+        }
     }
     #[test]
     fn pictures_are_averaged() {

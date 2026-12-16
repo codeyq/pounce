@@ -115,7 +115,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
 /// Timelines that are chosen, in the order in which they are listed.
 fn several(s: &Session) -> Vec<Id> {
     let chosen = s.ids(Kind::Timeline);
-    s.f.p.sequences.values().filter(|q| chosen.contains(&q.id) && !q.album).map(|q| q.id).collect()
+    s.f.p.sequences.glances().filter(|q| chosen.contains(&q.id) && !q.album).map(|q| q.id).collect()
 }
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     let mine = id.starts_with("audio.") || id == "script.film" || id.starts_with("bus.") || id.starts_with("job.") || id.starts_with("quick.");

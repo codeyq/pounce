@@ -9,17 +9,22 @@ pub(super) fn tool() -> D {
 fn side(s: &str) -> Value {
     json!({"description": format!("Cut off at the {s}: \"10%\", \"120px\" or px."), "anyOf": [{"type": "string"}, {"type": "number"}]})
 }
-/// Size of a clip's picture as it is fitted into the frame, before its transform.
-pub(crate) fn fitted(p: &Project, s: &Sequence, c: &Clip, lt: Time) -> (f64, f64) {
+/// Size of a clip's own picture (of its recording, of the timeline that it holds), px.
+pub(crate) fn source(p: &Project, s: &Sequence, c: &Clip) -> (f64, f64) {
     let (w, h) = match c.kind {
         ClipKind::Media => p.media.get(&c.media).and_then(|m| m.info.video.get(c.stream as usize).or(m.info.video.first())).map_or((s.width, s.height), |v| (v.width, v.height)),
         ClipKind::Compound | ClipKind::Multicam => p.seq(c.sequence).map_or((s.width, s.height), |q| (q.width, q.height)),
         _ => (s.width, s.height),
     };
+    (w.max(1) as f64, h.max(1) as f64)
+}
+/// Size of a clip's picture as it is fitted into the frame, before its transform.
+pub(crate) fn fitted(p: &Project, s: &Sequence, c: &Clip, lt: Time) -> (f64, f64) {
+    let (w, h) = source(p, s, c);
     let sc = schemas::clip_video();
     let mut plain = Clip::default();
     let _ = plain.video.set_f(sc, "fit", s.scaling_of(c, lt) as f32);
-    pn_render::geometry(&plain, Time::ZERO, w.max(1) as f64, h.max(1) as f64, s, s.width, s.height).size
+    pn_render::geometry(&plain, Time::ZERO, w, h, s, s.width, s.height).size
 }
 /// A side in px of the timeline.
 fn px(v: &Value, of: f64, name: &str) -> Result<f64> {

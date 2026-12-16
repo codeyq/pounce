@@ -3,6 +3,17 @@
 use crate::said::Line;
 
 pub(crate) const REFUSED: &[Line] = &[
+    // the RAW processor of macOS (media imp/processors.rs)
+    ("'{}' of the RAW processor cannot be changed now", "{0} of the RAW processor cannot be changed now", "RAW 处理器的 {0} 现在不能更改"),
+    ("'{}' of the RAW processor is a number", "{0} of the RAW processor is a number", "RAW 处理器的 {0} 是数值"),
+    ("'{}' of the RAW processor is on (1) or off (0), not {}", "{0} of the RAW processor is on or off", "RAW 处理器的 {0} 只能开或关"),
+    ("'{}' of the RAW processor is one of {}, not {}", "{0} of the RAW processor is one of {1}", "RAW 处理器的 {0} 只能是 {1} 之一"),
+    ("'{}' of the RAW processor is a whole number, not {}", "{0} of the RAW processor is a whole number", "RAW 处理器的 {0} 是整数"),
+    ("'{}' of the RAW processor goes from {} to {}, not {}", "{0} of the RAW processor goes from {1} to {2}", "RAW 处理器的 {0} 范围是 {1} 到 {2}"),
+    ("the RAW processor has no setting '{}'; it has {}", "The RAW processor has no setting {0}", "RAW 处理器没有 {0} 这项设置"),
+    ("'{}' of the RAW processor is a group, not a setting", "{0} of the RAW processor is a group, not a setting", "RAW 处理器的 {0} 是一组设置，不是单项"),
+    ("the RAW processor gave nothing back", "The RAW processor gave no picture", "RAW 处理器没有给出画面"),
+    ("the RAW processor gave no picture", "The RAW processor gave no picture", "RAW 处理器没有给出画面"),
     // what goes along with a project
     ("it is not {}, as the film says, but {}: it stays where it is", "This is not what the project says it is: it stays where it is", "文件与项目所说的不符，已留在原处"),
     ("it is a link to another file: it stays where it is", "This is a link to another file: it stays where it is", "这是指向其他文件的链接，已留在原处"),
@@ -290,6 +301,36 @@ pub(crate) const REFUSED: &[Line] = &[
     ),
     ("anyway: there is no '{}' in it; op=verify names what is not as it was written", "There is no {0} in it", "其中没有 {0}"),
     ("{}; it was not changed", "The list of contents was not changed: {0}", "内容清单没有改动：{0}"),
+    (
+        "{} lies in the archive {}: whatever lies there is restored with it from then on. Choose a folder beside the archive; nothing was restored",
+        "{0} lies in the archive {1}: choose a folder beside it. Nothing was restored",
+        "{0} 位于归档 {1} 之内：请选择归档旁边的文件夹，没有恢复任何内容",
+    ),
+    // (what is cut of a recording, and why one is copied whole: media_manage, an archive with handles)
+    ("{} cannot be cut: {}", "{0} cannot be cut: {1}", "{0} 无法裁切：{1}"),
+    (
+        "{} files are copied whole; QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut",
+        "{0} files are copied whole: QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut",
+        "{0} 文件整个拷贝：QuickTime、MP4、MXF、AVI、Matroska 和编号图片序列会被裁切",
+    ),
+    ("its tables are in pieces, as in a fragmented movie, or damaged: it is copied whole", "Its tables are in pieces or damaged: it is copied whole", "它的索引表分散或已损坏：整个拷贝"),
+    ("its pictures cannot be cut apart there without decoding: it is copied whole", "Its pictures cannot be cut apart there without decoding: it is copied whole", "不解码就无法在那里分开它的画面：整个拷贝"),
+    ("what is used, with what its pictures depend on, is nearly all of it: it is copied whole", "What is used is nearly all of it: it is copied whole", "用到的部分几乎是全部：整个拷贝"),
+    ("what is used is nearly all of it: it is copied whole", "What is used is nearly all of it: it is copied whole", "用到的部分几乎是全部：整个拷贝"),
+    ("it does not say its edit rate: it is copied whole", "It does not say its edit rate: it is copied whole", "它没有写明编辑速率：整个拷贝"),
+    ("{}: it is copied whole", "{0}: it is copied whole", "{0}：整个拷贝"),
+    // (why AVI and Matroska are copied whole)
+    ("parts of it are damaged or missing", "Parts of it are damaged or missing", "它有部分已损坏或缺失"),
+    ("it has no index", "It has no index", "它没有索引"),
+    ("its pictures ({}) can depend on each other", "Its pictures ({0}) can depend on each other", "它的画面（{0}）可能相互依赖"),
+    ("its pictures there are not each whole by themselves", "Not every picture there is whole by itself", "那里并非每帧画面都能单独解码"),
+    ("it has other streams besides its pictures and its sound", "It has other streams besides its pictures and sound", "除了画面和声音，它还有其他流"),
+    ("its sound is compressed ({}); sound is cut only where it is PCM", "Its sound is compressed ({0}): only PCM sound is cut", "它的声音是压缩的（{0}）：只有 PCM 声音会被裁切"),
+    ("none of its streams holds pictures", "It has no pictures", "它没有画面"),
+    ("what is used is nearly all of it", "What is used is nearly all of it", "用到的部分几乎是全部"),
+    ("it cannot be read ({})", "It cannot be read ({0})", "无法读取它（{0}）"),
+    ("it is written in a way that is not cut ({})", "It is written in a way that is not cut ({0})", "它的写法不支持裁切（{0}）"),
+    ("{} cannot be cut there: the part does not begin and end with its frames", "{0} cannot be cut there", "{0} 无法在那里裁切"),
     ("{}: {}; nothing was restored", "{0} is damaged: nothing was restored", "{0} 已损坏，没有恢复任何内容"),
     ("'{}' cannot be read; nothing was restored", "{0} cannot be read: nothing was restored", "无法读取 {0}，没有恢复任何内容"),
     ("a package needs a folder", "Choose a folder for the package", "请为项目包选择文件夹"),
@@ -948,6 +989,11 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the frame processor refuses this motion", "it does not take this motion", "它不接受这一运动信息"),
     ("the frame processor refuses these pictures", "it does not take these pictures", "它不接受这些画面"),
     ("the frame processor refuses this picture", "it does not take this picture", "它不接受这一画面"),
+    (
+        "the frame processor of the system gave a picture that is not whole ({} pixels of it)",
+        "macOS gave a broken picture twice ({0} pixels)",
+        "macOS 两次给出损坏的画面（{0} 个像素）",
+    ),
     ("the frame processor takes no such buffer", "it takes no such picture", "它不接受此类画面"),
     (
         "the frame of the corners is not among those that are followed",

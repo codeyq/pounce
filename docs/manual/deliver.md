@@ -6,7 +6,7 @@
 
 The card New job is what would be rendered now. Press it to see all settings in the Inspector: File, Video, Colour, Audio and Advanced. Add to queue makes a job of it and keeps its range; later marks and edits of the range change nothing of the job, unless you set its range again.
 
-Render all (`⇧⌘↩`) renders what waits, in order. Pause, Resume, Cancel, Duplicate and the order are in the menu of a job. `D` disables a job: Render all skips it. A job can go on rendering while you work.
+Render all (`⇧⌘↩`) renders what waits, in order. Pause, Resume, Cancel, Duplicate and the order are in the menu of a job. `D` disables a job: Render all skips it. A job can go on rendering while you work. While the Mac sleeps, a render stands still and its card says Waits: the Mac sleeps; it goes on by itself when the Mac is awake again, and Resume lets it go on at once. Its log says how long it stood still, and why it went on. Cancel ends that job alone: the jobs behind it keep waiting. A job that you paused stays paused.
 
 Before a job is rendered its checks say what is wrong: media that are missing, too little space on the disk, loudness, subtitles. Look at pictures and listen looks deeper and takes longer. Missing LUTs, fonts and networks, and effects that only a newer version of Pounce knows, are warnings: Stop if something is missing (Advanced) makes them stop the render.
 
@@ -100,7 +100,7 @@ A folder `.dcp` for cinemas, SMPTE or Interop (DCP standard), with pictures of J
 - **Sound**: 24 bit at 48 kHz, with the channels of the main output (Channels: As the timeline): 5.1, 7.1, or stereo in L and R of a 5.1.
 - **Subtitles** (Embed subtitles) are text with its size, place, colours, border or shadow, fades and font. A font that does not allow it, or lacks letters, is replaced by one of the Mac; Subtitle font names a font file. What a DCP cannot say of their look is left out and told.
 - **A timeline of 23.976** is delivered at 24 with At another rate: Every frame once makes picture and sound 0.1 % faster, Same length shows one of a thousand frames twice.
-- **Supplement to**: choose the folder of another DCP, and the new one uses its pictures and holds only its own sound and subtitles. Both have to be of the same rate, standard and picture.
+- **Supplement to**: choose the folder of another DCP, and the new one uses its pictures and holds only its own sound and subtitles. Both have to be of the same rate, standard and picture. A supplement to an encrypted DCP is encrypted too and is made on the Mac that has the keys of the first: its key opens the pictures that it uses as well.
 - Reel length and content kind are settings too.
 
 ### A cinema's key
@@ -111,11 +111,13 @@ With **Encrypted** a DCP (SMPTE) plays only where a key opens it. Its keys are k
 2. Select the finished job and choose **Key for a cinema…**, then the certificate.
 3. Say from when until when the film may play there, and save the key. Send the file to the cinema.
 
-A key opens one film on one server, in its days. Pounce signs it with a certificate of this Mac; a certificate of your own can be named by command:
+Times without a zone are those of this Mac's clock, also on the days when summer time begins or ends; a day or an hour that the calendar or the clock does not have is refused. A key opens one film on one server, in its days. Pounce signs it with a certificate of this Mac; a certificate of your own can be named by command:
 
 ```sh
 pounce call deliver '{"op":"kdm","path":"Film.dcp","cert":"room1.pem","window":["2027-03-01T10:00","2027-03-08T02:00"],"signer":["chain.pem","key.pem"]}'
 ```
+
+Cinemas take certificates with keys of RSA of 2048 bits, signed with SHA-256, that are good on the day: others are refused, with the reason.
 
 Keys were opened with other software for cinemas, not yet on a server in a cinema.
 

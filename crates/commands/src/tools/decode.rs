@@ -13,6 +13,8 @@ const SPACES: &[&str] = &["intermediate", "nlog", "slog3", "acescct", "linear"];
 const LENS: &[&str] = &["auto", "on", "off"];
 const SIZES: &[&str] = &["full", "half", "quarter"];
 const DEMOSAICS: &[&str] = &["auto", "fast", "fine"];
+/// Who develops a movie of a sensor: Pounce, by the settings raw_*, or the RAW processor of macOS for its format, by settings of its own.
+const PROCESSORS: &[&str] = &["pounce", "system"];
 const TURNS: &[&str] = &["0", "90", "180", "270"];
 const METHODS: &[&str] = &["adaptive", "linear", "blend", "off"];
 const ORDERS: &[&str] = &["auto", "progressive", "top", "bottom"];
@@ -46,6 +48,8 @@ pub const LENS_FIX: ParamDef = ch("raw_lens", "Lens corrections", "镜头校正"
 pub const SIZE: ParamDef = ch("raw_size", "RAW decode size", "RAW 解码尺寸", SIZES, 0, "raw");
 /// Of movies of a sensor.
 pub const DEMOSAIC: ParamDef = ch("raw_demosaic", "RAW demosaic", "RAW 去马赛克", DEMOSAICS, 0, "raw");
+/// Of a medium alone: what the decoder gives is another picture.
+pub const PROCESSOR: ParamDef = ch("raw_processor", "RAW developed by", "RAW 显影方式", PROCESSORS, 0, "raw");
 pub const METHOD: ParamDef = ch("deinterlace", "Deinterlace", "去隔行", METHODS, 0, "decode");
 pub const ORDER: ParamDef = ch("field_order", "Field order", "场序", ORDERS, 0, "decode");
 /// Film in the fields of 29.97, taken out again; "detect" looks for it.
@@ -57,7 +61,7 @@ pub const FISHEYE_FOV: ParamDef = f("fisheye_fov", "Fisheye field of view", "鱼
 /// What its sound is, where the file does not say it: a sound field of AmbiX, FuMa or N3D. (Shown with its sound: the section Decode is of
 /// pictures, and a file of sound alone has none.)
 pub const FIELD: ParamDef = ch("sound_field", "Sound field", "声场", pn_model::SoundField::NAMES, 0, "audio");
-static ALL: [ParamDef; 26] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, FISHEYE_FOV, FIELD, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
+static ALL: [ParamDef; 27] = [ALPHA, ASPECT, TURN, START, RATE, CONFORM, METHOD, ORDER, PULL, PART, LONG_SIDE, PROJECTION, FISHEYE_FOV, FIELD, PROCESSOR, SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
 
 pub fn ids() -> Vec<&'static str> {
     ALL.iter().map(|d| d.id).collect()
@@ -73,8 +77,9 @@ pub fn long_name<'a>(group: &str, k: &'a str) -> std::borrow::Cow<'a, str> {
 }
 /// Development of camera RAW: what a project, a medium and a clip can have.
 pub const RAW: [ParamDef; 12] = [SPACE, GAMUT, EXPOSURE, ISO, KELVIN, TINT, HIGHLIGHTS, NOISE, SHARPNESS, LENS_FIX, SIZE, DEMOSAIC];
+/// A setting of Pounce's development, which a project, a medium and a clip can have (`raw_processor` is of a medium alone).
 pub fn is_raw(id: &str) -> bool {
-    id.starts_with("raw_")
+    id.starts_with("raw_") && id != PROCESSOR.id
 }
 pub fn is(id: &str) -> bool {
     id == "par" || ALL.iter().any(|d| d.id == id)
@@ -96,6 +101,9 @@ pub fn alpha(n: f32) -> AlphaMode {
 /// What a property needs to apply, in words; None when it applies.
 fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
     let v = m.info.video.first();
+    if is_raw(id) && m.decode.raw.processor == pn_model::decode::RawProcessor::System {
+        return Some("the RAW processor of macOS develops it, by settings of its own (raw_processor)");
+    }
     let (ok, words) = match id {
         // whether HEVC carries one is known when it is decoded
         "alpha" => (v.is_some_and(|v| v.alpha || v.codec == "hevc" || v.codec.starts_with("prores_4444")), "its pictures have no alpha channel"),
@@ -113,6 +121,7 @@ fn lacks(m: &MediaItem, id: &str) -> Option<&'static str> {
         "long_side" => (matches!(kind(m), "PDF" | "SVG"), "it is no vector graphic"),
         "raw_lens" if raw(m) => (m.info.meta.get("raw.lens").is_none_or(|l| l != "no"), "this version of macOS has no lens corrections for the file that could be switched"),
         "raw_demosaic" => (m.is_raw_movie(), "it is no movie of a sensor (ProRes RAW, CinemaDNG)"),
+        "raw_processor" => (v.is_some_and(|v| v.raw && v.codec.starts_with("prores_raw")), "it is no movie of a sensor that macOS decodes (ProRes RAW)"),
         "raw_space" | "raw_gamut" | "raw_exposure" | "raw_iso" | "raw_temperature" | "raw_tint" | "raw_highlights" => (m.is_raw(), "it is no camera RAW"),
         _ => (raw(m), "it is no camera RAW photograph"),
     };
@@ -155,6 +164,7 @@ pub fn get(m: &MediaItem, id: &str) -> Option<Value> {
         "projection" => pick(c.around as usize)?,
         "fisheye_fov" => num(if c.fisheye_fov == 0 { 180.0 } else { c.fisheye_fov as f32 / 10.0 }),
         "sound_field" => pick(c.field as usize)?,
+        "raw_processor" => pick(c.raw.processor as usize)?,
         _ => return None,
     })
 }
@@ -269,8 +279,28 @@ pub fn set(m: &mut MediaItem, id: &str, x: [f32; 4], text: &str) -> Result<()> {
         "projection" => m.decode.around = [Around::Auto, Around::Flat, Around::Equirect, Around::HalfEquirect, Around::Fisheye][(n as usize).min(4)],
         "fisheye_fov" => m.decode.fisheye_fov = if (n - 180.0).abs() < 0.05 { 0 } else { (n * 10.0).round() as u16 },
         "sound_field" => m.decode.field = pn_model::SoundField::ALL[(n as usize).min(3)],
+        "raw_processor" => processor(m, n >= 0.5)?,
         _ => bail!("'{id}' cannot be set"),
     }
+    Ok(())
+}
+/// Develops a movie of a sensor by the RAW processor of macOS for its format, or by Pounce again. Its colour space is the one that the processor says.
+fn processor(m: &mut MediaItem, system: bool) -> Result<()> {
+    use pn_model::decode::RawProcessor;
+    if !system {
+        m.decode.raw.processor = RawProcessor::Pounce;
+        m.set_raw_space();
+        return Ok(());
+    }
+    let fourcc = m.info.video.first().map_or(String::new(), |v| v.fourcc.clone());
+    match pn_media::processor_of_codec(&fourcc).0 {
+        "off" => bail!("the RAW processor of a media extension for '{}' is switched off: switch it on in System Settings, General, Login Items & Extensions, and open Pounce again", m.name),
+        "none" => bail!("'{}' has no RAW processor on this Mac: the media extension of its camera's maker brings one, installed with the maker's application; until then Pounce develops it", m.name),
+        _ => {}
+    }
+    let p = pn_media::processing(std::path::Path::new(&m.path)).with_context(|| format!("'{}' is not developed by the RAW processor of macOS", m.name))?;
+    m.decode.raw.processor = RawProcessor::System;
+    (m.info.color_space, m.info.color_reason) = (p.space, p.space_reason);
     Ok(())
 }
 /// Sets a setting of development; `kelvin`, `tint`: as it was shot, where that is known.

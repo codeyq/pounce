@@ -117,9 +117,9 @@ pub(super) fn subject(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at:
     }
     let Some(o) = find(json!({"subject": "objects"}))? else { return Ok(None) };
     // the largest thing
-    let largest = o["masks"].as_array().into_iter().flatten().max_by(|x, y| x["area"].as_f64().unwrap_or(0.0).total_cmp(&y["area"].as_f64().unwrap_or(0.0))).and_then(of);
-    let Some(b) = largest else { return Ok(None) };
-    Ok(find(json!({"subject": "objects", "target": node, "point": [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]}))?.map(|o| (o, b, "objects")))
+    let largest = o["masks"].as_array().into_iter().flatten().max_by(|x, y| x["area"].as_f64().unwrap_or(0.0).total_cmp(&y["area"].as_f64().unwrap_or(0.0)));
+    let Some((b, point)) = largest.and_then(|m| Some((of(m)?, m["point"].as_array()?.clone()))) else { return Ok(None) };
+    Ok(find(json!({"subject": "objects", "target": node, "point": point}))?.map(|o| (o, b, "objects")))
 }
 /// What is not somebody has no colour and less light; where they are. None: nobody and nothing was found, and the whole picture has it.
 fn background(call: &dyn Fn(&str, Value) -> Result<Value>, clip: Id, at: &str) -> Result<Option<Place>> {

@@ -15,7 +15,7 @@ fn resting(before: &Project, after: &Project) -> Vec<String> {
     use pn_model::samples::{EDITS, KIND, Recording, recording};
     let idle = |p: &Project, c: &Clip, e: &Effect| e.enabled && e.kind == KIND && recording(e.params.text(EDITS)).is_some_and(|r| Recording::of(p, c).is_none_or(|n| !n.is(&r)));
     let mut out = vec![];
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let was = before.seq(*id);
         if was.is_some_and(|w| Arc::ptr_eq(w, s)) {
             continue;
@@ -47,7 +47,7 @@ fn silent(before: &Project, after: &Project) -> Vec<String> {
     }
     let mut known = None;
     let mut more = 0;
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let was = before.seq(*id);
         if was.is_some_and(|w| Arc::ptr_eq(w, s)) {
             continue;

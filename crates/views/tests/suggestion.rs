@@ -135,7 +135,7 @@ fn a_suggestion_is_taken_with_one_press() {
         r.run("key cmd+z");
         assert!(r.take(DESK).is_some(), "after an undo it can be taken again");
         // somebody has an opinion: no suggestion any more
-        r.run("dblclick inspector/top/exposure/value\nkey cmd+a\ntype -0.3\nkey enter");
+        r.run("click inspector/top/exposure/value\nkey cmd+a\ntype -0.3\nkey enter");
         assert!((r.exposure(0) + 0.3).abs() < 1e-5);
         assert!(r.take("").is_none() && r.h.ui.cmds.reason("grade.suggested").is_some());
         r.run("key cmd+z");

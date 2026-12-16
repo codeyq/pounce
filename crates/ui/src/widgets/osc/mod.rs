@@ -14,7 +14,7 @@ pub use soft::*;
 use super::*;
 use crate::color::Color;
 use crate::core::grammar::{self, Travel};
-use crate::core::{Cursor, EditPhase, Key, Mods, MouseButton, PopupOpts, Sense, Side};
+use crate::core::{Cursor, EditPhase, Key, Mods, MouseButton, Sense};
 use crate::i18n::tr;
 use crate::render::BoxStyle;
 use pn_base::{Rect, Vec2, rect, vec2};
@@ -152,14 +152,14 @@ pub struct OscOut<T> {
     pub hovered: bool,
     /// The pointer is over or holds one of its handles.
     pub busy: bool,
-    /// Double click on a handle whose numbers the application shows itself (`OscLook::numbers`).
-    pub typed: Option<OscPart>,
+    /// Double click on a handle: the application puts back what it changes (G-31).
+    pub back: Option<OscPart>,
     /// Handle that is being dragged, the plate of which is the application's.
     pub dragged: Option<OscPart>,
 }
 impl<T> Default for OscOut<T> {
     fn default() -> Self {
-        OscOut { edit: None, clicked: false, open: false, menu: false, hovered: false, busy: false, typed: None, dragged: None }
+        OscOut { edit: None, clicked: false, open: false, menu: false, hovered: false, busy: false, back: None, dragged: None }
     }
 }
 /// State of the object the handles belong to, and the words on the plate.
@@ -175,8 +175,7 @@ pub struct OscLook<'a> {
     pub locked: Option<&'a str>,
     /// Snapping is on.
     pub snap: bool,
-    /// The plate of a drag and a double click on a handle show the geometry in picture pixels. Otherwise the application shows the parameters
-    /// behind the handle (`OscOut::dragged`, `OscOut::typed`).
+    /// The plate of a drag shows the geometry in picture pixels. Otherwise the application shows the parameters behind the handle (`OscOut::dragged`).
     pub numbers: bool,
 }
 impl Ui {
@@ -577,29 +576,6 @@ pub(super) fn drive<T: Clone + PartialEq + 'static>(
 /// Part being dragged right now.
 pub(super) fn dragged_part<T: Clone + 'static>(ui: &mut Ui, id: Id) -> Option<OscPart> {
     ui.state::<Option<Drag<T>>>(id.child("drag")).as_ref().filter(|d| d.began).map(|d| d.part)
-}
-/// Popover with the numbers of a handle (G-67): returns the edited values and the phase.
-pub(super) fn type_numbers(ui: &mut Ui, pid: Id, anchor: Vec2, fields: &mut [(&str, f32, &str)]) -> Option<EditPhase> {
-    let a = rect(anchor.x - 6.0, anchor.y - 6.0, 12.0, 12.0);
-    ui.popup(pid, &PopupOpts::new(a, 176.0).side(Side::Below).align(0.5), |ui| {
-        ui.gap(2.0);
-        let mut out = None;
-        for (name, v, unit) in fields.iter_mut() {
-            let d = ParamDesc::float(name, name).soft(-4000.0, 4000.0).unit(unit).decimals(1).def(*v);
-            let o = ui.param_look(Place::Fill, ParamLook::Inline, &d, v);
-            if o.changed || o.ended {
-                out = Some(match (o.began, o.ended, o.cancelled) {
-                    (_, _, true) => EditPhase::Cancel,
-                    (true, true, _) => EditPhase::Once,
-                    (true, false, _) => EditPhase::Begin,
-                    (false, true, _) => EditPhase::End,
-                    _ => EditPhase::Change,
-                });
-            }
-        }
-        out
-    })
-    .flatten()
 }
 pub(super) fn part_name(p: OscPart) -> &'static str {
     match p {

@@ -4,7 +4,7 @@ use crate::model::{Grade, MediaItem, Pictures, dflt};
 use pn_base::*;
 use serde::{Deserialize, Serialize};
 
-crate::foreign::lenient!(Numbered, AlphaMode, RawSpace, Deinterlace, FieldOrder, Demosaic, RawGamut, SoundField);
+crate::foreign::lenient!(Numbered, AlphaMode, RawSpace, Deinterlace, FieldOrder, Demosaic, RawGamut, SoundField, RawProcessor);
 
 /// What a recording of sound is, in place of what its file says (aud-ambisonics): a sound field in the channel order and normalisation of AmbiX
 /// (ACN, SN3D), of Furse-Malham B-format or of N3D (ACN). It applies to streams of 4, 9 or 16 channels, a field of order 1, 2 or 3.
@@ -165,6 +165,15 @@ pub enum Demosaic {
     Fast,
     Fine,
 }
+/// What makes pictures of what the sensor saw in a movie: Pounce, by the settings here, or the RAW processor of macOS for its format (VideoToolbox), which
+/// a media extension of the camera's maker brings, by settings of its own.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", remote = "Self")]
+pub enum RawProcessor {
+    #[default]
+    Pounce,
+    System,
+}
 /// Development of camera RAW. Everything here happens in linear scene light, before it is encoded.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -206,14 +215,20 @@ pub struct Develop {
     /// that 0.4 saved keeps it (`older`), so that it looks as it did; nothing else has it.
     #[serde(skip_serializing_if = "dflt")]
     pub curve_out: bool,
+    /// Of a movie: who develops it. Everything else here is Pounce's, and of no use to the system's processor.
+    #[serde(skip_serializing_if = "dflt")]
+    pub processor: RawProcessor,
 }
 impl std::hash::Hash for Develop {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        let Develop { space, gamut, exposure, iso, kelvin, tint, clip_highlights, noise, sharpness, lens, reduce, demosaic, curve_out } = self;
+        let Develop { space, gamut, exposure, iso, kelvin, tint, clip_highlights, noise, sharpness, lens, reduce, demosaic, curve_out, processor } = self;
         (space, gamut, exposure, iso, kelvin, tint, clip_highlights, noise, sharpness, lens, reduce, demosaic).hash(h);
         // (what was kept of pictures before it was there is found under the same key)
         if *curve_out {
             curve_out.hash(h)
+        }
+        if *processor != RawProcessor::Pounce {
+            processor.hash(h)
         }
     }
 }
@@ -424,8 +439,9 @@ impl MediaItem {
         self.is_raw_photo() || self.is_raw_movie()
     }
     /// Colour of camera RAW: what it is developed into.
+    /// (What the system's RAW processor makes is in the space that it says: `pn_media::processed_space`.)
     pub fn set_raw_space(&mut self) {
-        if self.is_raw() {
+        if self.is_raw() && self.decode.raw.processor == RawProcessor::Pounce {
             self.info.color_space = self.decode.raw.space_id();
         }
     }
@@ -604,13 +620,14 @@ pub mod beside {
     use crate::around::Around;
     pub(crate) fn has(m: &MediaItem) -> bool {
         let d = &m.decode;
-        d.right_eye.is_some() || d.around == Around::Fisheye || d.raw.curve_out || d.fisheye_fov != 0 || m.pipeline.hdr.is_some() || m.grades.iter().any(|g| g.pipeline.hdr.is_some())
+        d.right_eye.is_some() || d.around == Around::Fisheye || d.raw.curve_out || d.raw.processor != RawProcessor::Pounce || d.fisheye_fov != 0 || m.pipeline.hdr.is_some() || m.grades.iter().any(|g| g.pipeline.hdr.is_some())
     }
     /// As it is written into a file (`twin`).
     pub(crate) fn out(m: &mut MediaItem) {
         let d = &mut m.decode;
         m.eye_beside = d.right_eye.take();
         m.curve_beside = std::mem::take(&mut d.raw.curve_out);
+        m.processor_beside = std::mem::take(&mut d.raw.processor);
         m.fov_beside = std::mem::take(&mut d.fisheye_fov);
         // (and `hdr` of its pipeline, which 0.4.x leaves out with the pipeline where that says nothing else, as of a grade)
         m.hdr_beside = m.pipeline.hdr;
@@ -627,6 +644,10 @@ pub mod beside {
             d.right_eye = Some(e)
         }
         d.raw.curve_out |= std::mem::take(&mut m.curve_beside);
+        match std::mem::take(&mut m.processor_beside) {
+            RawProcessor::Pounce => {}
+            p => d.raw.processor = p,
+        }
         if let Some(h) = m.hdr_beside.take() {
             m.pipeline.hdr = Some(h)
         }

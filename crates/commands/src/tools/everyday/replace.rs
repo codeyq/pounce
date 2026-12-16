@@ -63,7 +63,8 @@ fn media(app: &App, a: &Args) -> Result<Out> {
     ensure!(from != to, "media and with are the same item");
     let only = a.get("timeline").map(|_| app.seq(a)).transpose()?.map(|s| s.id);
     let mut uses: Vec<(Id, ClipRef, TrackKind, bool)> = vec![];
-    for s in p.sequences.values().filter(|s| only.is_none_or(|o| o == s.id)) {
+    // (of timelines that are not read, those whose clips use it at a glance)
+    for s in p.sequences.using(|g| only.is_none_or(|o| o == g.id), |m| m == from).filter(|s| only.is_none_or(|o| o == s.id)) {
         for t in s.tracks() {
             uses.extend(t.clips.iter().filter(|c| c.kind == ClipKind::Media && c.media == from).map(|c| (s.id, c.clone(), t.kind, t.locked)))
         }

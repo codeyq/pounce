@@ -36,6 +36,8 @@ pub const STRINGS: &[Entry] = &[
     ("produce.no_marks", "Set an in and an out mark first", "先设置入点和出点"),
     ("produce.bounce_strip", "Bounce to a new track", "并轨到新轨道"),
     ("produce.auto_mix", "Automatic mix", "自动混音"),
+    ("produce.key_set", "{key}, {p} % sure: set on {n} pitch corrections and harmonies", "{key}，把握 {p}%：已设到 {n} 个音高校正与和声"),
+    ("produce.key_alone", "{key}, {p} % sure: there is no pitch correction or harmony to set it on", "{key}，把握 {p}%：没有可设的音高校正或和声"),
 ];
 /// The ways to cut a song to the marks: the best of them, and the two after it.
 const FITS: [(&str, &str); 3] = [("fit", "produce.fit"), ("fit1", "produce.fit1"), ("fit2", "produce.fit2")];
@@ -136,7 +138,10 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
         }
         "beats" => go(s, ui, "produce.beats", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "beat"})),
         "bars" => go(s, ui, "produce.bars", "marker", "audio_process", json!({"op": "beats", "clips": addrs, "every": "bar"})),
-        "key" => go(s, ui, "produce.key", "music", "audio_process", json!({"op": "key", "clips": addrs})),
+        "key" => {
+            let label = tr("produce.key").text.to_string();
+            crate::verbs::media::background_then(s, ui, &label, "music", "audio_process", json!({"op": "key", "clips": addrs, "label": label}), crate::verbs::media::After::Key);
+        }
         f if let Some(way) = FITS.iter().position(|x| x.0 == f) => {
             if let Some((a, b)) = marks {
                 go(s, ui, FITS[way].1, "music", "audio_process", json!({"op": "fit_music", "clips": addrs, "dur": (b - a).secs(), "way": way}));
@@ -144,6 +149,21 @@ pub fn button(ui: &mut Ui, s: &mut Session, r: Rect, clips: &[ClipRef], addrs: &
         }
         _ => {}
     }
+}
+/// What Find the key found: the key in the words of the window, how sure it is, and on how many effects it was set (what it replaced is told beside it).
+pub fn key_found(s: &mut Session, ui: &mut Ui, out: &serde_json::Value) {
+    const TONICS: [&str; 12] = ["tonic.c", "tonic.c_sharp", "tonic.d", "tonic.e_flat", "tonic.e", "tonic.f", "tonic.f_sharp", "tonic.g", "tonic.a_flat", "tonic.a", "tonic.b_flat", "tonic.b"];
+    let first = &out["clips"][0];
+    let tonic = pn_audio::fx::KEYS.iter().position(|k| Some(*k) == first["tonic"].as_str()).map_or("", |i| tr(TONICS[i]).text);
+    let scale = tr(if first["scale"] == "minor" { "scale.minor" } else { "scale.major" }).text;
+    let key = format!("{tonic} {scale}");
+    let p = ((first["confidence"].as_f64().unwrap_or(0.0) * 100.0).round() as i64).to_string();
+    let text = match out["set"].as_u64().unwrap_or(0) {
+        0 => trf("produce.key_alone", &[("key", &key), ("p", &p)]),
+        n => trf("produce.key_set", &[("key", &key), ("p", &p), ("n", &n.to_string())]),
+    };
+    s.toast(ui, Toast::new(ToastKind::Ok, text));
+    crate::verbs::media::told(s, ui, out);
 }
 /// Items of the menu of a strip.
 pub fn strip_items(m: Menu) -> Menu {

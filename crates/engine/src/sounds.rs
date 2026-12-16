@@ -55,6 +55,8 @@ pub struct Report {
     pub updated: usize,
     pub gone: usize,
     pub failed: Vec<(String, String)>,
+    /// Folders of the library that are not there now (their disk is away): they and their sounds stay as they are.
+    pub away: Vec<String>,
 }
 pub fn file() -> PathBuf {
     support_dir().join("sounds.json")
@@ -177,11 +179,17 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32, cancelled: &dyn Fn() -> 
         }
     }
 }
-/// Looks through folders (and everything below them); unchanged files are not opened again. Tags stay.
+/// Looks through folders (and everything below them); unchanged files are not opened again. Tags stay. Without `roots` it is every folder of the library: one
+/// that is not there now keeps no other from being looked through.
 pub fn index(roots: &[String], progress: &(dyn Fn(f64) + Sync), cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Report> {
     let old = library();
-    let roots: Vec<PathBuf> = if roots.is_empty() { old.roots.iter().map(PathBuf::from).collect() } else { roots.iter().map(|r| abs_path(r)).collect() };
+    let every = roots.is_empty();
+    let mut roots: Vec<PathBuf> = if every { old.roots.iter().map(PathBuf::from).collect() } else { roots.iter().map(|r| abs_path(r)).collect() };
     ensure!(!roots.is_empty(), "no folder is indexed yet; give paths");
+    let away: Vec<String> = match every && roots.iter().any(|r| r.is_dir()) {
+        true => roots.extract_if(.., |r| !r.is_dir()).map(|r| r.to_string_lossy().into_owned()).collect(),
+        false => vec![],
+    };
     for r in &roots {
         ensure!(r.is_dir(), "{} is no folder", r.display());
     }
@@ -209,7 +217,7 @@ pub fn index(roots: &[String], progress: &(dyn Fn(f64) + Sync), cancelled: &(dyn
             (_, None) => {}
         }
     }
-    let mut rep = Report { found: same.len() + todo.len(), ..Default::default() };
+    let mut rep = Report { found: same.len() + todo.len(), away, ..Default::default() };
     // opened side by side
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done: Mutex<Vec<(PathBuf, Result<SoundFile>)>> = Mutex::new(vec![]);
@@ -525,6 +533,25 @@ mod tests {
         let r = index(std::slice::from_ref(&root), &|_| {}, &|| false).unwrap();
         assert!((r.added, r.updated, r.gone) == (1, 0, 1), "{r:?}");
         assert!(mine("heavy").len() == 1 && mine("heavy")[0].favourite);
+        // all of them, while the disk of one is away: the other is looked through, and what lies on the disk stays
+        let disk = std::env::temp_dir().join(format!("pn-sounds-disk-{}", std::process::id()));
+        std::fs::create_dir_all(&disk).unwrap();
+        wav(&disk.join("gong.wav"), 4800);
+        let there = disk.canonicalize().unwrap().to_string_lossy().into_owned();
+        index(std::slice::from_ref(&there), &|_| {}, &|| false).unwrap();
+        let held = disk.with_extension("away");
+        std::fs::rename(&disk, &held).unwrap();
+        wav(&d.join("wind.wav"), 4800);
+        let r = index(&[], &|_| {}, &|| false).unwrap();
+        // (there is one library in a process: other tests have folders in it, some of them gone with their homes)
+        assert!(r.away.contains(&there) && !r.away.contains(&root), "{r:?}");
+        assert!(mine("wind").len() == 1 && library().sounds.iter().any(|s| s.path.starts_with(&there)));
+        // asked for by its name it is refused, as ever
+        assert!(index(std::slice::from_ref(&there), &|_| {}, &|| false).is_err());
+        assert_eq!(forget(&there).unwrap(), 1);
+        std::fs::remove_dir_all(&held).unwrap();
+        std::fs::remove_file(d.join("wind.wav")).unwrap();
+        index(std::slice::from_ref(&root), &|_| {}, &|| false).unwrap();
         // cancelled: nothing changes
         let before = library();
         assert!(index(std::slice::from_ref(&root), &|_| {}, &|| true).is_err());

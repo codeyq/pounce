@@ -225,11 +225,22 @@ pub fn written(text: &[u8], next: Id) -> String {
 /// does (a save, the project manager, a snapshot or a template written as a film, an archive, the states that it keeps).
 pub fn note_written(file: &std::path::Path, text: &[u8], next: Id) {
     let _ = pn_base::sys::note(file, WRITTEN, &written(text, next));
+    let _ = pn_base::sys::note(file, FIELDS, crate::foreign::fields_mark());
+}
+/// The fields of the build that wrote a file (`foreign::fields_mark`).
+pub const FIELDS: &str = "com.pounce.fields";
+/// The build that wrote the file last knows the fields that this one knows, and no others: what it wrote of a timeline is read later as it would be now
+/// (`timelines`).
+pub(crate) fn fields_as_here(file: &std::path::Path) -> bool {
+    pn_base::sys::noted(file, FIELDS).is_some_and(|m| m == crate::foreign::fields_mark())
 }
 /// A copy of the bytes of a film takes its note along (states that go with a film, a library that is backed up): what it says of them is true of the copy.
 pub fn note_along(from: &std::path::Path, to: &std::path::Path) {
     if let Some(n) = pn_base::sys::noted(from, WRITTEN) {
         let _ = pn_base::sys::note(to, WRITTEN, &n);
+    }
+    if let Some(n) = pn_base::sys::noted(from, FIELDS) {
+        let _ = pn_base::sys::note(to, FIELDS, &n);
     }
 }
 /// Notes beside a film what this version noted of it where it could not be kept beside it (the list of contents of a package): only where that is of

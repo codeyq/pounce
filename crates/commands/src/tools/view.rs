@@ -15,8 +15,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Sheets of pictures to grade by, as frame_get makes them: every tile is the single frame of what it stands for. op=compare(clip? default the one under the playhead, with=versions | stills (ids? still:3) | clips (clips) | neighbours | reference (reference? a still or a clip, without: itself without grades and effects), at?, layout=grid | split) the clip with each of its versions (those of its own, then those its source shares), beside stills, other clips, or the clips before and behind it; split is one picture whose parts are those of the pictures ; lightbox(filter=graded, frame=middle | first | last | 25% | 12f, order=record | source, offset?) one picture of every clip that the filter keeps: all, graded, ungraded, windows, flag, flag:<colour>, label:<colour>, camera:<model>, space:<id>; kept counts them. frame_save writes both to a picture or to PDF pages. width, cols, scopes, stats, key, raw and bypass_grades as in frame_get.",
             schema: || obj(json!({"with": en(&crate::tiles::With::NAMES, "compare: with what."), "reference": st("still:3 or clip:5."), "layout": en(&["grid", "split"], "compare: tiles, or one picture in parts."), "filter": st("lightbox: which clips."), "frame": st("lightbox: first, middle, last, 25%, 12f."), "order": en(&["record", "source"], "lightbox."), "offset": int("lightbox: clips to skip."), "at": strs("compare: one time."), "clip": st("Clip."), "clips": clips_s(), "ids": strs("Stills."), "cols": int("Columns."), "scopes": boolean("Scopes below tiles."), "width": int("Output width in px (grids: total)."), "format": en(&["jpeg", "png"], "Image format."), "bypass_grades": boolean("Without node grades."), "raw": boolean("Camera code values."), "key": st("node:<clip>/<node> whose key is shown."), "stats": boolean("Add the numbers of scope_read."), "timeline": tl_s()})), run: sheet::compare }.into(),
         D { name: "frame_save", title: "Save frames", zh: "存储画面", core: false, ro: false, destr: true, idem: true, ops: &["frame", "grid", "before_after", "compare", "lightbox", "contact_sheet", "media"],
-            desc: "Writes what frame_get shows to a picture file or PDF. op=frame(at | clip) one frame at the full size of the timeline ; grid(at | clips), before_after(at | clips), compare and lightbox as frame_sheet, contact_sheet(count? | every?, from?, to?; of a clip or of ids:[one media]), media(ids, at?) a sheet as it is shown, with labels and (scopes=true) scopes below the tiles. Extension: png (16 bit), jpg, tif, exr, dpx, heic (heic goes through the hardware encoder), up to 24 tiles; pdf: pages of up to 240 tiles, lossless 8 bit in the colour space of the output (HDR becomes sRGB). A frame whose media are missing is refused; on a sheet its tile says no picture. An existing file is replaced only with overwrite=true; recordings and other sources of the project never.",
-            schema: || req(obj(json!({"path": st("Picture file to write."), "overwrite": boolean("Replace an existing file."), "at": strs("One or more times."), "clip": st("Clip (middle frame)."), "clips": clips_s(), "ids": strs("Media ids."), "with": en(&crate::tiles::With::NAMES, "compare: with what."), "reference": st("still:3 or clip:5."), "layout": en(&["grid", "split"], "compare: tiles, or one picture in parts."), "filter": st("lightbox: which clips."), "frame": st("lightbox: first, middle, last, 25%, 12f."), "order": en(&["record", "source"], "lightbox."), "offset": int("lightbox: clips to skip."), "count": int("Tiles for contact_sheet."), "every": dur_s("Between tiles."), "cols": int("Columns."), "scopes": boolean("Scopes below tiles."), "from": time_s(), "to": time_s(), "width": int("Sheets: total width in px, default 1280."), "bypass_grades": boolean("Without node grades."), "raw": boolean("Camera code values."), "key": st("node:<clip>/<node> whose key is shown."), "crop": json!({"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4, "description": "op=frame: [x, y, width, height], 0..1 of the frame from its top left: only that part, as wide as width says and never with more points than the timeline has."}), "space": st("op=frame: the space of a display that the picture is in (schema_get kind=spaces; default: the output of the timeline)."), "overlays": json!({"type": "array", "items": {"type": "string", "enum": ["safe", "thirds", "center", "timecode", "gamut_rec709", "gamut_p3", "illegal", "crushed", "clipped"]}, "description": "op=frame: drawn over it; the last five flag pixels and tell how many (flagged_px)."}), "node": st("before_after: node:<clip>/<node> that is left out on the left; frame: the picture as it comes out of it."), "channel": en(frame_own::CHANNELS, "op=frame, also with node=comp:<comp>/<node> of a composition: one channel as grey."), "timeline": tl_s()})), &["path"]), run: sheet::save }.into(),
+            desc: "Writes what frame_get shows to a picture file or PDF. op=frame(at | clip) one frame at the full size of the timeline ; grid(at | clips), before_after(at | clips), compare and lightbox as frame_sheet, contact_sheet(count? | every?, from?, to?; of a clip or of ids:[one media]), media(ids, at?) a sheet as it is shown, with labels and (scopes=true) scopes below the tiles. Extension: png (16 bit), jpg, tif, exr, dpx, heic (heic goes through the hardware encoder), up to 24 tiles; pdf: pages of up to 240 tiles, lossless 8 bit in the colour space of the output (HDR becomes sRGB), language? (ja, ko, zh-CN …: of the people it is for) the forms of Han characters of names where they have no kana or Hangul (default Chinese ones). A frame whose media are missing is refused; on a sheet its tile says no picture. An existing file is replaced only with overwrite=true; recordings and other sources of the project never.",
+            schema: || req(obj(json!({"path": st("Picture file to write."), "overwrite": boolean("Replace an existing file."), "language": st("pdf: of the people it is for (ja, ko, zh-CN ...): Han characters of names take its forms."), "at": strs("One or more times."), "clip": st("Clip (middle frame)."), "clips": clips_s(), "ids": strs("Media ids."), "with": en(&crate::tiles::With::NAMES, "compare: with what."), "reference": st("still:3 or clip:5."), "layout": en(&["grid", "split"], "compare: tiles, or one picture in parts."), "filter": st("lightbox: which clips."), "frame": st("lightbox: first, middle, last, 25%, 12f."), "order": en(&["record", "source"], "lightbox."), "offset": int("lightbox: clips to skip."), "count": int("Tiles for contact_sheet."), "every": dur_s("Between tiles."), "cols": int("Columns."), "scopes": boolean("Scopes below tiles."), "from": time_s(), "to": time_s(), "width": int("Sheets: total width in px, default 1280."), "bypass_grades": boolean("Without node grades."), "raw": boolean("Camera code values."), "key": st("node:<clip>/<node> whose key is shown."), "crop": json!({"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 4, "maxItems": 4, "description": "op=frame: [x, y, width, height], 0..1 of the frame from its top left: only that part, as wide as width says and never with more points than the timeline has."}), "space": st("op=frame: the space of a display that the picture is in (schema_get kind=spaces; default: the output of the timeline)."), "overlays": json!({"type": "array", "items": {"type": "string", "enum": ["safe", "thirds", "center", "timecode", "gamut_rec709", "gamut_p3", "illegal", "crushed", "clipped"]}, "description": "op=frame: drawn over it; the last five flag pixels and tell how many (flagged_px)."}), "node": st("before_after: node:<clip>/<node> that is left out on the left; frame: the picture as it comes out of it."), "channel": en(frame_own::CHANNELS, "op=frame, also with node=comp:<comp>/<node> of a composition: one channel as grey."), "timeline": tl_s()})), &["path"]), run: sheet::save }.into(),
         D { name: "scope_read", title: "Scopes as numbers", zh: "读取示波", core: true, ro: true, destr: false, idem: true, ops: &[],
             desc: "Numeric scopes of rendered frames, the same counters the scopes on screen draw: luma/RGB percentiles (0..1 of display code), clipping %, illegal and out-of-gamut %, crushed_pct (pixels with no channel above 0.15 %) and clipped_pct (with a channel at the top, in HDR the peak of the display), light levels in nits (HDR; above_white_pct: over the reference white of the project, which is white, by more than half a per cent, which is the next code of 10 bits), saturation, colour cast (Cb/Cr mean, and as hue in degrees of the vectorscope and saturation in per cent of its circle), mean in Lab (D65), skin-tone hue error, noise (deviation of luma, R, G and B, of the picture as it is measured: at most 960 px wide), 64-bin histogram (histogram=true). region: [x, y, w, h] of the frame: everything of that part alone. zones=true: shadows, midtones and highlights (thirds of the luma signal) with their share and their channels. at: times; clips: the middle frame of each, named in the result. format=compact gives one line per frame. Use to judge exposure, balance, matching and legality without looking. Where media are missing there are no numbers: one frame is refused, of several it says no_picture (clip, media, fault); damage: another picture stands in.",
             schema: || obj(json!({"at": strs("Times."), "clips": clips_s(), "histogram": boolean("Include histogram."), "region": nums("Part of the frame: x, y, w, h, 0..1 from the top left."), "zones": boolean("Shadows, midtones and highlights apart."), "format": en(&["full", "compact"], "Detail (default full)."), "bypass_grades": boolean("Before grading."), "timeline": tl_s()})), run: scopes }.into(),
@@ -304,58 +304,13 @@ pub(super) fn real(p: Picture) -> Result<Img> {
 }
 /// The table of a clip's transform and grade for an identity lattice of camera codes.
 pub(crate) fn bake_clip_lut(app: &App, seq: &SequenceRef, c: &Clip, n: usize, output: Option<&str>) -> Result<pc::Lut> {
-    let table = render_codes(app, seq, c, &pc::Lut::identity(n).table, output)?;
+    let table = super::lut_table::Codes::new(app, seq, c, output, &super::lut_table::Wait::alone()).of(&pc::Lut::identity(n).table)?;
     Ok(pc::Lut { title: c.name.clone(), n, table, ..Default::default() })
 }
-/// The same for a file, nearest to the grade everywhere and not at its points alone (`lut_fit`); `shaper`: behind curves that put the points of the table where
-/// the grade bends. `display`: what comes out is made for a display.
-pub(crate) fn fit_clip_lut(app: &App, seq: &SequenceRef, c: &Clip, n: usize, output: Option<&str>, display: bool, shaper: bool) -> Result<pc::Lut> {
-    use pc::lut_fit as fit;
-    const FINE: usize = 65;
-    // the points of a fine lattice, and the middles of its cells
-    let lattice = pc::Lut::identity(FINE).table;
-    let half = 0.5 / (FINE - 1) as f32;
-    let middles = lattice.iter().filter(|p| p.iter().all(|v| *v < 1.0)).map(|p| p.map(|v| v + half));
-    let codes: Vec<[f32; 3]> = lattice.iter().copied().chain(middles).collect();
-    let want = render_codes(app, seq, c, &codes, output)?;
-    let curve = if shaper { fit::curves(FINE, &want[..lattice.len()]) } else { vec![[0.0; 3], [1.0; 3]] };
-    // (the first guess is what lies at its points)
-    let points: Vec<[f32; 3]> = pc::Lut::identity(n).table.iter().map(|p| std::array::from_fn(|k| fit::straight(&curve, k, p[k]))).collect();
-    let start = render_codes(app, seq, c, &points, output)?;
-    let at: Vec<[f32; 3]> = codes.iter().map(|p| std::array::from_fn(|k| fit::bent(&curve, k, p[k]))).collect();
-    let table = fit::fit(n, &start, &at, &want, display);
-    Ok(pc::Lut { title: c.name.clone(), n, table, shaper: if shaper { curve } else { vec![] }, ..Default::default() })
-}
-/// What a clip's transform and grade make of camera codes.
-fn render_codes(app: &App, seq: &SequenceRef, c: &Clip, codes: &[[f32; 3]], output: Option<&str>) -> Result<Vec<[f32; 3]>> {
-    let p = app.project();
+/// A picture of w by h camera codes through a clip's transform and grade, and nothing else of the clip (`lut_table::Codes`).
+pub(crate) fn codes_plan(p: &ProjectRef, seq: &SequenceRef, c: &Clip, (w, h): (u32, u32), output: Option<&str>) -> Result<pn_render::Plan> {
     let m = p.media.get(&c.media).context("the clip has no media")?.clone();
-    let (w, h) = (2048u32, codes.len().div_ceil(2048).max(2) as u32);
-    let pb = {
-        let mut pb = pn_media::PixelBuffer::new(w, h, pn_gpu::fourcc(b"RGfA"))?;
-        pb.map_write(0, |d, bpr| {
-            for (i, v) in codes.iter().enumerate() {
-                let o = i / w as usize * bpr + i % w as usize * 16;
-                for (k, f) in [v[0], v[1], v[2], 1.0].iter().enumerate() {
-                    d[o + k * 4..o + k * 4 + 4].copy_from_slice(&f.to_le_bytes())
-                }
-            }
-        })?;
-        pb.freeze()
-    };
-    let tex = pb.texture(0, pn_gpu::fmt::RGBA32F)?;
-    let f = std::sync::Arc::new(pn_media::VideoFrame {
-        pb,
-        index: 0,
-        pts: Time::ZERO,
-        dur: Time::SECOND,
-        crop: [0.0, 0.0, w as f32, h as f32],
-        layout: pn_media::Layout::Rgba,
-        color: Default::default(),
-        planes: vec![tex],
-        concealed: false,
-    });
-    let mut proj = (*p).clone();
+    let mut proj = (**p).clone();
     let mut m2 = (*m).clone();
     m2.info.video = vec![VideoStream { width: w, height: h, rate: seq.rate, ..Default::default() }];
     m2.offline = false;
@@ -390,9 +345,8 @@ fn render_codes(app: &App, seq: &SequenceRef, c: &Clip, codes: &[[f32; 3]], outp
     let sid = proj.add_sequence(s);
     let proj = std::sync::Arc::new(proj);
     let s = proj.seq(sid).unwrap().clone();
-    let plan = pn_render::Plan::build(&proj, &s, Time::ZERO, &RenderOpts { quality: pn_render::Quality::High, output: output.map(str::to_string), ..RenderOpts::new(w, h) });
-    let (img, _) = pn_render::render_image(&pn_gpu::gpu().background, &plan, &move |_: &pn_render::Need| Some(f.clone()))?;
-    Ok(img.px[..codes.len()].iter().map(|q| [q[0], q[1], q[2]]).collect())
+    // (not `exact`: that waits for the compiler of shaders, and who cancels would wait with it)
+    Ok(pn_render::Plan::build(&proj, &s, Time::ZERO, &RenderOpts { quality: pn_render::Quality::High, output: output.map(str::to_string), ..RenderOpts::new(w, h) }))
 }
 /// What the key of a picture asks for and nothing in it proves (`Balance::unsure`), in tenths of a stop as a person would say it; None when it is
 /// as good as what was set.

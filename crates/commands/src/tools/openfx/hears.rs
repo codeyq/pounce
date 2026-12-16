@@ -69,7 +69,8 @@ fn changed(before: &Project, after: &Project) -> Vec<Told> {
         }
     };
     let mut rest: Vec<Told> = vec![];
-    for (sid, s) in &after.sequences {
+    // (one that neither state has read is the same in both, and is not read for it: this hears of every change of the film)
+    for (sid, s) in after.sequences.changed_having(&before.sequences, &["\"ofx:"]) {
         let old = before.sequences.get(sid);
         if old.is_some_and(|o| Arc::ptr_eq(o, s)) {
             continue;
@@ -162,7 +163,8 @@ pub(crate) fn asks(p: &Project) -> bool {
     let of = |l: &[Effect]| l.iter().any(|e| ofx(&e.kind));
     !none()
         && (p.groups.iter().any(|g| of(&g.fx))
-            || p.sequences.values().any(|s| {
+            // (of timelines that are not read, those whose text names one)
+            || p.sequences.having(&["\"ofx:"]).any(|s| {
                 of(&s.fx) || s.video.iter().any(|t| of(&t.fx) || t.clips.iter().any(|c| of(&c.fx) || ofx(&c.generator) || c.head.iter().chain(&c.tail).any(|x| ofx(&x.kind))))
             }))
 }

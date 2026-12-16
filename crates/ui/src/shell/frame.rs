@@ -17,14 +17,15 @@ pub(super) struct Core {
     others: Vec<(WindowId, Renderer)>,
     last: Option<Instant>,
     lang: Lang,
-    menu_key: u64,
+    /// What the menu bar was built of: the application's own, and the keys of the commands (which a page may take for a profile of controls).
+    menu_key: (u64, u64),
 }
 impl Core {
     pub fn new(ui: Ui, app: Box<dyn App>) -> Result<Core> {
         let renderer = Renderer::new()?;
         renderer.warm(pn_gpu::fmt::BGR10A2)?;
         renderer.warm(pn_gpu::fmt::RGBA16F)?;
-        Ok(Core { ui, app, renderer, others: vec![], last: None, lang: lang(), menu_key: 0 })
+        Ok(Core { ui, app, renderer, others: vec![], last: None, lang: lang(), menu_key: (0, 0) })
     }
     fn run(&mut self, visible: bool) {
         let Some(v) = window::viewport(WindowId::MAIN) else { return };
@@ -41,7 +42,7 @@ impl Core {
         self.ui.set_viewport(v.size, v.scale, true);
         let app = &mut self.app;
         self.ui.frame(events, dt, &mut |ui| app.ui(ui));
-        let key = self.app.menu_key();
+        let key = (self.app.menu_key(), self.ui.cmds.revision());
         if lang() != self.lang || key != self.menu_key {
             self.lang = lang();
             self.menu_key = key;

@@ -112,6 +112,7 @@ inline float oc_piece(float x, constant float* q) { // its kind, then where, A, 
     float c = q[2] - q[1] * x, d = sqrt(max(q[4] * q[4] - 4 * q[3] * c, 0.0f)); return q[5] * (-2 * c) / (d + q[4]) + q[6];
 }
 inline float3 ocio_run(constant float* P, constant DrtU& u, constant float* A, float3 v) {
+    v = light_held(v, 1e15f); // (some of these steps square it)
     uint n = uint(P[0]); constant float* k = P + 1;
     for (uint i = 0; i < n; i++) {
         uint len = uint(k[1]); constant float* w = k + 2;

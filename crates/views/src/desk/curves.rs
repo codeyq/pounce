@@ -290,7 +290,7 @@ pub fn take(ui: &mut Ui, s: &mut Session, d: &mut State, input: &NodeInput, node
     let (kind, key) = TONE[ch];
     let label = format!("{} {}", tr("desk.curves"), ["Y", "R", "G", "B"][ch]);
     let base = match phase {
-        EditPhase::Begin => {
+        EditPhase::Begin | EditPhase::Once => {
             let b = if t.curves.get(kind).is_empty() { vec![[0.0, 0.0], [1.0, 1.0]] } else { t.curves.get(kind).clone() };
             d.picked = Some(b.clone());
             b
@@ -437,7 +437,7 @@ pub fn take_hue(ui: &mut Ui, s: &mut Session, d: &mut State, input: &NodeInput, 
     let Some(t) = target(s, nodes) else { return };
     let (kind, key, name) = HUE[d.hue.min(5)];
     let base = match phase {
-        EditPhase::Begin => {
+        EditPhase::Begin | EditPhase::Once => {
             let b = t.curves.get(kind).clone();
             d.picked = Some(b.clone());
             b

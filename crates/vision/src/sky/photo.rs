@@ -23,7 +23,7 @@ fn stages() -> &'static [Forest] {
 /// So surely a photo is taken outside. If it is not: what is said of it as a whole, that there is sky, and of it and its parts (of a part a third of that); less, and there is none.
 const OUTSIDE: f32 = 0.35;
 const TRACE: f32 = 0.004;
-const LEAST: f32 = 0.02;
+pub(crate) const LEAST: f32 = 0.02;
 /// How surely every place of the small picture was said to be sky, and how surely it is, with what is around it. Empty: there is none.
 pub fn coarse(photo: &Picture, s: &Small, rough: &[f32], ask: Ask) -> [Vec<f32>; 2] {
     // (not even a trace of it, and not outside: nothing more is asked)
@@ -43,18 +43,26 @@ pub fn coarse(photo: &Picture, s: &Small, rough: &[f32], ask: Ask) -> [Vec<f32>;
         return none();
     }
     let e = Edges::new(s, STEP, LEAK);
-    let mut l = asked(s, rough, &says, &film);
-    let own = l.all.len();
+    let l = asked(s, rough, &says, &film);
     let sets = stages().chunks(STAGES);
+    // (the sets do not hear of each other: they are asked side by side, and what they say is added in their order)
+    let each: Vec<Vec<f32>> = stages()
+        .par_chunks(STAGES)
+        .map(|set| {
+            let mut l = super::look::Looks { n: l.n, all: l.all.clone() };
+            let own = l.all.len();
+            let mut p: Vec<f32> = vec![];
+            for (k, f) in set.iter().enumerate() {
+                l.all.truncate(own);
+                if k > 0 { l.all.extend(asked_again(s, &e, &p)) }
+                p = f.sum(&l).iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect()
+            }
+            p
+        })
+        .collect();
     let mut q = vec![0f32; s.w * s.h];
-    for set in sets.clone() {
-        let mut p: Vec<f32> = vec![];
-        for (k, f) in set.iter().enumerate() {
-            l.all.truncate(own);
-            if k > 0 { l.all.extend(asked_again(s, &e, &p)) }
-            p = f.sum(&l).iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect()
-        }
-        q.iter_mut().zip(&p).for_each(|(a, b)| *a += b / sets.len() as f32)
+    for p in &each {
+        q.iter_mut().zip(p).for_each(|(a, b)| *a += b / sets.len() as f32)
     }
     // (a sky is sure somewhere: what is nearly one everywhere is a wall, the sea from above, nothing at all)
     if q.iter().filter(|v| **v > 0.8).count() * 250 < q.len() {
@@ -272,7 +280,7 @@ fn alone(s: &Small, rough: &[f32], said: &mut [f32], p: &mut [f32]) {
 fn logit(v: f32) -> f32 {
     (v.max(1e-6) / (1.0 - v).max(1e-6)).ln()
 }
-pub(super) fn beside(i: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
+pub(crate) fn beside(i: usize, w: usize, h: usize, mut f: impl FnMut(usize)) {
     let (x, y) = (i % w, i / w);
     if x > 0 { f(i - 1) }
     if x + 1 < w { f(i + 1) }
@@ -371,15 +379,50 @@ pub fn lit(p: &Picture) -> Option<Picture> {
 }
 /// So light (a code value) are the lightest twentieth of most photos that a camera made.
 const LIGHT: usize = 238;
+/// So surely the system says of a photo that there is sky in it, where none was found, for it to be looked for once more without the grain.
+const SAID: f32 = 0.5;
+/// A picture without its grain: means of 5 x 5 pixels.
+fn calm(p: &Picture) -> Picture {
+    let v: Vec<[f32; 4]> = p.bgra.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]].map(|v| v as f32)).collect();
+    Picture { w: p.w, h: p.h, bgra: even(&v, p.w as usize, p.h as usize, 2).iter().flat_map(|c| c.map(|v| v.round() as u8)).collect() }
+}
+/// Of a sky that was found without the grain and has a colour (a blue one), what is seen of it elsewhere: what has its colour, as it is near by (`same`). The
+/// decisions, which learned of skies without grain, are less sure there of small parts between twigs.
+fn again(s: &Small, said: &mut [f32], p: &mut [f32]) {
+    if p.iter().all(|v| *v <= 0.9) {
+        return;
+    }
+    let sky = spread(s, |i| p[i] > 0.9);
+    for i in 0..p.len() {
+        let c = sky[i];
+        let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+        if hi - lo > 0.2 * hi && same(s.c[i], c) {
+            (p[i], said[i]) = (1.0, said[i].max(0.9))
+        }
+    }
+}
 /// The sky of a photograph: how much of it shows at every place. Empty: there is none.
 pub fn mask(p: &Picture, ask: Ask) -> Mask {
-    let none = Mask::empty(p.w, p.h);
+    found(p, ask).0
+}
+/// `mask`, and whether it was found only without the grain of the picture (`calm`).
+pub(crate) fn found(p: &Picture, ask: Ask) -> (Mask, bool) {
+    let none = (Mask::empty(p.w, p.h), false);
     if p.w < 32 || p.h < 32 {
         return none;
     }
-    let s = small(p);
-    let rough = detail(p, &s);
-    let [said, mut sure] = coarse(p, &s, &rough, ask);
+    let mut s = small(p);
+    let mut rough = detail(p, &s);
+    let [mut said, mut sure] = coarse(p, &s, &rough, ask);
+    // (no place of it is sure, and the system says that there is sky: grain all over it, which a sky that is asked for has not, is taken out and it is asked again)
+    let grain = sure.is_empty() && ask([0.0, 0.0, 1.0, 1.0])[0] >= SAID;
+    if grain {
+        let q = calm(p);
+        s = small(&q);
+        rough = detail(&q, &s);
+        [said, sure] = coarse(&q, &s, &rough, ask);
+        again(&s, &mut said, &mut sure)
+    }
     if sure.iter().filter(|v| **v > 0.5).count() * 400 <= sure.len() {
         return none;
     }
@@ -390,7 +433,7 @@ pub fn mask(p: &Picture, ask: Ask) -> Mask {
     super::hills::out(p, &mut m, &|x, y| said[((y as f32 * ky) as usize).min(s.h - 1) * s.w + ((x as f32 * kx) as usize).min(s.w - 1)]);
     super::haze::hills(p, &mut m, &|x, y| said[((y * s.h as f32) as usize).min(s.h - 1) * s.w + ((x * s.w as f32) as usize).min(s.w - 1)]);
     super::haze::soften(p, &mut m);
-    m
+    (m, grain)
 }
 fn fine(p: &Picture, s: &Small, told: &[f32], sure: &[f32], thin: &[f32], left: &[bool]) -> Mask {
     let (w, h) = (p.w as usize, p.h as usize);

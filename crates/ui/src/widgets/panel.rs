@@ -363,7 +363,9 @@ impl<'a> Split<'a> {
                 *ui.state::<f32>(start) = size[k];
             }
             let pulled = ui.edge(id, g) * sign;
-            if o.dragging && o.button == MouseButton::Left || pulled != 0.0 {
+            // (Esc in the middle: as wide as before, and folded or not as before)
+            let back = ui.kept_back(&o, &[&Self::pkey(ui, self.key, k), &Self::ckey(self.key, k)]);
+            if o.dragging && o.button == MouseButton::Left && !back || pulled != 0.0 {
                 let d = if self.horizontal { o.total.x } else { o.total.y };
                 let p = &self.panes[k];
                 let mut want = if pulled != 0.0 { size[k] + pulled } else { *ui.state::<f32>(start) + d * sign };

@@ -36,8 +36,8 @@ pub fn moves(tool: &str, a: &Value) -> bool {
     let may = match tool {
         "command_run" => a["id"].as_str().is_some_and(|i| i.contains('.')),
         "match_frame" => a["show"] == true,
-        // (photos are a timeline of their own)
-        "ui_control" if a["op"] == "page" => a["name"] == "photo",
+        // (photos are a timeline of their own: what is not another page, by its id or its name, may be that one)
+        "ui_control" if a["op"] == "page" => !a["name"].as_str().is_some_and(|n| ["media", "cut", "quick", "edit", "compose", "comp", "color", "colour", "audio", "deliver"].contains(&&*n.to_lowercase())),
         "timeline_build" => a["activate"] != false,
         _ => true,
     };

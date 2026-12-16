@@ -229,9 +229,9 @@ pub fn called(was: &Project, now: &Project, files: &[PathBuf], began: SystemTime
         return;
     }
     let real = real(files);
-    let named = |p: &Project| pn_model::places::list(p).into_keys().filter(|x| by_place(x.0)).map(|x| x.1).collect::<BTreeSet<String>>();
-    let before = named(was);
-    for s in named(now).into_iter().filter(|s| !before.contains(s)) {
+    // (of what was not named before: timelines that are not read stay so)
+    let new: BTreeSet<String> = pn_model::places::named_since(was, now).into_iter().filter(|x| by_place(x.0)).map(|x| x.1).collect();
+    for s in new {
         let f = stands_for(&s);
         let made = || std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|t| t >= began);
         if std::fs::canonicalize(&f).is_ok_and(|r| real.iter().any(|x| r.starts_with(x) || s.contains('#') && x.parent() == r.parent())) || made() {

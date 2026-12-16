@@ -170,7 +170,7 @@ fn settings_come_back_through_a_file() {
     assert!(left.is_empty(), "{left:?}");
     // (those that this version holds back behind its doors are not listed)
     let names: Vec<&str> = before.iter().filter(|d| d["consent"] == true).filter_map(|d| d["id"].as_str()).collect();
-    let mine = ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"];
+    let mine = ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "links", "hooks", "capture", "streams", "updates", "maps", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"];
     assert_eq!((theirs, names), (mine.len(), mine.to_vec()));
     call_as(&app, "cli", "prefs", json!({"op": "import", "path": f}));
     assert_eq!(get(), before, "export, reset, import is what it was");

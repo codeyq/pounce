@@ -810,7 +810,9 @@ fn the_old_rule_follows_what_is_replaced() {
     r.again();
     quiet(&r);
 }
-/// What was measured of a picture that was replaced is not used; it is the same for small pictures and everything kept by the stamp of the media.
+/// What was measured of a picture that was replaced is not used; it is the same for small pictures and everything kept by the stamp of the media. A rendered
+/// picture is kept by the file that is seen in it (a time-lapse plays from the cache): another file, or one that is gone or comes, is another picture at once,
+/// before anybody has looked at the item again.
 #[test]
 fn what_is_kept_is_of_the_pictures_that_are_there() {
     let r = Run::new("stamp");
@@ -819,18 +821,34 @@ fn what_is_kept_is_of_the_pictures_that_are_there() {
         let m = r.app.engine.doc.snapshot().media[&r.m.id].clone();
         (m.info.stamp(), m.info.fingerprint)
     };
-    // (rendered pictures of it are not kept at all)
-    let (p, q) = (r.app.engine.doc.snapshot(), r.app.engine.active().unwrap());
-    assert!(pn_render::Plan::build(&p, &q, Time::from_secs(0.1), &pn_render::RenderOpts::new(64, 36)).identity().is_err());
-    let one = stamp(&r);
+    // what rendered pictures are kept by, those of q_0003, q_0007 and q_0008
+    let kept = |r: &Run| {
+        // (a file is looked at twice a second at most)
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let (p, q) = (r.app.engine.doc.snapshot(), r.app.engine.active().unwrap());
+        [3u32, 7, 8].map(|k| {
+            let plan = pn_render::Plan::build(&p, &q, Time::from_secs((k as f64 - 0.5) / 24.0), &pn_render::RenderOpts::new(64, 36));
+            plan.identity().unwrap_or_else(|e| panic!("q_{k:04} cannot be kept: {e:?}")).key
+        })
+    };
+    let (one, a) = (stamp(&r), kept(&r));
+    assert!(a[0] != a[1] && a[1] != a[2]);
     put(&r.file(7), 22);
+    let b = kept(&r);
+    assert!(b[1] != a[1] && (b[0], b[2]) == (a[0], a[2]), "another picture in its place is another one, and nothing else is");
     let two = stamp(&r);
     assert!(two.0 != one.0 && two.1 != one.1);
+    let b = kept(&r);
     std::fs::remove_file(r.file(8)).unwrap();
+    let c = kept(&r);
+    assert!(c[2] != b[2] && (c[0], c[1]) == (b[0], b[1]), "one that is gone: the one before it stands in for it");
     let three = stamp(&r);
     assert!(three.0 != two.0 && three.1 != two.1);
+    let c = kept(&r);
     put(&r.file(7), 7);
     put(&r.file(8), 8);
+    let d = kept(&r);
+    assert!(d[0] == c[0] && d[1] != c[1] && d[2] != c[2], "one that comes again");
     assert_eq!(stamp(&r).1, one.1, "the same pictures");
     // none that can be read: also that is another state of it
     let four = stamp(&r);

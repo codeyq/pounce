@@ -1,5 +1,5 @@
 //! Index, tracks: every track of the timeline as a row, in the order of the timeline. It is shown or hidden (heard or muted), and moved up or down; a click
-//! chooses it, so that every verb of a track is there.
+//! chooses it, so that every verb of a track is there, a double-click opens it: its lanes.
 use crate::objects::*;
 use crate::session::Session;
 use pn_model::*;
@@ -31,7 +31,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect, q: &Sequence, search: &str) 
     if list.is_empty() {
         return EmptyState { icon: "filter", text: tr("tracklist.none").text, hint: "", cmds: &[] }.show(ui, area);
     }
-    let mut calls = vec![];
+    let (mut calls, mut opened) = (vec![], None);
     ui.push_scope("tracklist");
     VirtualList::new("tracklist", list.len(), dim::ROW).show(ui, area, |ui, n, r| {
         {
@@ -48,6 +48,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect, q: &Sequence, search: &str) 
             });
             if o.clicked {
                 s.click(Obj::Track(k.id), None);
+            }
+            // its lanes, as by a double-click on its header (GT-1)
+            if o.double_clicked {
+                opened = Some(Obj::Track(k.id));
             }
             let ink = t.promote_if(if k.muted { t.text_3 } else { t.text_1 }, lit);
             r = r.inset2(6.0, 1.0);
@@ -88,6 +92,9 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect, q: &Sequence, search: &str) 
         }
     });
     ui.pop_scope();
+    if let Some(o) = opened {
+        crate::verbs::object::open_object(s, ui, &o)
+    }
     for a in calls {
         s.run(ui, "track", a);
     }

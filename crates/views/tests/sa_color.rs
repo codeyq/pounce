@@ -364,7 +364,7 @@ fn the_share_of_a_curve_is_of_its_channel() {
     channel(&mut r, "g");
     let n = r.steps();
     let f = field(&r);
-    r.run(&format!("dblclick {f}\nkey cmd+a\ntype 40\nkey enter"));
+    r.run(&format!("click {f}\nkey cmd+a\ntype 40\nkey enter"));
     assert_eq!((r.val(0, "curve_mix"), r.steps()), ([100.0, 100.0, 40.0, 100.0], n + 1));
     // the picture has 40 % of the green curve and all of the others
     let q = r.p().active().unwrap().clone();
@@ -380,7 +380,7 @@ fn the_share_of_a_curve_is_of_its_channel() {
     r.run(&format!("click {t}"));
     channel(&mut r, "r");
     let f = field(&r);
-    r.run(&format!("dblclick {f}\nkey cmd+a\ntype 70\nkey enter"));
+    r.run(&format!("click {f}\nkey cmd+a\ntype 70\nkey enter"));
     assert_eq!(r.val(0, "curve_mix"), [100.0, 70.0, 70.0, 70.0]);
 }
 // ------------------------------------------------------------------ scope-vectorscope

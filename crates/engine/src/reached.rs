@@ -297,6 +297,20 @@ pub fn reaches(m: &MediaItem, c: &Clip, sound: bool, until: Time, frame: Time) -
     let soft = sound && !shortened && until <= picture + slack;
     (!soft || until > end + TAIL).then(|| Behind { soft, ..at(Some(end)) })
 }
+/// A clip of `m` that uses it until `until` surely asks nothing of it that is not there (`reaches` finds nothing), whatever stream it plays: what is
+/// known of a clip at a glance. `sound`: it may be one of sound.
+fn within(m: &MediaItem, until: Time, sound: bool) -> bool {
+    if m.offline || m.info.container.is_empty() && m.info.file_size == 0 && m.info.fingerprint == 0 || m.info.is_still() && !sound {
+        return true;
+    }
+    let known = |t: Time| (t.0 > 0).then_some(t);
+    // the end of every stream of the kind that it may play (none known of one of them: it is not sure)
+    let ends: Vec<Option<Time>> = match sound {
+        true => m.info.audio.iter().map(|a| known(a.duration).map(|d| a.start + d)).collect(),
+        false => m.info.video.iter().map(|v| known(v.duration).or_else(|| (v.frames > 0 && v.rate.fps() > 0.0).then(|| v.rate.from_frame(v.frames)))).collect(),
+    };
+    !ends.is_empty() && ends.iter().all(|e| e.is_some_and(|e| until <= e))
+}
 /// The time of its media that a clip uses while [a, b) of its timeline shows.
 fn uses(c: &Clip, (a, b): (Time, Time)) -> (Time, Time) {
     let (x, y) = if c.freeze || c.remap.len() > 1 { c.source_range() } else { (c.source_time(a.max(c.start)), c.source_time((b.min(c.end()) - Time(1)).max(c.start))) };
@@ -306,7 +320,8 @@ fn uses(c: &Clip, (a, b): (Time, Time)) -> (Time, Time) {
 pub fn behind_of(p: &Project, media: Id) -> Vec<(Id, Behind)> {
     let mut out = vec![];
     let Some(m) = p.media.get(&media) else { return out };
-    for s in p.sequences.values() {
+    // (of timelines that are not read, those with a clip of it that may use more of it than there is, at a glance)
+    for s in p.sequences.using_to(media, |until, picture| !within(m, until, !picture)) {
         for t in s.tracks().filter(|t| t.kind != TrackKind::Subtitle) {
             for c in t.clips.iter().filter(|c| c.enabled && c.kind == ClipKind::Media && c.media == media) {
                 let (x, y) = c.source_range();

@@ -31,7 +31,7 @@ Recordings that the camera made upright, upside down or mirrored are shown as th
 | H.264 | 8 bit 4:2:0, 10 bit 4:2:0 and 4:2:2; interlaced too, AVC-Intra 50, 100 and 200, XAVC Intra and Long, XF-AVC among them. Interlaced 10 bit and 4:2:2 are decoded by Pounce on the processor: create proxies if they do not play smoothly |
 | H.265 | 8 and 10 bit 4:2:0, 10 bit 4:2:2 and 4:4:4, alpha; 12 bit in software |
 | ProRes | all kinds, with alpha |
-| ProRes RAW, RAW HQ | developed by Pounce, with exposure, temperature, tint, highlights; measured with generated files, not yet with recordings |
+| ProRes RAW, RAW HQ | developed by Pounce, with exposure, temperature, tint, highlights; measured with generated files, not yet with recordings. Where a RAW processor of macOS for it is installed (a media extension of the camera's maker), **RAW developed by** in the Inspector chooses it instead; not tried with an installed one |
 | AV1, VP9 | 8, 10 and 12 bit, 4:0:0 to 4:4:4; by the chip where it decodes them, otherwise on the processor |
 | CinemaDNG | sequences with a rate or a timecode, 8 to 16 bits, uncompressed or lossless, with reel; developed by Pounce with the settings of ProRes RAW; other sensors and lossy ones by macOS; measured with generated files, not yet with recordings |
 | MPEG-4 Simple Profile, Motion JPEG | 8 bit |
@@ -87,7 +87,7 @@ What plays in real time depends on the Mac. On a Mac with M4 Pro 4K60 with grade
 | HLS (.m3u8) as a source, CinemaDNG in MXF | Not done |
 | Encrypted or protected media | Not done |
 
-A media extension of macOS that decodes one of these codecs may work, when it is installed and switched on; that has not been tried with the RAW formats.
+A media extension of macOS that decodes one of these codecs may work, when it is installed and switched on; that has not been tried with the RAW formats. Which media extension reads, decodes and develops a file is shown in the Inspector under File (**Read by**, **Decoded by**, **RAW processor**).
 
 Make a copy in ProRes with the maker's own program when Pounce cannot read a recording.
 

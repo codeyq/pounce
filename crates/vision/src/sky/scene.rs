@@ -150,9 +150,10 @@ pub fn asked(s: &Small, rough: &[f32], says: &Says, own: &[f32]) -> Looks {
 }
 /// What is asked when something has been said (`p`) of every place.
 pub fn asked_again(s: &Small, e: &Edges, p: &[f32]) -> Vec<Vec<f32>> {
-    let mut all = without(again(s, p), not_again);
-    all.push(e.flow(p, 0.03));
-    all.push(e.flow(p, 0.002));
+    // (three that do not need each other, at once)
+    let (mut all, (near, far)) = rayon::join(|| without(again(s, p), not_again), || rayon::join(|| e.flow(p, 0.03), || e.flow(p, 0.002)));
+    all.push(near);
+    all.push(far);
     all
 }
 /// What is an edge where something is asked.
@@ -167,10 +168,12 @@ pub struct Edges {
 impl Edges {
     /// `step`: so much changes at an edge; `leak`: so much goes across it all the same.
     pub fn new(s: &Small, step: f32, leak: f32) -> Edges {
-        let (w, h) = (s.w, s.h);
+        Edges::of(s.w, s.h, &s.c, step, leak)
+    }
+    fn of(w: usize, h: usize, c: &[[f32; 3]], step: f32, leak: f32) -> Edges {
         let y = |c: &[f32; 3]| c[0].max(c[1]).max(c[2]);
         let of = |i: usize, j: usize, far: f32| {
-            let (a, b) = (&s.c[i], &s.c[j]);
+            let (a, b) = (&c[i], &c[j]);
             // (a step in the dark is a smaller number)
             let d = (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f32::max) / (0.15 + 0.85 * y(a).max(y(b)));
             far * ((-d / step).exp() + leak)
@@ -190,9 +193,28 @@ impl Edges {
         let next = [1, w, w + 1, w.wrapping_sub(1)];
         let mut sum = vec![hold; n];
         for i in 0..n { for k in 0..4 { let v = self.v[i][k]; if v > 0.0 { sum[i] += v; sum[i + next[k]] += v } } }
+        // (o[i] = sum[i] x[i], then o[i] -= v x[j] and o[j] -= v x[i] for every edge of every place in their order; gathered at each place, as they come to it: from
+        // those before it that it is beside, in their order, then its own. The same numbers in the same order, without writing every place five times.)
+        let back = [(w + 1, 2), (w, 1), (w.wrapping_sub(1), 3), (1, 0)];
         let mul = |x: &[f32], o: &mut [f32]| {
-            for i in 0..n { o[i] = sum[i] * x[i] }
-            for i in 0..n { for k in 0..4 { let v = self.v[i][k]; if v > 0.0 { let j = i + next[k]; o[i] -= v * x[j]; o[j] -= v * x[i] } } }
+            for (m, o) in o.iter_mut().enumerate() {
+                let mut a = sum[m] * x[m];
+                for (d, k) in back {
+                    if m >= d {
+                        let v = self.v[m - d][k];
+                        if v > 0.0 {
+                            a -= v * x[m - d]
+                        }
+                    }
+                }
+                for k in 0..4 {
+                    let v = self.v[m][k];
+                    if v > 0.0 {
+                        a -= v * x[m + next[k]]
+                    }
+                }
+                *o = a
+            }
         };
         let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| *a as f64 * *b as f64).sum::<f64>();
         let mut x = p.to_vec();
@@ -214,5 +236,60 @@ impl Edges {
             for i in 0..n { d[i] = z[i] + b * d[i] }
         }
         x
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The solver as it was first written, every edge sent to both of its places in their order: `flow` has to give what it gave, bit for bit.
+    fn flow_before(e: &Edges, p: &[f32], hold: f32) -> Vec<f32> {
+        let (w, n) = (e.w, e.w * e.h);
+        let next = [1, w, w + 1, w.wrapping_sub(1)];
+        let mut sum = vec![hold; n];
+        for i in 0..n { for k in 0..4 { let v = e.v[i][k]; if v > 0.0 { sum[i] += v; sum[i + next[k]] += v } } }
+        let mul = |x: &[f32], o: &mut [f32]| {
+            for i in 0..n { o[i] = sum[i] * x[i] }
+            for i in 0..n { for k in 0..4 { let v = e.v[i][k]; if v > 0.0 { let j = i + next[k]; o[i] -= v * x[j]; o[j] -= v * x[i] } } }
+        };
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| *a as f64 * *b as f64).sum::<f64>();
+        let mut x = p.to_vec();
+        let mut q = vec![0f32; n];
+        mul(&x, &mut q);
+        let mut r: Vec<f32> = (0..n).map(|i| hold * p[i] - q[i]).collect();
+        let mut z: Vec<f32> = r.iter().zip(&sum).map(|(r, s)| r / s).collect();
+        let mut d = z.clone();
+        let mut rz = dot(&r, &z);
+        let stop = rz * 1e-6 + 1e-12;
+        for _ in 0..120 {
+            mul(&d, &mut q);
+            let a = rz / dot(&d, &q).max(1e-30);
+            for i in 0..n { x[i] += a as f32 * d[i]; r[i] -= a as f32 * q[i]; z[i] = r[i] / sum[i] }
+            let new = dot(&r, &z);
+            if new < stop { break }
+            let b = (new / rz) as f32;
+            rz = new;
+            for i in 0..n { d[i] = z[i] + b * d[i] }
+        }
+        x
+    }
+    #[test]
+    fn the_flow_is_what_it_was_bit_for_bit() {
+        for (w, h, seed) in [(16usize, 16usize, 1u32), (37, 23, 2), (224, 126, 3), (126, 224, 4), (224, 149, 5)] {
+            let mut r = seed.wrapping_mul(2_654_435_761) | 1;
+            let mut rnd = move || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 10_000) as f32 / 10_000.0
+            };
+            // a sky above, something below with a ragged edge, and grain; what is said is uneven
+            let c: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = (i % w, i / w); let b = if y + (x * 7 % 11) < h / 2 { 0.8 } else { 0.25 }; [b + 0.04 * rnd(), b * 0.9 + 0.04 * rnd(), b * 0.7 + 0.04 * rnd()] }).collect();
+            let p: Vec<f32> = (0..w * h).map(|i| if i % w < w / 3 { rnd() } else { 0.5 * rnd() }).collect();
+            for (step, leak, hold) in [(STEP, LEAK, 0.03), (STEP, LEAK, 0.002), (0.005, 1e-4, 5e-4), (0.008, 3e-4, 0.004)] {
+                let e = Edges::of(w, h, &c, step, leak);
+                let (now, was) = (e.flow(&p, hold), flow_before(&e, &p, hold));
+                assert!(now.iter().zip(&was).all(|(a, b)| a.to_bits() == b.to_bits()), "{w}x{h}, hold {hold}");
+            }
+        }
     }
 }

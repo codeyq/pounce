@@ -57,12 +57,16 @@ fn of_clip<'a>(c: &'a Clip, all: bool, out: &mut BTreeSet<&'a str>) {
 }
 /// The LUT files of a project: those that are shown, with `all` also those of stills and of other versions of grades.
 pub fn files(p: &Project, all: bool) -> BTreeSet<&str> {
-    let mut out = around(p, all);
-    p.sequences.values().flat_map(|s| s.tracks()).for_each(|t| of_track(t, all, &mut out));
+    // (each timeline asked once whether it is read: one that is read meanwhile is in one part or the other)
+    let parts = p.sequences.parted();
+    let mut out = around(p, all, &parts.read);
+    parts.read.iter().flat_map(|(_, s)| s.tracks()).for_each(|t| of_track(t, all, &mut out));
+    // (a timeline that is not read: what its text names, also of other versions of grades; none is read for it)
+    out.extend(parts.unread_lut_files());
     out
 }
-/// The same without those of the clips of timelines.
-fn around(p: &Project, all: bool) -> BTreeSet<&str> {
+/// The same without those of the clips of timelines (of those of `read`).
+fn around<'a>(p: &'a Project, all: bool, read: &[(&'a Id, &'a SequenceRef)]) -> BTreeSet<&'a str> {
     let mut out = BTreeSet::new();
     pipe(&p.color.defaults, &mut out);
     // (what a monitor shows is not what is rendered)
@@ -72,7 +76,8 @@ fn around(p: &Project, all: bool) -> BTreeSet<&str> {
     p.media.values().flat_map(|m| &m.grades).for_each(|g| grade(g, &mut out));
     p.groups.iter().flat_map(|g| g.graphs()).for_each(|g| grade(g, &mut out));
     p.groups.iter().for_each(|g| of_effects(&g.fx, &mut out));
-    for s in p.sequences.values() {
+    // (a timeline that is not read yet brings its LUTs when it is: `timelines`)
+    for (_, s) in read {
         s.grade.iter().for_each(|g| grade(g, &mut out));
         s.picture_fx().filter(|e| e.kind == "lut").for_each(|e| add(e.params.text("path"), &mut out));
     }
@@ -112,10 +117,11 @@ fn count(n: &mut Counted, clips: &[ClipRef], sign: isize) {
 impl Tracks {
     /// `files(p, false)`.
     fn files(&mut self, p: &Project) -> Vec<String> {
-        let mut out: BTreeSet<String> = around(p, false).into_iter().map(str::to_string).collect();
+        let read = p.sequences.parted().read;
+        let mut out: BTreeSet<String> = around(p, false, &read).into_iter().map(str::to_string).collect();
         let old = std::mem::take(&mut self.0);
         let by: HashMap<Id, &(TrackRef, Counted)> = old.iter().map(|x| (x.0.id, x)).collect();
-        for t in p.sequences.values().flat_map(|s| s.tracks()).filter(|t| !t.clips.is_empty()) {
+        for t in read.iter().flat_map(|(_, s)| s.tracks()).filter(|t| !t.clips.is_empty()) {
             let n = match by.get(&t.id) {
                 Some((was, n)) if std::sync::Arc::ptr_eq(was, t) => n.clone(),
                 Some((was, n)) => {

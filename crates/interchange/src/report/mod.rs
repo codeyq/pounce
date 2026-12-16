@@ -1,12 +1,16 @@
 //! Lists for people: events, shots, markers, comments, media, effects, music, as text, HTML, PDF or ALE. One table, several ways to write it; what is in a
 //! list is decided once (`lists`). Names of files, not their folders, unless paths are asked for.
 mod ale;
+mod bidi;
 pub mod calibration;
+mod fonts;
 mod html;
 pub mod lists;
+mod nfc;
 pub mod pdf;
 pub mod sheet;
 
+pub use fonts::{Han, unprintable};
 use crate::Encoding;
 use pn_base::*;
 
@@ -23,6 +27,10 @@ pub struct Table {
     /// What an ALE of this list says. None: this list is none of recordings or places in them.
     #[serde(skip)]
     pub ale: Option<Ale>,
+    /// The language of the people it is for ("ja", "ko", "zh-CN" ...): on paper, the forms of Han characters in words that do not say their
+    /// language by kana or Hangul (none: Chinese ones).
+    #[serde(skip)]
+    pub language: String,
 }
 /// What every row of an ALE has, whatever its other columns are.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -130,6 +138,7 @@ mod tests {
             rows: (1..=3).map(|i| vec![i.to_string(), ["plain", "a, \"b\"\nc", "=SUM(A1) 长"][i - 1].into(), format!("01:00:0{i}:00")]).collect(),
             pictures: vec![],
             ale: None,
+            language: String::new(),
         }
     }
     #[test]

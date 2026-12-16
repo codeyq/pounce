@@ -25,6 +25,7 @@ pub const STRINGS: &[Entry] = &[
     ("param.at1080", "Pixels of a picture of 1080 lines", "以 1080 线画面计的像素"),
     ("param.pivot", "0 is mid grey of the working space", "0 表示工作空间的中灰"),
     ("param.motion_blur", "Shutter of animated movement: 100 % is 360°", "运动的快门：100 % 为 360°"),
+    ("param.distort_edge", "Bends the corners more than the middle; against Lens Distortion it straightens a wave", "弯曲四角多于中间；与镜头畸变方向相反时可拉直波形畸变"),
     ("param.media_exposure", "Stops, in linear light before anything else", "线性光下、一切处理之前的档数"),
     ("param.media_channels", "For every clip of this media item that does not choose for itself", "用于此媒体中未自行选择的所有片段"),
     ("param.field_azimuth", "0° is ahead, 90° to the left, 180° behind", "0° 为正前方，90° 为左侧，180° 为后方"),
@@ -518,6 +519,8 @@ pub struct Params {
     moving: bool,
     /// Captions: what is not set is what lies under it, the style of their track and the look that all have.
     over: bool,
+    /// Where an animated value is changed, in time of the timeline: where it is seen (a line double-clicked away from the playhead), else at the playhead.
+    at: Option<Time>,
 }
 /// Which parameter switches a whole group on ("qual_on" for the qualifier).
 pub fn is_group_switch(d: &ParamDef) -> bool {
@@ -746,7 +749,7 @@ impl Params {
             };
             rows.push(Row { def: d, desc, k: f, pick, v, exact: first.exact.map(|x| f.said.show(x) * f.k as f64), text, mixed, lo: f.show(lo), hi: f.show(hi), key, prev, next, off, auto: first.auto, modified, outside, def_text, reason: None, note: None, link: None, broken: None, addr: OnceCell::new(), why: OnceCell::new() });
         }
-        let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false, over: false };
+        let mut p = Params { schema, owners: Rc::new(owners), table, name: name.into(), rows, acts: vec![], reason: None, enables: vec![], ratio: true, moving: false, over: false, at: None };
         p.find_enables();
         p
     }
@@ -1441,7 +1444,7 @@ impl Params {
                 // an animated automatic value goes back to what is found, at the playhead
                 let found = (d.auto && r.key != KeyState::None).then(|| {
                     let (clip, at) = effect_place(s.seq()?, self.owners.first()?.obj.as_ref())?;
-                    pn_render::automatic::automatic(&s.f.p, s.seq()?, clip, at, d, s.f.t)
+                    pn_render::automatic::automatic(&s.f.p, s.seq()?, clip, at, d, self.at.unwrap_or(s.f.t))
                 });
                 let v = found.flatten().map_or_else(|| self.reset_value(i), |a| json!(a.value));
                 self.commit(ui, s, EditPhase::Once, &l, i, v)
@@ -1562,7 +1565,7 @@ impl Params {
         let mut vals = Map::new();
         vals.insert(self.rows[i].def.id.into(), v);
         let addrs: Vec<&str> = self.owners.iter().map(Owner::addr).collect();
-        json!({"targets": addrs, "values": vals, "at": "playhead"})
+        json!({"targets": addrs, "values": vals, "at": self.at.map_or(json!("playhead"), |t| json!(t.secs()))})
     }
     fn commit(&self, ui: &mut Ui, s: &mut Session, phase: EditPhase, label: &str, i: usize, v: Value) {
         let mut a = self.set_args(i, v);
@@ -1974,6 +1977,20 @@ impl Session {
             let t = self.f.t + d;
             self.place_playhead(t, false);
         }
+    }
+    /// A parameter put back where it is seen: of an animated one the default is written at `at` of the timeline, which may lie away from the playhead
+    /// (a line of a clip double-clicked, G-31). What says why it cannot be changed says it on the line at the bottom.
+    pub fn reset_at(&mut self, ui: &mut Ui, addr: &str, at: Time) {
+        let Some((mut p, i)) = self.param(addr) else { return };
+        // (where the playhead stands is no reason here: it is put back where it is seen, not at the playhead)
+        if let Some(why) = p.rows[i].reason.map(str::to_string).or(p.reason.clone()) {
+            let h = format!("{} · {why}", ui.cmds.label("object.reset"));
+            return ui.set_hint(&h);
+        }
+        let id = p.def(i).id;
+        p.at = Some(at);
+        p.push(id, ParamAct::Reset);
+        p.apply(ui, self);
     }
     /// The parameter behind an address, ready to be shown or changed.
     pub fn param(&self, addr: &str) -> Option<(Params, usize)> {

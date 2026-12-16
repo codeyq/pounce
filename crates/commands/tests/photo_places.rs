@@ -93,3 +93,18 @@ fn a_track_that_is_not_there_is_said() {
     let e = d.f.no("photo", json!({"op": "locate", "ids": ids, "at": [95.0, 2.0]}));
     assert!(e.contains("95"), "{e}");
 }
+/// The search of an album says a term that can match nothing (a place that is none, a word that is neither yes nor no), as that of the pool does, and finds
+/// nothing by it.
+#[test]
+fn list_says_what_can_match_nothing() {
+    let d = desk("places-odd");
+    let ids = vec![d.photo("DSC_0.jpg", USUAL)];
+    call(&d, json!({"op": "album", "name": "Odd", "ids": ids}));
+    call(&d, json!({"op": "locate", "ids": ids, "at": [48.8584, 2.2945]}));
+    for q in ["place:paris", "place:48.85,2.35,0", "edited:maybe"] {
+        let o = call(&d, json!({"op": "list", "album": "Odd", "text": q}));
+        assert!(o["photos"].as_array().unwrap().is_empty() && o["warnings"].to_string().contains("can match nothing"), "{q}: {o}");
+    }
+    let o = call(&d, json!({"op": "list", "album": "Odd", "text": "place:yes"}));
+    assert!(o["photos"].as_array().unwrap().len() == 1 && o.get("warnings").is_none(), "{o}");
+}

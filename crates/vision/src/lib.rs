@@ -78,6 +78,7 @@ pub mod forms;
 mod net;
 pub mod object;
 pub mod palette;
+pub mod perforations;
 pub mod screens;
 mod path;
 pub mod point;

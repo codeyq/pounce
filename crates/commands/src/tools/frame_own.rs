@@ -225,7 +225,7 @@ pub(super) fn run(app: &App, a: &Args, path: Option<std::path::PathBuf>) -> Resu
         ensure!((64..=4096).contains(&width), "width must be 64 to 4096");
         Engine::fit_size(&seq, ((width as f64 / part[2]).round() as u32).min(16384), 16384)
     };
-    let o = RenderOpts { exact: true, quality: if own { Quality::High } else { Quality::default() }, output: space, ..view::opts(a, w, h) };
+    let o = RenderOpts { exact: true, quality: if own { Quality::High } else { Quality::default() }, output: space, beyond: super::sheet::exr(path.as_ref().and_then(|p| p.to_str())), ..view::opts(a, w, h) };
     // of a node of a composition only what is asked for is made
     let o = match alone {
         Some(c) => RenderOpts { only: Some(c), roi: (part != [0.0, 0.0, 1.0, 1.0]).then(|| part.map(|v| v as f32)), ..o },

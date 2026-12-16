@@ -1226,6 +1226,10 @@ impl Cause {
     }
 }
 impl ExportSettings {
+    /// What is written holds codes beyond those of a signal: a movie of the video range that keeps super-white, pictures of floating numbers.
+    pub fn beyond(&self) -> bool {
+        if matches!(self.kind, Kind::ImageSequence | Kind::Still) { self.image_format == ImageFormat::Exr } else { self.levels() == Levels::VideoExtended }
+    }
     /// Code values of a movie. Camera code values reach beyond white: `raw` keeps them.
     pub fn levels(&self) -> Levels {
         // (a DCP: X'Y'Z' in codes of 0 to 4095, the renderer's full range turned back exactly)
@@ -1407,6 +1411,10 @@ impl JobStatus {
     pub fn live(&self) -> bool {
         matches!(self.state, JobState::Queued | JobState::Running)
     }
+    /// Its render was cancelled or failed: it writes nothing until somebody starts it again.
+    pub fn stopped(&self) -> bool {
+        matches!(self.state, JobState::Cancelled | JobState::Failed)
+    }
     /// Delivered, with something in the place of damaged media.
     pub fn done_with_damage(&self) -> bool {
         self.state == JobState::Done && !self.damage.is_empty()
@@ -1415,6 +1423,13 @@ impl JobStatus {
 /// Lines of the log that the window says in its own words: resumed while somebody plays or records, cancelled before it began.
 pub const THROUGH: &str = "goes on while somebody plays or records";
 pub const UNBEGUN: &str = "before it was started";
+/// A line of the log: it stands still, for the Mac goes to sleep (and how long it stood, and why it goes on, when it does: `Exporter::wake`).
+pub const ASLEEP: &str = "the Mac goes to sleep";
+/// A time as hours, minutes and seconds: 1:02:03, 2:03.
+pub fn hms(d: Duration) -> String {
+    let s = d.as_secs_f64().round() as u64;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
 /// Switches of a running job.
 #[derive(Default)]
 struct Ctl {
@@ -1467,12 +1482,16 @@ impl Front {
 impl Ctl {
     /// What it stands still for by itself: everything is paused, or somebody plays or records; not where the person let this one go on.
     fn kept(&self) -> Option<crate::background::Why> {
-        let all = self.front.paused();
-        if all != 0 && self.let_by.load(Acquire) != all {
+        if self.paused_with_all() {
             return Some(crate::background::Why::Paused);
         }
         // (one that nobody waits for goes by its pace)
         if self.background.load(Acquire) || self.through.load(Acquire) { None } else { self.front.now() }
+    }
+    /// Everything is paused, and the person did not let this one go on.
+    fn paused_with_all(&self) -> bool {
+        let all = self.front.paused();
+        all != 0 && self.let_by.load(Acquire) != all
     }
     fn stands_while(&self, f: impl FnOnce()) {
         self.still.store(true, Release);
@@ -1594,6 +1613,8 @@ impl Job {
         use crate::background::Why;
         st.held = match st.state {
             _ if st.paused => None,
+            // (nothing begins or goes on while the Mac sleeps)
+            JobState::Queued | JobState::Running if self.ctl.asleep.load(Acquire) => Some(Why::Asleep),
             // (one that nobody waits for waits by its pace, before it is begun too)
             JobState::Queued | JobState::Running if st.background => self.ctl.pace.held(pace::Class::Proxies).filter(|_| !self.ctl.hurry.load(Acquire)).or(*self.ctl.held.lock()),
             JobState::Running => *self.ctl.held.lock(),
@@ -1607,6 +1628,7 @@ impl Job {
                 Why::Hot => "until this Mac is cooler",
                 Why::Battery => "until this Mac has its power supply",
                 Why::LowPower => "while this Mac saves energy",
+                Why::Asleep => "while this Mac sleeps",
                 Why::Rendering | Why::Other => "for what is wanted more",
             };
             st.waiting = format!("waits {why}{}", if st.background { "" } else { "; render op=resume lets it go on meanwhile" })
@@ -1788,7 +1810,11 @@ pub struct Exporter {
     running: AtomicBool,
     /// The process is ending: nothing new is started.
     closing: AtomicBool,
+    /// The Mac sleeps, or is about to: nothing begins, and what runs stands still (`rest`) until something shows that it is awake (`asleep.rs`).
     asleep: Arc<AtomicBool>,
+    pub(crate) nap: crate::asleep::Nap,
+    /// Who is told that somebody is there (`alive`): the engine, which wakes everything.
+    waker: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
     mix: Mutex<Option<MixFactory>>,
     assets: Mutex<Option<Arc<pn_audio::MediaAssets>>>,
     kept: Mutex<Option<std::sync::Weak<crate::cache::Cache>>>,
@@ -1819,6 +1845,8 @@ impl Exporter {
             running: false.into(),
             closing: false.into(),
             asleep: Arc::default(),
+            nap: Default::default(),
+            waker: Mutex::default(),
             mix: Mutex::new(None),
             assets: Mutex::new(None),
             kept: Mutex::new(None),
@@ -2169,6 +2197,8 @@ impl Exporter {
     fn run(self: &Arc<Self>, key: &JobKey) {
         // (its files go where whoever started it may put some)
         let (hand, agent) = self.jobs.lock().get(key).map(|j| j.hand.clone()).unwrap_or_default();
+        // a render of the queue is somebody's: the process is not napped meanwhile, whether or not the window draws (what nobody waits for may be)
+        let _working = self.jobs.lock().get(key).is_some_and(|j| !j.st.background).then(sys::working);
         ground::by(hand, || ground::of_agent(agent, || self.run_it(key)))
     }
     fn run_it(self: &Arc<Self>, key: &JobKey) {
@@ -2500,6 +2530,11 @@ impl Exporter {
     pub fn log_stamp(&self) -> usize {
         self.logs.stamp()
     }
+    /// The last render of a job of the queue ended before its end (also in an earlier session): it writes nothing until somebody starts it again
+    /// (`job::Stopped`, `JobStatus::stopped`).
+    pub fn stopped(&self, id: Id) -> bool {
+        self.status(id).is_some_and(|s| s.stopped())
+    }
     /// Everything of this session, of all projects (`JobStatus::project` says which).
     pub fn list(&self) -> Vec<JobStatus> {
         self.jobs.lock().values().map(Job::status).collect()
@@ -2591,7 +2626,13 @@ impl Exporter {
     /// The Mac is about to sleep: what is rendered finishes the frames it has begun, leaves the encoder (WORKING 1) and stands still until `wake`. False when that
     /// took longer than `limit`.
     pub fn rest(&self, limit: Duration) -> bool {
+        self.nap.begins();
         self.asleep.store(true, Release);
+        // (the log of each says that it stands still for the sleep, and later how long and what ended it; one that the person paused, by itself or with
+        // everything, takes no rest)
+        for (k, _) in self.live_of(|j| j.st.live() && !j.st.paused).into_iter().filter(|(_, c)| !c.paused_with_all()) {
+            self.log(&k, What::Waits, ASLEEP)
+        }
         let until = Instant::now() + limit;
         loop {
             // (one that is paused with frames in an encoder gives them back first)
@@ -2605,11 +2646,57 @@ impl Exporter {
     }
     /// It is awake: they go on where they were.
     pub fn wake(self: &Arc<Self>) {
-        self.asleep.store(false, Release);
-        self.kick()
+        let since = self.nap.ends();
+        self.woke(since.map(|t| ("it was woken", t)))
+    }
+    /// The same, as the engine says it (`Engine::alive`): what showed that it is awake, and since when it was said to sleep, by the wall clock; the log of each
+    /// job that goes on says how long it stood still, and why it goes on. One that does not go on says nothing of it: the person paused it, or everything, or
+    /// it waits behind another (it says when it is started).
+    pub(crate) fn woke(self: &Arc<Self>, why: Option<(&str, std::time::SystemTime)>) {
+        self.nap.ends();
+        let was = self.asleep.swap(false, Release);
+        if let Some((how, t)) = why.filter(|_| was) {
+            let text = format!("stood still {} for the Mac's sleep; goes on because {how}", hms(t.elapsed().unwrap_or_default()));
+            let runs = self.live_of(|j| j.st.state == JobState::Running && !j.st.paused);
+            for (k, _) in runs.into_iter().filter(|(_, c)| !c.cancelled() && !c.stands()) {
+                self.log(&k, What::Resumed, text.clone())
+            }
+        }
+        self.kick();
+        self.tell()
+    }
+    /// Jobs of this session for which `of` is true. (What holds one is asked of it without the lock of all: it is asked of the engine.)
+    fn live_of(&self, of: impl Fn(&Job) -> bool) -> Vec<(JobKey, Arc<Ctl>)> {
+        self.jobs.lock().iter().filter(|j| of(j.1)).map(|j| (j.0.clone(), j.1.ctl.clone())).collect()
+    }
+    /// The Mac is said to sleep: what is rendered stands still, and nothing begins.
+    pub fn asleep(&self) -> bool {
+        self.asleep.load(Acquire)
+    }
+    /// Who wakes everything when somebody is there (`alive`).
+    pub fn set_waker(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *self.waker.lock() = Some(Arc::new(f))
+    }
+    /// Somebody is there (a resume, a command): the Mac is awake, whatever was or was not said of it.
+    pub fn alive(self: &Arc<Self>, how: &str) {
+        if !self.asleep() {
+            return;
+        }
+        let f = self.waker.lock().clone();
+        match f {
+            Some(f) => f(how),
+            None => {
+                let since = self.nap.ends();
+                self.woke(since.map(|t| (how, t)))
+            }
+        }
     }
     /// Stop writing for a while, or go on. A job that waits lets the others pass. Going on while somebody plays or records, or everything is paused: it goes on meanwhile.
     pub fn pause(self: &Arc<Self>, id: Id, on: bool) -> bool {
+        // (whoever lets it go on is there: the Mac is awake, and what stands still for its sleep goes on too)
+        if !on {
+            self.alive("a render was resumed")
+        }
         let k = self.key(id);
         let (front, all) = if on { (None, 0) } else { (self.front.now(), self.front.paused()) };
         let mut g = self.jobs.lock();
@@ -2694,6 +2781,7 @@ impl Exporter {
             output: (s.dcp.on() || !s.color_space.is_empty() || !seq.output.is_empty()).then(|| s.space(p, seq)),
             peak_nits: Some(s.peak(p, seq)),
             unfinished: s.unfinished,
+            beyond: s.beyond(),
             eye: if seq.stereo { s.eyes as u8 } else { 0 },
             ..RenderOpts::new(w, h)
         }
@@ -3568,11 +3656,12 @@ mod tests {
                     assert_eq!(flying(), 0, "{how}: the Mac may sleep, and the encoder has {} pictures of it", flying());
                 }
             }
-            // it stands still: no picture comes any more, and it was told to give back what it has
+            // it stands still: it says that it does not work, and no picture comes any more (that alone is no sign of it: on a busy Mac a picture may take
+            // longer than that, with others in the encoder)
             until("it stands still", &|| {
                 let a = done();
                 std::thread::sleep(Duration::from_millis(300));
-                done() == a
+                done() == a && !x.works() && !x.encodes()
             });
             let st = x.status(j).unwrap();
             assert_eq!(flying(), 0, "{how}: it stands still with {} pictures in the encoder: {st:?}", flying());
@@ -3594,6 +3683,59 @@ mod tests {
             x.wake()
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// A film that stands still for the Mac's sleep goes on when the clocks show that the Mac is awake, though no wake was heard (0.18.0: four hours, and no
+    /// resume let it go): every picture once and in order, as a film that never stood still has them, and nothing in the encoder while it rested. The encoder is
+    /// a stand-in.
+    #[test]
+    fn a_film_goes_on_after_a_wake_that_nobody_heard() {
+        use crate::asleep::Pretend;
+        let rate = FrameRate::new(25, 1);
+        let mut p = Project::default();
+        let c = pn_model::Clip { id: p.new_id(), kind: pn_model::ClipKind::Generator, generator: "noise".into(), dur: rate.from_frame(200), ..Default::default() };
+        let video = pn_model::Track { id: p.new_id(), clips: vec![Arc::new(c)], ..Default::default() };
+        let id = p.add_sequence(Sequence { rate, width: 64, height: 36, video: vec![Arc::new(video)], ..Default::default() });
+        let e = crate::Engine::with(Document::new(p));
+        e.sound.set_silent();
+        let p = e.doc.snapshot();
+        let seq = p.seq(id).cloned().unwrap();
+        let d = std::env::temp_dir().join(format!("pn-wake-film-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let d = d.canonicalize().unwrap();
+        let film = |name: &str, sleeps: bool| -> Vec<Did> {
+            let f = d.join(name);
+            let seen = Arc::new(Mutex::new(Seen2::default()));
+            RECORDERS.lock().push((f.clone(), seen.clone()));
+            let s = ExportSettings { codec: VideoCodec::H264, bitrate_mbps: 1.0, audio: AudioCodec::None, ..Default::default() };
+            let x = &e.exporter;
+            let j = x.add_snapshot(p.clone(), seq.clone(), &f, s, false).unwrap();
+            let done = || x.status(j).map_or(0, |s| s.frames_done);
+            if sleeps {
+                let t = Instant::now();
+                while done() < 30 {
+                    assert!(t.elapsed() < Duration::from_secs(60), "no pictures");
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                e.pretend_clocks(Some(Pretend::default()));
+                e.before_sleep();
+                assert_eq!(seen.lock().flying, 0, "the Mac may sleep, and the encoder has pictures of the film");
+                let a = done();
+                std::thread::sleep(Duration::from_millis(2500));
+                let st = x.status(j).unwrap();
+                assert!(done() == a && a < 200 && st.held == Some(crate::background::Why::Asleep), "it does not stand still for the sleep, or says nothing of it: {st:?}");
+                // no word of the system; the clocks say that it slept an hour, and a display is lit
+                e.pretend_clocks(Some(Pretend { slept: Duration::from_secs(3600), lit: Some(true), ..Default::default() }));
+            }
+            let st = x.wait(j, Duration::from_secs(120)).unwrap();
+            assert_eq!(st.state, JobState::Done, "{name}: {st:?}");
+            let did = seen.lock().did.clone();
+            did
+        };
+        let (a, b) = (film("a.mov", false), film("b.mov", true));
+        e.shutdown(false);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(a.iter().filter(|x| matches!(x, Did::Picture(..))).count(), 200);
+        assert!(a == b, "the film that slept has other pictures: {} against {}", b.len(), a.len());
     }
     /// A proxy (nobody waits for it) that the pace of proxies holds back stands still where it has given its encoder back everything (`stands`, then the drain
     /// of `pictures`), not between two pictures of it (`check` does not wait then).

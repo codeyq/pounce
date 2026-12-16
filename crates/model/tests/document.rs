@@ -263,9 +263,9 @@ fn unknown_windows_are_kept() {
 #[test]
 fn stabilisation_is_saved_with_the_clip() {
     let set = Stabilize { first: 10, last: 99, measured: StabModel::Perspective, readout: StabReadout::Ms(12.5), smooth: 0.5, lock: true, max_zoom: 1.3, adaptive: true, rolling_shutter: false, ..Default::default() };
-    let c = Clip { id: 1, stabilization: Some(set.clone()), ..Default::default() };
+    let c = Clip { id: 1, stabilization: Some(Box::new(set.clone())), ..Default::default() };
     let v = serde_json::to_value(&c).unwrap();
-    assert_eq!(serde_json::from_value::<Clip>(v.clone()).unwrap().stabilization, Some(set));
+    assert_eq!(serde_json::from_value::<Clip>(v.clone()).unwrap().stabilization, Some(Box::new(set)));
     assert!(serde_json::to_value(Clip::default()).unwrap().get("stabilization").is_none());
     let mut old = v;
     for x in [serde_json::json!("/cache/stabilize/1.pnstab"), serde_json::json!(""), serde_json::Value::Null] {

@@ -96,9 +96,24 @@ pub fn create(path: &Path, s: &WriterSettings) -> Result<Box<dyn MovieWriter>> {
     let profile = if set.four_k() { pn_j2k::profile::Profile::Cinema4k } else { pn_j2k::profile::Profile::Cinema2k };
     let coding = profile.settings(s.width, s.height, s.rate.fps(), None).map_err(|e| anyhow!("{e}"))?;
     let pictures = j2c_enc::Pictures::new(s.width, s.height, Form::Rgb12(BT709.0, BT709.1), &coding)?;
+    // (who signs is looked at before anything is made: a certificate that is over spoils the package at its end)
+    if let Some(why) = d.vault.as_ref().and_then(|v| v.signer.problem(pn_dcp::unix_now())) {
+        bail!("{why}");
+    }
     let mut package = Package::create(path, set).map_err(|e| anyhow!("{e}"))?;
     if let Some(v) = &d.vault {
         package.encrypt(v.signer.clone())
+    }
+    // (a supplement of an encrypted package names the keys of what it plays of it, and they are its own: they open nothing else)
+    if let Some(base) = package.base_locked() {
+        let opened = match &d.vault {
+            None => Err(anyhow!("the package to supplement {} is encrypted: so is its supplement, whose playlist names the keys of what it plays of it and is signed; switch Encrypt on", d.base.as_ref().map_or(String::new(), |b| b.display().to_string()))),
+            Some(v) => (v.keys_of)(base).and_then(|k| package.open_base(&k).map_err(|e| anyhow!("{e}"))),
+        };
+        if let Err(e) = opened {
+            package.abandon();
+            return Err(e);
+        }
     }
     Ok(Box::new(Dcp::new(path, s, Pack::Dcp(package), Some(pictures), None)))
 }

@@ -191,10 +191,14 @@ pub type Name = Vec<(String, String)>;
 fn name_der(n: &Name) -> Vec<u8> {
     let one = |(k, v): &(String, String)| {
         let id = NAMES.iter().find(|x| x.0 == k).map_or(3, |x| x.1);
-        // (a country and a qualifier are PrintableString)
-        tlv(0x31, &seq(&[vec![0x06, 0x03, 0x55, 0x04, id], tlv(if matches!(id, 6 | 46) { 0x13 } else { 0x0c }, v.as_bytes())]))
+        // (PrintableString wherever the letters allow it, as certificates of cinemas name O, OU, CN and dnQualifier: ST 430-2:2006 5.3.2; else UTF8String)
+        tlv(0x31, &seq(&[vec![0x06, 0x03, 0x55, 0x04, id], tlv(if printable(v) { 0x13 } else { 0x0c }, v.as_bytes())]))
     };
     seq(&n.iter().map(one).collect::<Vec<_>>())
+}
+/// Letters of a PrintableString (X.680, 41.4): A to Z, a to z, 0 to 9, space and ' ( ) + , - . / : = ?
+fn printable(v: &str) -> bool {
+    !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b" '()+,-./:=?".contains(&b))
 }
 /// A name as XML signatures write it (RFC 2253): the last one first, signs that mean something behind a stroke.
 pub fn said(n: &Name) -> String {
@@ -287,6 +291,10 @@ pub struct Certificate {
     /// The public key (RFC 5280, 4.1.2.7).
     pub public: Vec<u8>,
     pub rsa: bool,
+    /// Bits of its key of RSA (of the modulus, RFC 8017 A.1.1); 0 of another key.
+    pub bits: usize,
+    /// How its issuer signed it, by name (RFC 4055 and RFC 5758): "sha256WithRSAEncryption", "sha1WithRSAEncryption", …; else the object identifier.
+    pub algorithm: String,
     /// It signs other certificates.
     pub authority: bool,
 }
@@ -334,13 +342,25 @@ impl Certificate {
                 e.first().is_some_and(|i| i.1 == [0x55, 0x1d, 19]) && e.last().and_then(|v| next(v.1)).is_some_and(|v| v.1.starts_with(&[1, 1, 0xff]))
             })
         });
+        let rsa = public.windows(RSA.len()).any(|w| w == RSA);
+        // (SubjectPublicKeyInfo: the algorithm, and a bit string of RSAPublicKey: the modulus, the exponent)
+        let modulus = |p: &[u8]| -> Option<usize> {
+            let key = all(next(p)?.1).get(1)?.1.get(1..)?;
+            let n = all(next(key)?.1).first()?.1;
+            let n = &n[n.iter().position(|b| *b != 0)?..];
+            Some(n.len() * 8 - n[0].leading_zeros() as usize)
+        };
+        let outer = all(body);
+        let algorithm = outer.get(1).and_then(|a| all(a.1).first().map(|o| o.1.to_vec())).unwrap_or_default();
         let c = Certificate {
             der: whole.to_vec(),
             serial: decimal(at(0)?.1),
             from: name(at(2)?.1),
             valid: (unix(times.first()?)?, unix(times.get(1)?)?),
             of: name(at(4)?.1),
-            rsa: public.windows(RSA.len()).any(|w| w == RSA),
+            bits: if rsa { modulus(&public).unwrap_or(0) } else { 0 },
+            rsa,
+            algorithm: algorithm_name(&algorithm),
             public,
             authority,
         };
@@ -386,10 +406,36 @@ impl Certificate {
         let (Some(tbs), Some(sig)) = (parts.first(), parts.get(2)) else { return false };
         self.from == other.of && other.verifies(tbs.2, sig.1.get(1..).unwrap_or_default())
     }
+    /// Its names (of whom and from whom) are written as a cinema reads them: CN, O, OU and dnQualifier as PrintableString wherever their letters allow it
+    /// (ST 430-2:2006 5.3.2). Pounce's own were once written with UTF8String.
+    pub fn names_printable(&self) -> bool {
+        let d = &self.der;
+        (0..d.len().saturating_sub(7)).all(|i| {
+            if d[i..i + 4] != [6, 3, 0x55, 4] || !matches!(d[i + 4], 3 | 10 | 11 | 46) || d[i + 5] == 0x13 {
+                return true;
+            }
+            // (a name of more than 127 bytes is none of a cinema's)
+            let n = d[i + 6] as usize;
+            n > 127 || d.get(i + 7..i + 7 + n).is_some_and(|v| !std::str::from_utf8(v).is_ok_and(printable))
+        })
+    }
     /// It belongs to this private key.
     pub fn is_of(&self, k: &Key) -> bool {
         self.public == k.public()
     }
+}
+/// Names of the signatures of certificates (RFC 4055 5, RFC 3279 2.2.1, RFC 5758 3.2).
+fn algorithm_name(id: &[u8]) -> String {
+    const KNOWN: [(&[u8], &str); 7] = [
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 11], "sha256WithRSAEncryption"),
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 12], "sha384WithRSAEncryption"),
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 13], "sha512WithRSAEncryption"),
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 5], "sha1WithRSAEncryption"),
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 4], "md5WithRSAEncryption"),
+        (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 10], "RSASSA-PSS"),
+        (&[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2], "ecdsa-with-SHA256"),
+    ];
+    KNOWN.iter().find(|k| k.0 == id).map_or_else(|| dotted(id), |k| k.1.to_string())
 }
 /// What stands in a PEM file (RFC 7468) under a label that ends so.
 fn pem(text: &str, label: &str) -> Vec<Vec<u8>> {
@@ -482,6 +528,8 @@ mod tests {
             let c = Certificate::read(&certificate(&leaf.public(), &Wanted { of: &l, from: &r, valid: (t, t + 100), authority: None, purposes: &[&[0x2b, 6, 1, 5, 5, 7, 3, 4]] }, &root).unwrap()).unwrap();
             assert_eq!((said(&c.of), said(&c.from), c.valid, c.authority, top.authority), ("CN=leaf,O=Test\\, Ltd".into(), "CN=root,O=Test\\, Ltd".into(), (t, t + 100), false, true));
             assert!(c.is_from(&top) && top.is_from(&top) && !top.is_from(&c) && c.is_of(&leaf) && !c.is_of(&root));
+            let (bits, alg) = if kind == Kind::Rsa { (2048, "sha256WithRSAEncryption") } else { (0, "ecdsa-with-SHA256") };
+            assert_eq!((c.bits, c.algorithm.as_str(), top.bits), (bits, alg, bits));
             let s = leaf.sign(b"words").unwrap();
             assert_eq!((s.len(), c.signed(b"words", &s), c.signed(b"other words", &s), top.signed(b"words", &s)), (if kind == Kind::Rsa { 256 } else { 64 }, true, false, false));
             // what is in a file comes back

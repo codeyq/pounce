@@ -44,7 +44,7 @@ pub(super) fn target(app: &App, a: &Args) -> Result<(SequenceRef, Option<(Sequen
     let v = a.get(key).context("'clip' or 'multicam' (a multicam timeline) is required")?;
     let s = match id_of(v) {
         Some(id) => p.seq(id).cloned().with_context(|| format!("no timeline:{id}"))?,
-        None => p.sequences.values().find(|s| Some(s.name.as_str()) == v.as_str()).cloned().with_context(|| format!("no timeline named {v}"))?,
+        None => p.sequences.glances().find(|s| Some(s.name.as_str()) == v.as_str()).and_then(|g| p.seq(g.id)).cloned().with_context(|| format!("no timeline named {v}"))?,
     };
     ensure!(s.multicam, "'{}' is not a multicam timeline", s.name);
     Ok((s, None))

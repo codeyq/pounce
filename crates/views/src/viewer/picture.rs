@@ -448,7 +448,8 @@ impl Side {
             self.asked = Some(a);
         }
         // ---------------------------------------------------------------- is it there
-        let there = st.playing || self.frame.as_ref().is_some_and(|v| v.seq == seq.id && v.frame == f);
+        // (of an album also of the photo that lies there now: one that was taken out leaves another at its time)
+        let there = st.playing || self.frame.as_ref().is_some_and(|v| v.seq == seq.id && v.frame == f && v.photo == pn_engine::photos::of_frame(&seq, shown));
         let late = if there {
             self.late_since = None;
             0.0

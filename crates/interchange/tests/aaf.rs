@@ -414,7 +414,7 @@ fn markers_transitions_and_names_come_back() {
     let m = |id: Id, t: i64, d: i64, name: &str, note: &str| Marker { id, t: f(t), dur: f(d), name: name.into(), note: note.into(), ..Default::default() };
     s.markers = vec![
         Marker { color: LabelColor::Teal, keywords: vec!["take".into()], ..m(900, 30, 0, "Look", "here") },
-        Marker { chapter: Some(Chapter { title: "One".into(), thumb: f(3) }), ..m(901, 60, 25, "Part", "") },
+        Marker { chapter: Some(Box::new(Chapter { title: "One".into(), thumb: f(3) })), ..m(901, 60, 25, "Part", "") },
         Marker { shapes: vec![Drawing { points: vec![[0.5, 0.5]], ..Default::default() }], ..m(902, 90, 1, "", "a note: with a colon") },
         m(903, 120, 0, "日本", "b"),
     ];

@@ -10,7 +10,7 @@ use crate::model::*;
 use crate::params::ParamSet;
 use pn_base::Id;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 thread_local! {
     static PARTS: RefCell<Vec<(Id, Id)>> = const { RefCell::new(vec![]) };
@@ -99,9 +99,9 @@ impl Part<'_> {
 fn some_same(a: &ParamSet, b: &ParamSet) -> bool {
     a.iter().any(|v| b.find(&v.id).is_some_and(|w| (v.v, &v.text, v.keys.as_ref().map(|k| k.len())) == (w.v, &w.text, w.keys.as_ref().map(|k| k.len()))))
 }
-/// Every node and effect of a project, and where it is.
-fn parts<'a>(p: &'a Project, f: &mut dyn FnMut(At, &'a ByAi, Part<'a>)) {
-    for s in p.sequences.values() {
+/// Every node and effect of a project, and where it is: of timelines that are not read, those whose text has one of `ids` (what is looked for).
+fn parts<'a>(p: &'a Project, ids: Vec<Id>, f: &mut dyn FnMut(At, &'a ByAi, Part<'a>)) {
+    for s in p.sequences.having_ids(ids) {
         for t in s.tracks() {
             for c in &t.clips {
                 let at = At::Clip(s.id, c.id);
@@ -143,24 +143,26 @@ fn makers(p: &Project, at: At, by: &ByAi, kind: &str) -> Vec<String> {
     };
     by.iter().filter(|(_, w)| w.contains(&what)).map(|(who, _)| who.clone()).collect()
 }
+type Ids<V> = crate::ids::HashMap<Id, V>;
 /// Notes who made what this step copied, on what it was copied to. Whether it noted anything.
 pub(crate) fn note(base: &Project, p: &mut Project, done: &dyn Fn(&Clip, &Clip) -> Vec<&'static str>) -> bool {
     let (said, onto) = (PARTS.take(), ONTO.take());
     let mut new: Vec<(At, String, String)> = vec![];
     if !said.is_empty() {
-        let back: HashMap<Id, Id> = said.iter().map(|(a, b)| (*b, *a)).collect();
+        // (every node and effect of the project is asked whether it is one of these: a table of ids)
+        let back: Ids<Id> = said.iter().map(|(a, b)| (*b, *a)).collect();
         // (a copy of a copy that was made on the way)
         let first = |id: Id| (0..16).try_fold(id, |x, _| back.get(&x).filter(|y| **y != x).copied().ok_or(x)).unwrap_or_else(|x| x);
-        let from: HashMap<Id, Id> = back.iter().map(|(to, f)| (*to, if to == f { *f } else { first(*to) })).collect();
-        let wanted: std::collections::HashSet<Id> = from.values().copied().collect();
-        let mut known: HashMap<Id, Vec<(At, Vec<String>, Part)>> = HashMap::new();
-        parts(base, &mut |at, by, x| {
+        let from: Ids<Id> = back.iter().map(|(to, f)| (*to, if to == f { *f } else { first(*to) })).collect();
+        let wanted: crate::ids::HashSet<Id> = from.values().copied().collect();
+        let mut known: Ids<Vec<(At, Vec<String>, Part)>> = Ids::default();
+        parts(base, wanted.iter().copied().collect(), &mut |at, by, x| {
             if wanted.contains(&x.id()) {
                 known.entry(x.id()).or_default().push((at, makers(base, at, by, x.kind()), x))
             }
         });
         if known.values().flatten().any(|k| !k.1.is_empty()) {
-            parts(p, &mut |at, _, x| {
+            parts(p, from.keys().copied().collect(), &mut |at, _, x| {
                 let Some(k) = from.get(&x.id()).and_then(|f| known.get(f)) else { return };
                 // (of a still and of the clip that it was grabbed from, the one that it is)
                 let exact = k.iter().any(|s| s.2.same(&x));
@@ -175,7 +177,7 @@ pub(crate) fn note(base: &Project, p: &mut Project, done: &dyn Fn(&Clip, &Clip) 
         }
     }
     for (by, to) in onto {
-        let Some((s, c)) = p.sequences.values().find_map(|s| s.clip(to).map(|c| (s.id, c))) else { continue };
+        let Some((s, c)) = p.sequences.having_id(to).find_map(|s| s.clip(to).map(|c| (s.id, c))) else { continue };
         let did = base.sequences.get(&s).and_then(|s| s.clip(to)).map_or(TAKEN.to_vec(), |a| done(a, c));
         for (who, what) in &by {
             new.extend(what.iter().filter(|w| TAKEN.contains(&w.as_str()) && did.contains(&w.as_str())).map(|w| (At::Clip(s, to), who.clone(), w.clone())))
@@ -183,7 +185,7 @@ pub(crate) fn note(base: &Project, p: &mut Project, done: &dyn Fn(&Clip, &Clip) 
     }
     // a still that is grabbed keeps who made the colour of its clip
     for s in p.stills.iter().filter(|s| !base.stills.iter().any(|x| x.id == s.id)) {
-        if let Some(c) = base.sequences.values().find_map(|q| q.clip(s.source_clip)) {
+        if let Some(c) = base.sequences.having_id(s.source_clip).find_map(|q| q.clip(s.source_clip)) {
             new.extend(c.by_ai.iter().filter(|x| x.1.contains("colour")).map(|x| (At::Still(s.id), x.0.clone(), format!("{DEFAULT}{STILL}{}", s.id))))
         }
     }

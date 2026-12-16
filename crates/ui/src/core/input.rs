@@ -538,6 +538,13 @@ impl Input {
     pub fn any_down(&self) -> bool {
         self.down != [false; 3]
     }
+    /// The hand did something in this pass: let a button go, pressed a key, scrolled, typed, zoomed, swiped, chose from the menu bar or dropped files. A
+    /// pointer that only moves, a button that is only pressed, a modifier, and a window that gains or loses the keyboard have done nothing yet.
+    pub fn acted(&self) -> bool {
+        let files = self.files.as_ref().is_some_and(|f| f.phase == DragPhase::Drop);
+        self.released.is_some() || self.key.is_some() || self.scroll.is_some() || self.text.is_some() || self.ime.is_some() || self.edit.is_some() || self.command.is_some()
+            || self.magnify != 0.0 || self.smart_zoom || self.swipe.is_some() || files
+    }
     /// Where the pointer is, in the window that it is in, whichever is being built.
     pub fn pointer_at(&self) -> Vec2 {
         self.pointer.0

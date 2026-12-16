@@ -87,30 +87,31 @@ fn fill(o: &NSMenu, m: &Menu, mtm: MainThreadMarker) {
 }
 fn item(i: &MenuItem, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     let title = title_of(i);
-    let role: Option<(Sel, &str, NSEventModifierFlags)> = i.role.and_then(|r| {
-        let cmd = NSEventModifierFlags::Command;
+    let role: Option<Sel> = i.role.and_then(|r| {
         Some(match r {
-            MenuRole::About => (sel!(orderFrontStandardAboutPanel:), "", cmd),
-            MenuRole::Hide => (sel!(hide:), "h", cmd),
-            MenuRole::HideOthers => (sel!(hideOtherApplications:), "h", cmd | NSEventModifierFlags::Option),
-            MenuRole::ShowAll => (sel!(unhideAllApplications:), "", cmd),
-            MenuRole::Quit => (sel!(terminate:), "q", cmd),
-            MenuRole::Close => (sel!(performClose:), "w", cmd),
-            MenuRole::Minimize => (sel!(performMiniaturize:), "m", cmd),
-            MenuRole::Zoom => (sel!(performZoom:), "", cmd),
-            MenuRole::FullScreen => (sel!(toggleFullScreen:), "f", cmd | NSEventModifierFlags::Control),
-            MenuRole::BringAllToFront => (sel!(arrangeInFront:), "", cmd),
+            MenuRole::About => sel!(orderFrontStandardAboutPanel:),
+            MenuRole::Hide => sel!(hide:),
+            MenuRole::HideOthers => sel!(hideOtherApplications:),
+            MenuRole::ShowAll => sel!(unhideAllApplications:),
+            MenuRole::Quit => sel!(terminate:),
+            MenuRole::Close => sel!(performClose:),
+            MenuRole::Minimize => sel!(performMiniaturize:),
+            MenuRole::Zoom => sel!(performZoom:),
+            MenuRole::FullScreen => sel!(toggleFullScreen:),
+            MenuRole::BringAllToFront => sel!(arrangeInFront:),
             MenuRole::Services | MenuRole::Help => return None,
         })
     });
-    if let Some((action, key, mods)) = role {
+    if let Some(action) = role {
+        // (its key is the role's: the keys that never come to the window are held to it)
+        let (key, mods) = i.role.and_then(MenuRole::key).and_then(Shortcut::parse).and_then(equivalent).unwrap_or((String::new(), NSEventModifierFlags::Command));
         // SAFETY: standard actions, sent along the responder chain.
         let it = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
                 NSMenuItem::alloc(mtm),
                 &NSString::from_str(&title),
                 Some(action),
-                &NSString::from_str(key),
+                &NSString::from_str(&key),
             )
         };
         it.setKeyEquivalentModifierMask(mods);
@@ -148,12 +149,16 @@ fn item(i: &MenuItem, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
         }
     });
     it.setTag(tag);
-    let key = i.shortcut.or_else(|| frame::with_core(|c| c.ui.cmds.shortcut(&i.id)).flatten());
-    if let Some((k, m)) = key.and_then(equivalent) {
+    if let Some((k, m)) = frame::with_core(|c| key_equivalent(&c.ui.cmds, i)).flatten() {
         it.setKeyEquivalent(&NSString::from_str(&k));
         it.setKeyEquivalentModifierMask(m);
     }
     it
+}
+/// The key equivalent of an entry: its key, where that is the command's on the page that is shown (a key that a profile of the person's has there is
+/// no equivalent: it would run the command in place of the profile).
+fn key_equivalent(cmds: &crate::core::Commands, i: &MenuItem) -> Option<(String, NSEventModifierFlags)> {
+    i.shortcut.or_else(|| cmds.shortcut(&i.id)).filter(|s| cmds.free(*s)).and_then(equivalent)
 }
 /// Key equivalent string and modifiers.
 fn equivalent(s: Shortcut) -> Option<(String, NSEventModifierFlags)> {
@@ -221,5 +226,37 @@ pub(super) fn refresh(m: &NSMenu) {
             m.removeAllItems();
             fill(m, &t, mtm);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{DeviceKey, Headless, cmd};
+    use crate::widgets::Menu;
+    /// A key that a profile of the person's has on the page that is shown is no key equivalent of the menu bar there, so the menu does not run the
+    /// command in place of the profile; the bar is built again when that changes, and on another page the key is the command's again.
+    #[test]
+    fn a_key_of_a_profile_is_no_key_equivalent() {
+        let mut h = Headless::new(200.0, 100.0, 1.0);
+        h.ui.cmds.register(&[cmd("marker.add", "Add marker", "添加标记").key("m"), cmd("place.insert", "Insert", "插入").key(",, f9")]);
+        let items = Menu::new().cmds(&["marker.add", "place.insert"]).items;
+        let eq = |h: &Headless, i: usize| key_equivalent(&h.ui.cmds, &items[i]).map(|x| x.0);
+        let f9 = Some("\u{F70C}".to_string());
+        assert_eq!((eq(&h, 0), eq(&h, 1)), (Some("m".into()), Some(",".into())));
+        let own = |k: &str| DeviceKey { key: Shortcut::parse(k).unwrap(), own: true, repeat: false, does: "play".into(), profile: "Pad".into() };
+        let rev = h.ui.cmds.revision();
+        h.ui.set_device_keys(vec![own("m"), own(",")]);
+        assert_eq!((eq(&h, 0), eq(&h, 1)), (None, f9.clone()), "the page of the profile");
+        assert_ne!(h.ui.cmds.revision(), rev, "the bar is built again");
+        // what is not the person's takes no key that a command has
+        h.ui.set_device_keys(vec![DeviceKey { own: false, ..own("m") }]);
+        assert_eq!((eq(&h, 0), eq(&h, 1)), (Some("m".into()), Some(",".into())));
+        // another page
+        h.ui.set_device_keys(vec![own("m")]);
+        let rev = h.ui.cmds.revision();
+        h.ui.set_device_keys(vec![]);
+        assert_eq!(eq(&h, 0), Some("m".into()));
+        assert_ne!(h.ui.cmds.revision(), rev);
     }
 }

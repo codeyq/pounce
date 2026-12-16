@@ -146,6 +146,8 @@ pub struct Inner {
     ending: AtomicUsize,
     /// Decoders that have ended.
     ended: AtomicUsize,
+    /// Of every run: the RAW processor of the system that makes its pictures, where it is chosen (`RawProcessor::System`).
+    processors: Vec<Option<super::processors::Processor>>,
     /// Decoders there are, and the most there were.
     #[cfg(test)]
     alive: (AtomicUsize, AtomicUsize),
@@ -272,7 +274,12 @@ impl State {
     }
 }
 impl Movie {
+    #[cfg(test)]
     pub fn new(id: u32, t: VTrack, o: OpenOptions) -> Movie {
+        Movie::processed(id, t, o, vec![])
+    }
+    /// With the RAW processors of its runs.
+    pub fn processed(id: u32, t: VTrack, o: OpenOptions, processors: Vec<Option<super::processors::Processor>>) -> Movie {
         let bytes = frame_bytes(&t);
         Movie {
             i: Arc::new(Inner {
@@ -294,6 +301,7 @@ impl Movie {
                 recovered: AtomicBool::new(false),
                 ending: AtomicUsize::new(0),
                 ended: AtomicUsize::new(0),
+                processors,
                 #[cfg(test)]
                 alive: Default::default(),
                 #[cfg(test)]
@@ -551,7 +559,13 @@ fn take_req(st: &mut State, frame: i64) -> Vec<Waiter> {
 impl Inner {
     fn make(&self, pb: PixelBuffer, frame: i64) -> Result<VideoFrame> {
         let t = &self.t;
-        t.runs[t.run_of(t.sample_of(frame))].proto.frame(pb, frame, t.pts(frame), t.dur(frame))
+        let run = t.run_of(t.sample_of(frame));
+        // (what the sensor saw becomes a picture of RGB, which the renderer develops no more)
+        let pb = match self.processors.get(run).and_then(Option::as_ref) {
+            Some(p) => p.process(&pb)?,
+            None => pb,
+        };
+        t.runs[run].proto.frame(pb, frame, t.pts(frame), t.dur(frame))
     }
 }
 

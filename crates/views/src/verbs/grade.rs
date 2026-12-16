@@ -380,6 +380,10 @@ fn finish(s: &mut Session, ui: &mut Ui) {
                 };
                 let mut a = a;
                 (a["path"], a["overwrite"]) = (json!(path), json!(true));
+                // (a sheet as PDF: Han characters of names in the forms of the language of the window)
+                if a["op"] != "frame" {
+                    a["language"] = json!(pn_ui::i18n::lang().code())
+                }
                 let name = ui.cmds.label(if sheet { "frame.saveSheet" } else { "frame.save" });
                 let file = file_name(&path).to_string();
                 background(s, ui, &name, "export_frame", "frame_save", a, move |o| {

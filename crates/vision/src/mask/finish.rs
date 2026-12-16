@@ -205,22 +205,53 @@ pub fn finish(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady:
 pub fn finish_with(plate: &Plate, mask: &Mask, near: &[(i64, &Plate, &Mask)], steady: f32, edges: Edges) -> Result<Mask> {
     finished(plate, mask, 1.0, near, steady, edges)
 }
-/// The mask of a frame on which nobody looked for it: those of its neighbours (one at least, the nearest first), along the motion.
-pub(super) fn between(plate: &Plate, near: &[(i64, &Plate, &Mask)], edges: Edges) -> Result<Mask> {
-    finished(plate, near[0].2, 0.02, near, 1.0, edges)
-}
 /// `own_counts`: how much `mask` counts beside its neighbours.
 fn finished(plate: &Plate, mask: &Mask, own_counts: f32, near: &[(i64, &Plate, &Mask)], steady: f32, edges: Edges) -> Result<Mask> {
     autorelease(|| {
-        let (q, sh) = (&gpu().background, shaders()?);
+        let q = &gpu().background;
         let upload = |m: &Mask| q.texture_from(m.w, m.h, fmt::R8, &m.v);
         let own = upload(mask);
+        let near = &near[..near.len().min(4)];
+        let masks: Vec<Tex> = if steady > 0.0 && !near.is_empty() { near.iter().map(|(_, _, m)| upload(m)).collect() } else { vec![] };
+        let near: Vec<(i64, &Plate, &Tex)> = near.iter().zip(&masks).map(|((d, p, _), t)| (*d, *p, t)).collect();
+        finished_on(plate, &own, (mask.w, mask.h), own_counts, &near, steady, edges, &mut vec![])
+    })
+}
+/// A raw mask on the GPU: `segment` puts every one there once, for all the frames that it is finished with.
+pub(super) fn up(m: &Mask) -> Tex {
+    gpu().background.texture_from(m.w, m.h, fmt::R8, &m.v)
+}
+/// `finish_with` (of `own`, the frame's raw mask) of raw masks that are on the GPU (`up`) as large as `size`. None: nobody looked for it in this frame,
+/// it is made of its neighbours (one at least, the nearest first) along the motion, of the nearest one's mask counting little. `flows`: see `Flows`.
+pub(super) fn finished_up(plate: &Plate, own: Option<&Tex>, size: (u32, u32), near: &[(i64, &Plate, &Tex)], steady: f32, edges: Edges, flows: &mut Flows) -> Result<Mask> {
+    match own {
+        Some(t) => finished_on(plate, t, size, 1.0, near, steady, edges, flows),
+        None => finished_on(plate, near[0].2, size, 0.02, near, 1.0, edges, flows),
+    }
+}
+/// The motion from a picture to its neighbours (how many frames away each is), made for the first of its masks that needs it: it is that of the pictures, the same for
+/// every mask of them.
+pub(super) type Flows = Vec<(i64, Tex)>;
+/// `finished` of what is on the GPU: `own` and the masks of `near` (the first four of them) as large as `size`. `flows`: what is known of the motion of
+/// `plate` already (by commands that have ended), and what is made here.
+#[allow(clippy::too_many_arguments)]
+fn finished_on(plate: &Plate, own: &Tex, size: (u32, u32), own_counts: f32, near: &[(i64, &Plate, &Tex)], steady: f32, edges: Edges, flows: &mut Flows) -> Result<Mask> {
+    let (w, h) = size;
+    autorelease(|| {
+        let (q, sh) = (&gpu().background, shaders()?);
         let mut cmd = q.cmd("mask.finish");
         let near = &near[..near.len().min(4)];
         let mut t = own.clone();
         if steady > 0.0 && !near.is_empty() {
-            let flows: Vec<Tex> = near.iter().map(|(_, p, _)| plate.flow(&mut cmd, p, sh)).collect();
-            let masks: Vec<Tex> = near.iter().map(|(_, _, m)| upload(m)).collect();
+            let mut flow = |d: i64, p: &Plate| match flows.iter().find(|f| f.0 == d) {
+                Some(f) => f.1.clone(),
+                None => {
+                    let t = plate.flow(&mut cmd, p, sh);
+                    flows.push((d, t.clone()));
+                    t
+                }
+            };
+            let flows: Vec<Tex> = near.iter().map(|(d, p, _)| flow(*d, p)).collect();
             let mut u = BlendU {
                 count: near.len() as u32,
                 sigma: 0.045,
@@ -231,46 +262,46 @@ fn finished(plate: &Plate, mask: &Mask, own_counts: f32, near: &[(i64, &Plate, &
             for (i, (d, _, _)) in near.iter().enumerate() {
                 u.weight[i][0] = (-0.25 * (*d as f32).powi(2)).exp();
             }
-            let out = q.texture(mask.w, mask.h, fmt::R16F);
+            let out = q.texture(w, h, fmt::R16F);
             cmd.compute("blend", |e| {
                 e.pipeline(&sh.blend);
                 e.tex(0, &plate.picture);
-                e.tex(1, &own);
+                e.tex(1, own);
                 for i in 0..4 {
                     let k = i.min(near.len() - 1);
                     e.tex(2 + i, &near[k].1.picture);
-                    e.tex(6 + i, &masks[k]);
+                    e.tex(6 + i, near[k].2);
                     e.tex(10 + i, &flows[k]);
                 }
                 e.tex(14, &out);
                 e.sampler(0, Samp::Linear);
                 e.data(0, &[u]);
-                e.dispatch(mask.w as usize, mask.h as usize);
+                e.dispatch(w as usize, h as usize);
             });
             t = out;
         }
         if edges == Edges::Gently {
-            t = guided(&mut cmd, plate, &t, (mask.w.max(mask.h) as i32 / 200).clamp(3, 16), true, sh)
+            t = guided(&mut cmd, plate, &t, (w.max(h) as i32 / 200).clamp(3, 16), true, sh)
         } else if edges == Edges::Moved {
             // the window must be wide enough to see the true edge from a wrong one; the second pass starts from the corrected mask
-            let r = (mask.w.max(mask.h) as i32 / 48).clamp(4, 40);
+            let r = (w.max(h) as i32 / 48).clamp(4, 40);
             for _ in 0..2 {
                 t = guided(&mut cmd, plate, &t, r, false, sh);
             }
         } else {
-            let out = shared(mask.w, mask.h, fmt::R8);
+            let out = shared(w, h, fmt::R8);
             cmd.compute("store", |e| {
                 e.pipeline(&sh.half);
                 e.tex(0, &t);
                 e.tex(1, &out);
                 e.sampler(0, Samp::Linear);
-                e.dispatch(mask.w as usize, mask.h as usize);
+                e.dispatch(w as usize, h as usize);
             });
             t = out;
         }
         cmd.keep(plate.clone());
         cmd.commit().wait()?;
-        Ok(Mask { w: mask.w, h: mask.h, v: t.read() })
+        Ok(Mask { w, h, v: t.read() })
     })
 }
 
@@ -360,6 +391,40 @@ mod tests {
             let truth = disc(w, h, place(k as i64 + 2), 60.0, 1.5);
             assert!(m.iou(&truth) > 0.96, "frame {k}: {}", m.iou(&truth));
         }
+    }
+    /// Masks that are on the GPU once for all frames that they are finished with are finished to the same bytes as masks that are put there for each:
+    /// of every way of the edges, with neighbours and without, and a frame on which nobody looked for the subject; also with the motion to the neighbours that
+    /// was made for another mask of the frame, whichever of them it has and in whatever order.
+    #[test]
+    fn masks_on_the_gpu_are_finished_as_masks_that_are_put_there() {
+        let (w, h) = (320u32, 180u32);
+        let mut r = Rng::new(5);
+        let picture = |t: i64, r: &mut Rng| {
+            let m = disc(w, h, [90.0 + 6.0 * t as f32, 80.0], 40.0, 1.5);
+            let rgb: Vec<u8> = m.v.iter().flat_map(|k| { let n = r.normal() as f32 * 9.0; [70.0 + 0.5 * *k as f32 + n, 140.0 - 0.3 * *k as f32 + n, 90.0 + n].map(|v| v.clamp(0.0, 255.0) as u8) }).collect();
+            Picture::from_rgb(w, h, &rgb)
+        };
+        let plates: Vec<Plate> = (0..5).map(|t| Plate::new(&picture(t, &mut r)).unwrap()).collect();
+        let raws: Vec<Mask> = (0..5).map(|t| disc(w, h, [90.0 + 6.0 * t as f32, 80.0], 40.0 + [0.0, 4.0, -3.0, 2.0, -4.0][t as usize], 3.0)).collect();
+        let ups: Vec<Tex> = raws.iter().map(up).collect();
+        let mut flows = Flows::new();
+        for edges in [Edges::Stay, Edges::Gently, Edges::Moved] {
+            for (steady, d) in [(0.0, vec![]), (1.0, vec![-2i64, -1, 1, 2]), (0.7, vec![1, -1])] {
+                let near: Vec<(i64, &Plate, &Mask)> = d.iter().map(|d| (*d, &plates[(2 + d) as usize], &raws[(2 + d) as usize])).collect();
+                let on: Vec<(i64, &Plate, &Tex)> = d.iter().map(|d| (*d, &plates[(2 + d) as usize], &ups[(2 + d) as usize])).collect();
+                let a = finish_with(&plates[2], &raws[2], &near, steady, edges).unwrap();
+                assert_eq!(a, finished_up(&plates[2], Some(&ups[2]), (w, h), &on, steady, edges, &mut flows).unwrap(), "{edges:?} {steady} {d:?}");
+                if near.len() >= 2 {
+                    let mut near = near.clone();
+                    near.sort_by_key(|x| x.0.abs());
+                    let mut on = on.clone();
+                    on.sort_by_key(|x| x.0.abs());
+                    let a = finished(&plates[2], near[0].2, 0.02, &near, 1.0, edges).unwrap();
+                    assert_eq!(a, finished_up(&plates[2], None, (w, h), &on, steady, edges, &mut flows).unwrap(), "missed, {edges:?} {d:?}");
+                }
+            }
+        }
+        assert_eq!(flows.len(), 4, "the motion to each neighbour is made once");
     }
     /// A mask that is right stays so, however many edges there are beside its own, and what it is not sure of is the picture's.
     #[test]

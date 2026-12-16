@@ -1,5 +1,5 @@
 //! Continuous editors of a number: slider (C-07), knob and fader (C-37), angle dial. They share the drag of G-19 to G-22; a click changes
-//! nothing and a double-click is reported to the row, which opens the number.
+//! nothing and a double-click is reported to the row, which puts the value back (G-31); it is typed in the number beside it.
 use super::super::*;
 use super::number::{NumCfg, NumOut};
 use super::{KeyState, ParamKind};

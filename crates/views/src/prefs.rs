@@ -19,6 +19,7 @@ pub const STRINGS: &[Entry] = &[
     ("prefs.units", "An Audio Unit is a program of another maker. Where an effect uses one, it runs in a process of its own and may open connections itself.", "音频单元是其他厂商的程序。有效果用到它时，它在独立的进程里运行，并可能自行联网。"),
     ("prefs.pages", "These hosts are opened in your browser, and only when you press a button that says so (official LUTs of camera makers):", "只有按下相应的按钮（相机厂商官方 LUT 的获取途径）时，才会在浏览器里打开下列网站："),
     ("prefs.releases", "Release page opens github.com in your browser. With Look for new versions switched on, the list of releases at api.github.com is read, once a week at most.", "“发布页面”会在浏览器中打开 github.com。开启“检查新版本”后，最多每周读取一次 api.github.com 上的发布列表。"),
+    ("prefs.maps", "With Apple Maps on the photo map switched on, the Map of an album asks Apple for the part of the world that is seen, and so tells Apple roughly where those photos were taken.", "开启“照片地图使用 Apple 地图”后，相册的地图会向 Apple 获取看到的那片区域，Apple 因此会大致知道这些照片的拍摄地点。"),
     ("prefs.providers", "A provider that you have put on this Mac and allowed is a program of another maker; it may open connections itself, with your key, when you have it make something.", "你添加并允许的生成服务是他人编写的程序；在你让它生成内容时，它可能会使用你的密钥自行联网。"),
     ("prefs.assistant", "The assistant runs Claude Code, a program of another maker, once you have agreed to that; it connects to Claude. Get Claude Code opens code.claude.com in your browser.", "在你同意之后，助手会运行其他厂商的程序 Claude Code，由它连接 Claude。“获取 Claude Code”会在浏览器中打开 code.claude.com。"),
     ("prefs.version", "Version {v}", "版本 {v}"),
@@ -161,6 +162,8 @@ pub struct Prefs {
     pub panels: bool,
     /// A look for new versions, once a week at most.
     pub updates: bool,
+    /// The Map of photos draws Apple Maps, fetched for the part that is seen (it tells Apple where the photos are).
+    pub maps: bool,
     #[serde(rename = "mcp_remote_on")]
     pub mcp_remote: bool,
     pub mcp_remote_port: u32,
@@ -246,6 +249,7 @@ impl Default for Prefs {
             streams: false,
             panels: false,
             updates: false,
+            maps: false,
             mcp_remote: false,
             mcp_remote_port: 7822,
             render_nodes: false,
@@ -552,6 +556,7 @@ pub const DEFS: &[Def] = &[
     theirs(def("capture", "Screen and camera recording", "录屏与摄像头录制", "connections", ParamKind::Bool, flag!(capture))),
     theirs(def("streams", "Remote monitoring and SRT", "远程监看与 SRT", "connections", ParamKind::Bool, flag!(streams))),
     theirs(def("updates", "Look for new versions", "检查新版本", "connections", ParamKind::Bool, flag!(updates))),
+    theirs(def("maps", "Apple Maps on the photo map", "照片地图使用 Apple 地图", "connections", ParamKind::Bool, flag!(maps))),
     theirs(def("mcp_remote", "Remote agents", "远程智能体", "connections", ParamKind::Bool, flag!(mcp_remote))),
     theirs(Def { kind: ParamKind::Int, ..number("mcp_remote_port", "Port for remote agents", "远程智能体端口", "connections", (1024.0, 65535.0), "", num!(mcp_remote_port, u32)) }),
     theirs(def("render_nodes", "Rendering for other Macs", "为其他 Mac 渲染", "connections", ParamKind::Bool, flag!(render_nodes))),
@@ -646,7 +651,8 @@ impl Def {
             (_, v) => {
                 let n = match v {
                     Value::Number(n) => n.as_f64(),
-                    Value::String(s) => s.trim().trim_end_matches(self.unit).trim().parse().ok(),
+                    // (as every number: a sum, its unit; not `+=`: what it is now is not known here)
+                    Value::String(s) if !s.contains("+=") && !s.contains("-=") && !s.contains("*=") && !s.contains("/=") => pn_ui::core::value::parse_number(s, 0.0, self.unit),
                     Value::Bool(b) => Some(*b as u32 as f64),
                     _ => None,
                 };
@@ -1289,6 +1295,7 @@ fn privacy(ui: &mut Ui) {
             });
         }
         pad(ui, "prefs.releases", t.text_3);
+        pad(ui, "prefs.maps", t.text_3);
         ui.space(6.0);
     });
 }
@@ -1508,7 +1515,7 @@ mod tests {
         let v = list(&old);
         assert_eq!(v.len(), DEFS.len());
         let theirs: Vec<&str> = v.iter().filter(|x| x["consent"] == true).filter_map(|x| x["id"].as_str()).collect();
-        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "panels", "links", "hooks", "capture", "streams", "updates", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"]);
+        assert_eq!(theirs, ["cache_dir", "autosave", "point_minutes", "points_newest", "points_hours", "points_days", "points_weeks", "agent", "agent_rights", "agent_record", "agent_scopes", "agent_folders", "agent_http", "agent_port", "control_surfaces", "osc", "osc_port", "osc_hosts", "scripts", "panels", "links", "hooks", "capture", "streams", "updates", "maps", "mcp_remote", "mcp_remote_port", "render_nodes", "render_folder"]);
         // what is read can be written back
         for x in &v {
             let m = serde_json::Map::from_iter([(x["id"].as_str().unwrap().to_string(), x["value"].clone())]);

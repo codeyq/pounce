@@ -104,7 +104,7 @@ pub(crate) fn read(bytes: &[u8], s: &Sequence, imp: &mut Import) -> Result<Vec<M
             note: r.get(note).into(),
             color: label.unwrap_or_default(),
             keywords: pn_model::edit::keywords_of(r.get(words).split([',', '，'])),
-            cue: (!r.get(who).is_empty()).then(|| Cue { character: r.get(who).trim_matches('?').trim().into(), of: 0 }),
+            cue: (!r.get(who).is_empty()).then(|| Box::new(Cue { character: r.get(who).trim_matches('?').trim().into(), of: 0 })),
             ..Default::default()
         });
     }

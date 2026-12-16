@@ -98,6 +98,8 @@ fn number_scrub_math() {
     drop(f);
     assert_eq!(v % 20.0, 0.0, "stepped drags land on round values: {v}");
 }
+/// A click types a number, what is out of range is refused, and a double-click puts it back (G-31, G-43). (The name is older than that: the evidence of
+/// `docs/qa` names it.)
 #[test]
 fn double_click_types_and_out_of_range_is_refused() {
     const D: ParamDesc = ParamDesc::float("gain", "Gain").range(0.0, 10.0);
@@ -107,18 +109,21 @@ fn double_click_types_and_out_of_range_is_refused() {
         ui.param(&D, &mut v);
     };
     step(&mut h, &mut f);
-    h.run("dblclick gain/value\ntype 1+2\nkey enter", &mut f).unwrap();
+    h.run("click gain/value\ntype 1+2\nkey enter", &mut f).unwrap();
     drop(f);
     assert_eq!(v, 3.0);
     let mut f = |ui: &mut Ui| {
         ui.param(&D, &mut v);
     };
-    h.run("dblclick gain/value\ntype 99\nkey enter", &mut f).unwrap();
+    h.run("click gain/value\ntype 99\nkey enter", &mut f).unwrap();
     let still = h.ui.is_editing(h.focus());
     h.run("key esc", &mut f).unwrap();
+    // a double-click on the number puts it back, and nothing is typed (G-31)
+    h.run("wait 1\ndblclick gain/value\nwait 0.1", &mut f).unwrap();
+    let typing = h.ui.is_editing(h.focus());
     drop(f);
     assert!(still, "refused input stays open");
-    assert_eq!(v, 3.0);
+    assert_eq!((v, typing), (D.def[0], false));
 }
 #[test]
 fn subject_verbs_reach_the_parameter() {

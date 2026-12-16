@@ -24,7 +24,7 @@ const PREMIERE: Set = &[
     ("range.remove", ";"),
     ("range.removeClose", "'"),
     ("transition.add", "cmd+d"),
-    ("object.duplicate", "alt+cmd+d"),
+    // (⌥⌘D, which macOS keeps for Show or hide the Dock, never comes to the window: Duplicate has no key of this set)
     ("clip.link", "cmd+l"),
     ("play.loop", "ctrl+cmd+l"),
     ("toggle.snap", "s"),
@@ -160,6 +160,8 @@ mod tests {
         for (n, set) in SETS.iter().enumerate() {
             let m = keys(n);
             assert!(twice(&m).is_none(), "{}: {:?}", CHOICES[n].0, twice(&m));
+            let never: Vec<&String> = m.values().flatten().filter(|k| Shortcut::parse(k).is_some_and(|s| crate::keyboard::reserved(&s))).collect();
+            assert!(never.is_empty(), "{}: keys that never come to the window: {never:?}", CHOICES[n].0);
             for (id, k) in set.iter() {
                 assert!(registry::CMDS.iter().any(|d| d.id == *id), "{id}");
                 let want: Vec<String> = k.split(", ").map(|k| key_text(&Shortcut::parse(k).unwrap_or_else(|| panic!("{id}: {k}")))).collect();

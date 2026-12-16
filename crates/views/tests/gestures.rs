@@ -62,15 +62,13 @@ impl Rig {
         let c = self.sh.s.app.engine.doc.snapshot().active().unwrap().clip(11).unwrap().clone();
         c.video.float(pn_model::schemas::clip_video(), "pitch", pn_base::Time::SECOND)
     }
-    /// A person types into the pitch of clip 11.
+    /// A person types into the pitch of clip 11: a click opens it (G-43).
     fn person_types(&mut self, text: &str) {
         let p = self.reveal(PITCH).unwrap().center();
         let m = self.mv(p);
         self.frame(vec![m]);
-        for k in [1, 2] {
-            self.frame(vec![Event::MouseDown { pos: p, button: MouseButton::Left, clicks: k }]);
-            self.frame(vec![places::up(p)]);
-        }
+        self.frame(vec![Event::MouseDown { pos: p, button: MouseButton::Left, clicks: 1 }]);
+        self.frame(vec![places::up(p)]);
         self.frames(1);
         self.frame(vec![Event::Edit(pn_ui::text::edit::EditCmd::SelectAll)]);
         self.frame(vec![Event::Text(text.into())]);
@@ -102,9 +100,9 @@ fn gestures_that_act_say_so() {
     assert_eq!((o["done"].as_bool(), r.sh.s.page), (Some(true), Page::Edit));
     // its own typing, in one script and in several calls
     r.reveal(PITCH).unwrap();
-    r.script(&format!("dblclick {PITCH}\nkey cmd+a\ntype 12\nkey enter")).unwrap();
+    r.script(&format!("click {PITCH}\nkey cmd+a\ntype 12\nkey enter")).unwrap();
     assert_eq!(r.pitch(), 12.0);
-    r.agent(json!({"op": "act", "path": PITCH, "gesture": "double_click"})).unwrap();
+    r.agent(json!({"op": "act", "path": PITCH, "gesture": "click"})).unwrap();
     r.agent(json!({"op": "act", "gesture": "key", "value": "cmd+a"})).unwrap();
     r.agent(json!({"op": "act", "gesture": "type", "value": "13"})).unwrap();
     r.agent(json!({"op": "act", "gesture": "key", "value": "enter"})).unwrap();
@@ -185,7 +183,7 @@ fn a_refused_value_is_named() {
 #[test]
 fn a_text_of_the_agent_that_is_refused() {
     for a in [
-        json!({"op": "script", "value": format!("dblclick {PITCH}\nkey cmd+a\ntype 99999\nkey enter\nclick bottom/page.color")}),
+        json!({"op": "script", "value": format!("click {PITCH}\nkey cmd+a\ntype 99999\nkey enter\nclick bottom/page.color")}),
         json!({"op": "act", "path": PITCH, "gesture": "set", "value": "99999"}),
     ] {
         let mut r = rig();
@@ -365,7 +363,7 @@ fn a_key_without_a_meaning_says_so() {
     // in an open field text is typed, not keys
     let mut r = rig();
     r.reveal(PITCH).unwrap();
-    let o = r.script(&format!("dblclick {PITCH}\nkey cmd+a\nkey 7\nkey enter"));
+    let o = r.script(&format!("click {PITCH}\nkey cmd+a\nkey 7\nkey enter"));
     refused(&o, &["step 3 of 4", "`type`"]);
     assert!(r.script("key left\nkey escape").is_ok());
     // keys with a meaning
@@ -469,12 +467,11 @@ fn only_its_own_gestures_count() {
     assert!(o.is_ok(), "{o:?}");
     // (theirs act: the field is left)
     assert_eq!((r.sh.s.page, r.pitch(), r.h.ui.edited_text()), (Page::Color, 0.0, None));
-    // the person opens a field while the script runs: its keys and its text do not go there
+    // the person opens a field while the script runs (a click types a number, G-43): its keys and its text do not go there
     let mut r = rig();
     let p = r.reveal(PITCH).unwrap().center();
     let mut types = |_: &mut Rig, n: usize| match n {
         2 => press(p).to_vec(),
-        3 => vec![Event::MouseDown { pos: p, button: MouseButton::Left, clicks: 2 }, places::up(p)],
         6 => vec![Event::Edit(pn_ui::text::edit::EditCmd::SelectAll), Event::Text("40".into())],
         _ => vec![],
     };

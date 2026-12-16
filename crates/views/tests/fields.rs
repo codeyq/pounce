@@ -27,15 +27,21 @@ impl Rig {
         let Rig { sh, h, .. } = self;
         h.run(s, &mut |ui: &mut Ui| sh.ui(ui)).map_err(|e| format!("{e:#}"))
     }
-    /// Opens the field and types.
+    /// Opens the field and types: a number by a click (a double-click puts it back, G-31), a timecode by a double-click (a click does too).
     fn type_into(&mut self, path: &str, text: &str) -> Result<(), String> {
         let n = self.reveal(path).ok_or("not in view")?;
         let p = n.center();
-        self.press_twice(p);
+        let how = if n.role == Role::Timecode {
+            self.press_twice(p);
+            "a double-click"
+        } else {
+            self.press(p);
+            "a click"
+        };
         self.frames(1);
         if self.text().is_none() {
             let now = self.find(path).map(|m| m.rect);
-            return Err(format!("a double-click at {p:?} of {:?} (now {now:?}) does not open it; under it {:?}", n.rect, self.under(p)));
+            return Err(format!("{how} at {p:?} of {:?} (now {now:?}) does not open it; under it {:?}", n.rect, self.under(p)));
         }
         self.frame(vec![Event::Edit(pn_ui::text::edit::EditCmd::SelectAll)]);
         self.frame(vec![Event::Text(text.into())]);
@@ -411,8 +417,9 @@ fn a_refused_value_does_not_hold_the_window() {
                 ("a page by key", &|r| r.frame(vec![Event::Command("page.audio".into())]), &|r| r.sh.s.page == pn_views::Page::Audio),
                 ("closing", &|r| r.command("project.close"), &|r| !r.sh.s.win.ask.is_empty() || !r.sh.s.open),
                 ("another field", &|r| {
+                    // (a click types a number, G-43)
                     let p = r.reveal(PITCH).unwrap().center();
-                    r.press_twice(p);
+                    r.press(p);
                     r.frames(2);
                 }, &|r| r.text().is_some_and(|t| t.starts_with('0'))),
                 ("Tab", &|r| r.key(Key::Tab), &|r| r.text().as_deref() != Some("250")),
@@ -665,7 +672,7 @@ fn a_name_is_not_emptied() {
 fn arrows_in_a_field_do_not_choose_the_next_clip() {
     let mut tried = vec![];
     for (name, open) in [
-        ("a number", "dblclick edit/inspector/body/scroll/clip∕transform/zoom/X"),
+        ("a number", "click edit/inspector/body/scroll/clip∕transform/zoom/X"),
         ("a timecode", "dblclick edit/viewer/transport/timecode"),
         ("the playhead", "dblclick edit/editbar/timecode"),
         ("a search", "click edit/browser/pool/search"),

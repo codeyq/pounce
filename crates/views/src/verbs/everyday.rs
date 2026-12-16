@@ -358,7 +358,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "media.album" => {
             let ids: Vec<String> = s.ids(Kind::Media).iter().filter(|i| s.f.p.media.get(i).is_some_and(|m| m.info.is_still())).map(|i| format!("media:{i}")).collect();
-            let n = s.f.p.sequences.values().filter(|q| q.album).count() + 1;
+            let n = s.f.p.sequences.glances().filter(|q| q.album).count() + 1;
             let name = trf("day.album", &[("n", &n.to_string())]);
             let l = format!("{} · {name}", ui.cmds.label(id));
             if let Some(o) = s.run(ui, "photo", json!({"op": "album", "name": name, "ids": ids, "plain": true, "label": l})) {

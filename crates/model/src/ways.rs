@@ -107,6 +107,28 @@ pub fn join_as(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn
 /// The same where it is known that both come from `base`, whatever they say of its numbers: a state of before something was made says nothing of it, and neither does a film that
 /// was saved after it was undone.
 pub(crate) fn join_known(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&Conflict) -> Option<Side>, strange: bool) -> Result<Joined> {
+    // (where both made a compound of a gapless storyline shorter, as it ends with what it shows when its inside is shorter, the join settles its length again:
+    // when either answer comes to the same, nobody is asked)
+    let moot = std::cell::RefCell::new(vec![]);
+    let first = join_once(base, ours, theirs, &|c| if extent_of_compound(ours, c) { moot.borrow_mut().push(c.clone()); Some(Side::Ours) } else { decide(c) }, strange)?;
+    let moot = moot.into_inner();
+    if moot.is_empty() {
+        return Ok(first);
+    }
+    let other = join_once(base, ours, theirs, &|c| if extent_of_compound(ours, c) { Some(Side::Theirs) } else { decide(c) }, strange)?;
+    if other.p == first.p && other.open == first.open {
+        let mut j = first;
+        j.settled.retain(|(c, _)| !moot.contains(c));
+        return Ok(j);
+    }
+    join_once(base, ours, theirs, decide, strange)
+}
+/// A conflict about where a compound of a gapless timeline begins or ends.
+fn extent_of_compound(ours: &Project, c: &Conflict) -> bool {
+    let Some(id) = c.object.strip_prefix("clip:").and_then(|x| x.parse::<Id>().ok()) else { return false };
+    ["dur", "start", "key_origin", "src_in"].contains(&c.field.as_str()) && ours.sequences.having(&["\"gapless\": true"]).any(|s| s.gapless && s.clip(id).is_some_and(|x| x.is_nested()))
+}
+fn join_once(base: &Project, ours: &Project, theirs: &Project, decide: &dyn Fn(&Conflict) -> Option<Side>, strange: bool) -> Result<Joined> {
     ensure!(!theirs.foreign.carries() || *theirs.foreign == *ours.foreign, "the second one holds what a newer version of Pounce wrote, which this one does not know: it would be lost. Merge with that version");
     // everything in the numbers of `ours`
     let (b, mut t) = (in_numbers_of(ours, base), theirs.clone());
@@ -130,7 +152,9 @@ pub(crate) fn join_known(base: &Project, ours: &Project, theirs: &Project, decid
     let mut mended = told;
     // (a photo that one of them put into another album while the other one developed it has one edit there too)
     if open.is_empty() {
-        crate::edit::spread_photos(ours, &mut p)
+        crate::edit::spread_photos(ours, &mut p);
+        // (a compound of a storyline whose inside has less to show now, of one of them or of both together, ends with what it shows, as by one hand)
+        mended.extend(crate::edit::gapless::joined(&mut p, &b))
     }
     if open.is_empty() && !crate::validate::validate(&p).is_empty() {
         mended.extend(crate::load::settle(&mut p, true)?);

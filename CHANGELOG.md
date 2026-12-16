@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.19.0 (preview) — 2026-12-16
+
+- Photos: make a book of an album: a cover, one or two photos to a page, page numbers. Apple Maps on the photo map is a switch of its own (Settings, Connections), off at first. 照片：把相册做成照片书，带封面、每页一到两张、页码。照片地图使用 Apple 地图有了单独的开关（设置 · 连接），默认关闭。
+- Film scans are held still by their perforations and their optical sound track is heard. Straighten lines also finds wave distortion (Edge Distortion). 胶片扫描按齿孔稳住，胶片上的光学声带读成声音。“拉直线条”也能找出波浪形畸变（边缘畸变）。
+- Stabilise no longer makes the picture breathe where the crop runs out; a camera on a gimbal is steadied by position. Large projects open faster. 稳定在裁切不够时画面不再忽大忽小；云台相机的素材只稳定位置。大项目打开更快。
+- A double-click puts any control back and opens anything else; ⌃P moves, clicks and drags the pointer by keys. An export waits while the Mac sleeps and goes on after it. 双击控件复位，双击其他东西就打开它；⌃P 用键盘移动指针、点按和拖动。Mac 睡眠时导出会等待，醒来后继续。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.18.0 (preview) — 2026-12-12
 
 - Sound: Pitch correction, Harmony, Voice changer and Vocal remover are new effects; Find the key tells the key of music and sets it on them. 声音：新增音高校正、和声、变声和去人声效果；“识别调性”听出音乐的调，并设到这些效果里。

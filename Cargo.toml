@@ -14,6 +14,7 @@ members = [
     "crates/dnx",
     "crates/vc3",
     "crates/mxf",
+    "crates/sfnt",
     "crates/dcp",
     "crates/adm",
     "crates/ffv1",
@@ -47,7 +48,7 @@ members = [
 default-members = ["crates/pounce"]
 
 [workspace.package]
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 license-file = "LICENSE"
 publish = false
@@ -64,6 +65,7 @@ pn-dnx = { path = "crates/dnx" }
 pn-vc3 = { path = "crates/vc3" }
 pn-mxf = { path = "crates/mxf" }
 pn-dcp = { path = "crates/dcp" }
+pn-sfnt = { path = "crates/sfnt" }
 pn-adm = { path = "crates/adm" }
 pn-ffv1 = { path = "crates/ffv1" }
 pn-qtrle = { path = "crates/qtrle" }
@@ -99,6 +101,7 @@ bytemuck = { version = "1", features = ["derive"] }
 crossbeam-channel = "0.5"
 half = { version = "2", features = ["bytemuck"] }
 libc = "0.2"
+memchr = "2"
 memmap2 = "0.9"
 # the program's own, with that interface: see crates/lock
 parking_lot = { path = "crates/lock", package = "pn-lock" }

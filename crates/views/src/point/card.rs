@@ -13,9 +13,19 @@ const PAD: f32 = 12.0;
 const IN: f32 = W - 2.0 * PAD;
 /// The most of an answer that is seen at once.
 const ANSWER: f32 = 220.0;
-/// While the card has the keyboard every key is its own, but for these: saving, the pages, and how the window looks. They leave it as a press elsewhere does, but for those after which nothing else is
-/// looked at (`STAYS`): one types on.
-pub const LETS: &[&str] = &["project.save", "page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.last", "panel.assistant", "window.fullscreen", "ui.larger", "ui.smaller"];
+/// While the card has the keyboard every key is its own, but for these: saving, every page, and how the window looks. They leave it as a press elsewhere does, but for those after which nothing else
+/// is looked at (`STAYS`): one types on.
+pub const LETS: &[&str] = &{
+    const PAGES: &[&str] = &crate::session::COMMANDS;
+    const MORE: &[&str] = &["project.save", "page.last", "panel.assistant", "window.fullscreen", "ui.larger", "ui.smaller"];
+    let mut all = [""; PAGES.len() + MORE.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < PAGES.len() { PAGES[i] } else { MORE[i - PAGES.len()] };
+        i += 1
+    }
+    all
+};
 
 pub const STAYS: &[&str] = &["project.save", "window.fullscreen", "ui.larger", "ui.smaller"];
 

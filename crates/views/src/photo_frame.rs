@@ -11,7 +11,7 @@ pub const STRINGS: &[Entry] = &[
     ("photo.straighten", "Straighten", "拉直"),
     ("photo.original", "Original", "原图"),
     ("photo.compose", "Compose", "自动构图"),
-    ("photo.compose_tip", "Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds", "按画面内容放置裁切框：不切到人脸，主体放在三分线上"),
+    ("photo.compose_tip", "Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds or in the middle", "按画面内容放置裁切框：不切到人脸，主体放在三分线上或正中"),
     ("photo.perspective", "Perspective", "透视"),
     ("photo.upright", "Upright", "校正"),
     ("photo.upright.auto", "Auto", "自动"),
@@ -26,6 +26,7 @@ pub const STRINGS: &[Entry] = &[
     ("photo.off", "Off", "关"),
     ("photo.raw_lens", "Profile", "镜头配置"),
     ("photo.distortion", "Distortion", "畸变"),
+    ("photo.edge_distortion", "Edge distortion", "边缘畸变"),
     ("photo.purple_fringe", "Purple fringes", "紫边"),
     ("photo.green_fringe", "Green fringes", "绿边"),
     ("photo.aberration_red", "Red, cyan", "红青边"),
@@ -40,7 +41,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
             let d = ParamDesc::float(k, tr(name).text).range(-most, most).def(0.0).unit(unit).decimals(if most == 100.0 { 0 } else { 1 });
             let has = of(s, at, by);
             // (the photos of a set were taken with one lens)
-            let alone = k != "distortion" || crate::photo_desk::alone(s);
+            let alone = !matches!(k, "distortion" | "edge_distortion") || crate::photo_desk::alone(s);
             number(ui, s, c, &d, has, alone, &format!("clip:{}.{param}", c.id))
         };
         if crate::photo_crop::head(ui, s, c) {
@@ -73,6 +74,8 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
                 }
             }
             own(ui, s, "distortion", "photo.distortion", 100.0, "", (cv::DISTORT, 100.0), "distort");
+            // (the second term: the corners more than the middle; against the first, a wave)
+            own(ui, s, "edge_distortion", "photo.edge_distortion", 100.0, "", (cv::DISTORT_EDGE, 100.0), "distort_edge");
             // (what import found in a photo is where they begin)
             let found = pn_engine::photos::likeness(c) && crate::photo_desk::set(s, c).is_none();
             for k in ["aberration_red", "aberration_blue"] {

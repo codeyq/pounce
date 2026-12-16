@@ -43,10 +43,14 @@ fn track(t: &mut Track) {
     }
 }
 /// Of a project that was just read: nothing of it is shared yet.
+/// The same of one timeline.
+pub(crate) fn timeline(s: &mut crate::Sequence) {
+    let lists = s.video.iter_mut().chain(&mut s.audio).chain(&mut s.subs);
+    lists.filter_map(Arc::get_mut).for_each(track)
+}
 pub(crate) fn tight(p: &mut crate::Project) {
     for s in p.sequences.values_mut().filter_map(Arc::get_mut) {
-        let lists = s.video.iter_mut().chain(&mut s.audio).chain(&mut s.subs);
-        lists.filter_map(Arc::get_mut).for_each(track)
+        timeline(s)
     }
     for m in p.media.values_mut().filter_map(Arc::get_mut) {
         fit(&mut m.grades);

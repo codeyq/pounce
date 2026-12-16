@@ -147,6 +147,7 @@ impl Ui {
         let m = if vertical { self.input.mouse.y - track.y } else { self.input.mouse.x - track.x };
         let mut moved = false;
         if o.pressed {
+            *self.state::<f64>(id) = *pos;
             let grab = if thumb.inset(-2.0).contains(self.input.mouse) { m - off } else { f32::NAN };
             *self.state::<f32>(id) = grab;
             if grab.is_nan() {
@@ -155,7 +156,11 @@ impl Ui {
             }
         }
         let grab = if o.dragging { *self.state::<f32>(id) } else { f32::NAN };
-        if o.dragging && !grab.is_nan() {
+        if self.taken_back(&o) {
+            // (Esc in the middle: where it was before the press)
+            *pos = self.state::<f64>(id).clamp(0.0, max);
+            moved = true;
+        } else if o.dragging && !grab.is_nan() {
             *pos = (((m - grab) / (len - thumb_len).max(1.0)) as f64 * max).clamp(0.0, max);
             moved = true;
         }

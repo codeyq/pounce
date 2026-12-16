@@ -239,6 +239,8 @@ impl Jobs {
         }
         let ctx = JobCtx { jobs: self.clone(), id: id.clone(), cancel, life: own.clone(), caps };
         let started = exec::spawn(&format!("job {tool}"), move || {
+            // (what an agent started goes on at the pace of the machine, not of a napped process)
+            let _working = pn_base::sys::working();
             ctx.jobs.update(&ctx.id, |r| r.state = JobState::Running);
             let out = catch_unwind(AssertUnwindSafe(|| life::of(own, || f(&ctx))))
                 .unwrap_or_else(|_| Err(RpcError::internal("The job stopped unexpectedly").into()));

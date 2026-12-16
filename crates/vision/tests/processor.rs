@@ -166,6 +166,32 @@ fn a_picture_is_enlarged() {
     assert!(psnr(&a, &full) > 36.0);
     assert!(a == read(&processor::enlarge(&b).unwrap()));
 }
+/// A picture that is not whole is asked for once more, and is an error when it is not whole again; so is a command that the GPU did not do.
+#[test]
+fn a_broken_picture_is_not_given_away() {
+    use pn_base::fault;
+    let _g = TURN.lock();
+    let (w, h) = (W / 4, H / 4);
+    if !here(Processor::Enlarge, w, h) {
+        return;
+    }
+    let b = half_buffer(&vec![[0.4, 0.5, 0.6]; (w * h) as usize], w, h);
+    let good = read(&processor::enlarge(&b).unwrap());
+    assert!(good.iter().flatten().all(|v| v.is_finite()));
+    // (the processor writes 65535 for what is opaque, which is no number in halves)
+    let opaque = |b: &PixelBuffer| b.map_read(0, |d, row| (0..b.height() as usize).all(|y| d[y * row..][..b.width() as usize * 8].chunks_exact(8).all(|p| p[6..8] == [0x00, 0x3c]))).unwrap();
+    assert!(opaque(&processor::enlarge(&b).unwrap()));
+    for place in ["processor.broken", "gpu.frame processor"] {
+        fault::arm(place, 1);
+        assert!(read(&processor::enlarge(&b).unwrap()) == good, "{place}: the second one is another picture");
+        assert_eq!(fault::left(place), 0, "{place} was not met");
+        fault::arm(place, 2);
+        let e = processor::enlarge(&b).map(|_| ()).expect_err(place);
+        assert_eq!(fault::left(place), 0, "{place}");
+        println!("{place}: {e:#}");
+    }
+    assert!(read(&processor::enlarge(&b).unwrap()) == good);
+}
 #[test]
 fn what_stands_still_is_between_itself() {
     let _g = TURN.lock();

@@ -488,6 +488,10 @@ impl Moving {
         let key = key_of(o).filter(|k| *k == on.key)?;
         s.app.engine.thumbs.moved(place(&key))
     }
+    /// Something moves, or stands, in the viewer for the row that is looked at: Esc ends it (`stop`).
+    pub fn shown(&self) -> bool {
+        self.on.as_ref().is_some_and(|x| x.begun.is_some())
+    }
     /// What moves now.
     pub fn playing(&self) -> Option<&str> {
         self.on.as_ref().filter(|x| x.begun.is_some() && !x.still).map(|x| x.key.as_str())

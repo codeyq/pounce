@@ -24,7 +24,7 @@ fn now(p: &Project, at: &str) -> String {
     if let Some(i) = id("timeline:") {
         return p.sequences.get(&i).map(|s| s.name.to_string()).unwrap_or_default();
     }
-    if let Some(c) = id("clip:").and_then(|i| p.sequences.values().find_map(|s| s.clip(i))) {
+    if let Some(c) = id("clip:").and_then(|i| p.sequences.having_id(i).find_map(|s| s.clip(i))) {
         return format!("{} {}", c.name, media(c.media));
     }
     String::new()

@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 pub mod built;
 pub mod haze;
 pub mod hills;
+pub mod joins;
 pub mod look;
 pub mod pale;
 pub mod panes;
@@ -35,20 +36,28 @@ pub fn stages() -> &'static [Forest] {
 }
 /// How surely every place of a small picture is sky, 0 to 1: the mean of what each set of decisions says after its three stages.
 pub fn surely(s: &Small) -> Vec<f32> {
-    let mut l = first(s);
-    let own = l.all.len();
+    let l = first(s);
     let all = stages();
-    let mut sum = vec![0f32; s.w * s.h];
-    for set in all.chunks(STAGES) {
-        let mut p = vec![];
-        for (k, f) in set.iter().enumerate() {
-            l.all.truncate(own);
-            if k > 0 {
-                l.all.extend(again(s, &p))
+    // (the sets do not hear of each other: they are asked side by side, and what they say is added in their order)
+    let each: Vec<Vec<f32>> = all
+        .par_chunks(STAGES)
+        .map(|set| {
+            let mut l = look::Looks { n: l.n, all: l.all.clone() };
+            let own = l.all.len();
+            let mut p = vec![];
+            for (k, f) in set.iter().enumerate() {
+                l.all.truncate(own);
+                if k > 0 {
+                    l.all.extend(again(s, &p))
+                }
+                p = f.sum(&l).iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect()
             }
-            p = f.sum(&l).iter().map(|v| 1.0 / (1.0 + (-v).exp())).collect()
-        }
-        sum.iter_mut().zip(&p).for_each(|(a, b)| *a += b / (all.len() / STAGES).max(1) as f32)
+            p
+        })
+        .collect();
+    let mut sum = vec![0f32; s.w * s.h];
+    for p in &each {
+        sum.iter_mut().zip(p).for_each(|(a, b)| *a += b / (all.len() / STAGES).max(1) as f32)
     }
     sum
 }

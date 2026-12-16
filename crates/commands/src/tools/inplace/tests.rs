@@ -187,7 +187,7 @@ fn a_render_in_place_is_of_the_application_that_started_it() {
     let (one, other) = (App::new(Engine::with(Document::new(p.clone()))), App::new(Engine::with(Document::new(p))));
     let path = PathBuf::from(format!("/no/such/{}-{}.mov", one.session, std::process::id()));
     let clip = Arc::new(Clip { id: 5, ..Default::default() });
-    pending().push(Pending { app: one.session, project: one.project().uuid.clone(), seq: 1, job: 6, path: path.clone(), head: Time::ZERO, alpha: false, clip, of: 0, pictures: Pictures { before: 0, of: vec![] }, want: 0 });
+    pending().push(Pending { app: one.session, project: one.project().uuid.clone(), seq: 1, job: 6, path: path.clone(), head: Time::ZERO, alpha: false, clip, of: 0, checked: Arc::new(Ok(Pictures { before: 0, of: vec![] }).into()), want: 0 });
     let status = |a: &App| a.call(&Ctx::none(), "render_in_place", json!({"op": "status"})).map(|o| o.json).unwrap();
     let there = || pending().iter().any(|x| x.path == path);
     let said = status(&other);
@@ -428,6 +428,43 @@ fn a_bake_that_fails_changes_nothing() {
     std::fs::rename(k.dir.join("B.mov"), &f).unwrap();
     assert_eq!((k.whole(), k.steps()), (was, steps));
     assert_eq!(listed(), files);
+}
+/// "render_in_place op=start does not answer for 120 s and blocks job/status calls meanwhile" (a person who edited a time-lapse of photos over MCP, 0.18.0):
+/// start looks at the ends and the middle of the clip and answers; whether it fills the frame in every picture is found while it renders, and said by status.
+/// Here it leaves the frame between its ends and its middle.
+#[test]
+fn start_answers_before_all_pictures_are_looked_at() {
+    let _one = one();
+    let k = Kit::new("at-once");
+    // a time-lapse: photos of 1920 x 1080, each decoded to be looked at
+    let d = k.dir.join("tl");
+    std::fs::create_dir_all(&d).unwrap();
+    let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25", "-frames:v", "300", "-start_number", "1", "-threads", "2"]).arg(d.join("tl_%04d.jpg")).status();
+    if !made.is_ok_and(|s| s.success()) {
+        pn_base::skips::missing("ffmpeg");
+        return;
+    }
+    let m = k.ok("media_import", json!({"paths": [d.join("tl_0001.jpg")], "as_sequence": true}))["imported"][0]["id"].as_str().unwrap().to_string();
+    k.ok("timeline", json!({"op": "create", "name": "T", "rate": "25", "size": [320, 180]}));
+    let frames = k.a.project().media.values().find(|x| mid(x.id) == m).unwrap().info.video[0].frames;
+    let c = k.clip(&m, 0, frames);
+    for (at, x) in [(0.0, 0.0), (3.0, 0.0), (3.4, 2000.0), (4.6, 2000.0), (5.0, 0.0)] {
+        k.ok("keyframe", json!({"op": "add", "target": cid(c), "param": "position", "at": at, "value": [x, 0.0]}));
+    }
+    let t = std::time::Instant::now();
+    let o = k.start(c, json!({}));
+    let started = t.elapsed();
+    let path = PathBuf::from(o["jobs"][0]["path"].as_str().unwrap());
+    let x = pending().iter().find(|x| x.path == path).cloned().unwrap();
+    while x.checked.get().is_none() && t.elapsed() < Duration::from_secs(180) {
+        std::thread::sleep(Duration::from_millis(10))
+    }
+    let looked = t.elapsed();
+    assert!(matches!(x.checked.get(), Some(Err(w)) if w.contains("does not fill the frame")), "{:?}", x.checked.get());
+    // (start looked at three of its pictures, the look beside the render at all of them)
+    assert!(started * 4 < looked, "start took {started:?}, the look at all of it {looked:?}");
+    let r = k.ok("render_in_place", json!({"op": "status"}));
+    assert!(r["failed"].to_string().contains("does not fill the frame") && r["done"] == json!([]), "{r}");
 }
 /// What was rendered is put in the place of the clip only as long as it is that; nothing that is refused or rehearsed is lost.
 #[test]

@@ -55,6 +55,10 @@ impl Rig {
         wav("rain.wav", &[0.2; 3]);
         let app = App::new(Engine::with(Document::new(Project::default())));
         app.engine.sound.set_silent();
+        // (the library in memory is that of the test before this one: its folders, that of the sounds of Pounce in its home among them, went with it)
+        for r in &pn_engine::sounds::library().roots {
+            pn_engine::sounds::forget(r).unwrap();
+        }
         app.call(&Ctx::none(), "sound_library", json!({"op": "index", "paths": [dir]})).unwrap();
         let mut r = Rig { s: Session::new(app), b: Browser::default(), h: Headless::new(W, H, 2.0), dir, _home, _one: one };
         r.frames(6);

@@ -329,7 +329,7 @@ impl ReframePath {
         ensure!(src.0 > 0.0 && src.1 > 0.0 && seq.0 > 0.0 && seq.1 > 0.0, "empty picture");
         let s = schemas::clip_video();
         let now = clip.local_time(clip.start);
-        for id in ["rotation", "pitch", "yaw", "anchor", "distort"] {
+        for id in ["rotation", "pitch", "yaw", "anchor", "distort", "distort_edge"] {
             ensure!(
                 !clip.video.animated(id) && clip.video.is_default(id),
                 "the clip's {id} is changed: what it shows is not where its source says; reset it first"
@@ -596,6 +596,45 @@ pub fn standing(p: &Picture, seen: Vec<Interest>) -> Vec<Interest> {
         })
         .collect()
 }
+/// The heads around the faces that the system finds (of what is no face, its box), within the picture: the box of a face is from the brows to the chin, and
+/// hair, ears and the forehead are seen as part of it (a crop that cuts them cuts the face). Of two faces that are close, each head ends half way between them.
+fn heads(seen: &[Interest]) -> Vec<Box2> {
+    let face = |i: usize| seen[i].kind == Kind::Face;
+    let around: Vec<Box2> = seen.iter().map(|x| x.bounds).map(|b| Box2::new(b.x - b.w * 0.2, b.y - b.h * 0.35, b.w * 1.4, b.h * 1.5)).collect();
+    let mut out = around.clone();
+    for i in (0..seen.len()).filter(|i| face(*i)) {
+        for j in (0..seen.len()).filter(|j| *j != i && face(*j) && around[i].intersect(&around[*j]).area() > 0.0) {
+            let (a, b) = (seen[i].bounds, seen[j].bounds);
+            let (ca, cb) = (a.center(), b.center());
+            let h = &mut out[i];
+            // (beside each other, or one above the other)
+            if (cb[0] - ca[0]).abs() >= (cb[1] - ca[1]).abs() {
+                let (l, r) = if cb[0] > ca[0] { (h.x, h.r().min((a.r() + b.x) * 0.5)) } else { (h.x.max((b.r() + a.x) * 0.5), h.r()) };
+                (h.x, h.w) = (l, (r - l).max(0.0))
+            } else {
+                let (t, d) = if cb[1] > ca[1] { (h.y, h.b().min((a.b() + b.y) * 0.5)) } else { (h.y.max((b.b() + a.y) * 0.5), h.b()) };
+                (h.y, h.h) = (t, (d - t).max(0.0))
+            }
+        }
+    }
+    out.iter().zip(seen).map(|(h, x)| if x.kind == Kind::Face { h.intersect(&Box2::FULL) } else { x.bounds }).collect()
+}
+/// A crop (shares of the photo) cuts a face in two: more than a sliver of its head is in it, and less than all of it.
+fn cuts_a_face(seen: &[Interest], r: [f64; 4]) -> bool {
+    let b = Box2::new(r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32);
+    seen.iter().zip(heads(seen)).filter(|(x, _)| x.kind == Kind::Face).any(|(_, h)| (0.02..=0.97).contains(&((h.intersect(&b).area() / h.area().max(1e-9)) as f64)))
+}
+/// A crop that would be all of a photo (`full`), nearer by `size` where something stands out, where that lies best: unless every crop of that size cuts a
+/// face in two that all of it keeps whole, and then it stays all of it. Nothing stands out: all of it.
+pub fn nearer(seen: &[Interest], full: [f64; 4], size: [f64; 2], fits: impl Fn([f64; 4]) -> bool) -> [f64; 4] {
+    if seen.is_empty() {
+        return full;
+    }
+    match composed(seen, size, fits) {
+        Some(r) if cuts_a_face(seen, r) && !cuts_a_face(seen, full) => full,
+        r => r.unwrap_or(full),
+    }
+}
 /// Where a crop of `size` (shares of the photo) lies best on what is in it: no face cut in two, people and what catches the eye inside, the main one on a line
 /// of thirds or in the middle (a face a third from the top), and otherwise near the middle of the photo. `fits`: whether a crop lies on the photo (one that is
 /// turned has less room). None: no place fits.
@@ -607,6 +646,7 @@ pub fn composed(seen: &[Interest], size: [f64; 2], fits: impl Fn([f64; 4]) -> bo
         let k = |i: &Interest| i.weight as f64 * (i.bounds.area() as f64).sqrt() * match i.kind { Kind::Face => 3.0, Kind::Person => 2.0, _ => 1.0 };
         k(a).total_cmp(&k(b))
     });
+    let heads = heads(seen);
     let mut best: Option<(f64, [f64; 4])> = None;
     for j in 0..=ny {
         for i in 0..=nx {
@@ -615,14 +655,18 @@ pub fn composed(seen: &[Interest], size: [f64; 2], fits: impl Fn([f64; 4]) -> bo
                 continue;
             }
             let b = Box2::new(r[0] as f32, r[1] as f32, r[2] as f32, r[3] as f32);
-            let inside = |i: &Interest| (i.bounds.intersect(&b).area() / i.bounds.area().max(1e-9)) as f64;
+            let share = |x: &Box2| (x.intersect(&b).area() / x.area().max(1e-9)) as f64;
+            let inside = |i: &Interest| share(&i.bounds);
             let mut s = 0.0;
-            for x in seen {
+            for (x, head) in seen.iter().zip(&heads) {
                 let (k, q) = (x.weight as f64, inside(x));
                 s += match x.kind {
-                    Kind::Face if q > 0.97 => 3.0 * k,
-                    Kind::Face if q > 0.02 => -6.0 * k,
-                    Kind::Face => -1.5 * k,
+                    // (what is cut of the head: a sliver at the edge less than half of it)
+                    Kind::Face => match share(head) {
+                        h if h > 0.97 => 3.0 * k,
+                        h if h > 0.02 => -1.5 * k - 6.0 * k * (2.0 * h.min(1.0 - h)).min(1.0),
+                        _ => -1.5 * k,
+                    },
                     Kind::Person => 2.0 * k * q - if q > 0.05 && q < 0.6 { k } else { 0.0 },
                     _ => 1.5 * k * q - if q > 0.05 && q < 0.9 { 0.5 * k } else { 0.0 },
                 }
@@ -669,6 +713,23 @@ mod composed_tests {
         assert_eq!(standing(&pic(&|x, y| if (x as f32 - 100.0).hypot(y as f32 - 100.0) < 45.0 { [230, 60, 40] } else { [70, 90, 110] }), vec![disc]).len(), 1);
         let face = Interest { kind: Kind::Face, ..middle };
         assert_eq!(standing(&pic(&|_, _| [128, 128, 128]), vec![face]).len(), 1);
+    }
+    /// Of two faces that touch, a crop that has room for one of them goes between them: the hair of the other is out, not a sliver of it in.
+    #[test]
+    fn between_faces_that_touch() {
+        let seen = [one(Kind::Face, 0.25, 0.2, 0.24, 0.35), one(Kind::Face, 0.47, 0.23, 0.23, 0.34)];
+        let r = composed(&seen, [0.374, 1.0], |_| true).unwrap();
+        assert!((0.475..0.49).contains(&r[0]) || (0.47..0.485).contains(&(r[0] + r[2])), "{r:?}");
+    }
+    /// Faces at both sides of a photo that every crop four fifths as large cuts: it is not come nearer to. Where one fits, it is.
+    #[test]
+    fn nearer_where_no_face_is_cut() {
+        let full = [0.0, 0.0, 1.0, 1.0];
+        let both = [one(Kind::Face, 0.05, 0.3, 0.15, 0.2), one(Kind::Face, 0.8, 0.3, 0.15, 0.2)];
+        assert_eq!(nearer(&both, full, [0.8, 0.8], |_| true), full);
+        let r = nearer(&both[..1], full, [0.8, 0.8], |_| true);
+        assert!((r[2] - 0.8).abs() < 1e-9 && r[0] <= 0.02, "{r:?}");
+        assert_eq!(nearer(&[], full, [0.8, 0.8], |_| true), full);
     }
     /// Of two faces neither is cut in two where both fit; a square of a tall photo keeps the face a third from its top.
     #[test]

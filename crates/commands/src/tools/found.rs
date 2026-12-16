@@ -114,17 +114,20 @@ fn measure(e: &Engine, p: &ProjectRef, until: Option<Instant>) -> Option<(Id, Ve
 /// The same project but for the light that was measured of its clips: the number of a person's edit may arrive while somebody else's edit is made, and is not
 /// a change that this one has to know of (it is measured again in it where it is stale).
 pub(crate) fn same(a: &Project, b: &Project) -> bool {
-    fn bare(p: &Project) -> Project {
+    // (only timelines that are not the same object in both can have other light: what neither has read is the same)
+    let others: Vec<Id> = a.sequences.all_keys().copied().filter(|id| b.sequences.contains_key(id) && !a.sequences.same(id, &b.sequences)).collect();
+    let bare = |p: &Project| {
         // (wherever the next numbers come from)
         let mut p = Project { lane: Default::default(), next_id: 0, ..p.clone() };
         let lit = |t: &TrackRef| t.clips.iter().any(|c| c.fx.iter().any(|e| e.light.is_some()));
-        for s in p.sequences.values_mut().filter(|s| s.video.iter().any(lit)) {
+        for id in &others {
+            let Some(s) = p.sequences.get_mut(id).filter(|s| s.video.iter().any(lit)) else { continue };
             for t in Arc::make_mut(s).video.iter_mut().filter(|t| lit(t)) {
                 Arc::make_mut(t).clips.iter_mut().filter(|c| c.fx.iter().any(|e| e.light.is_some())).for_each(|c| Arc::make_mut(c).fx.iter_mut().for_each(|e| e.light = None))
             }
         }
         p
-    }
+    };
     *a == *b || bare(a) == bare(b)
 }
 pub(crate) fn changed(draft: &Project) -> bool {

@@ -22,6 +22,12 @@ impl Leaves {
     fn dropped(&mut self, what: impl Into<String>, n: usize, at: &str) {
         self.add(Outcome::Dropped, what, n, at)
     }
+    /// A table of a file that is farther from its grade than one can see (color-lut-export): of how many points, and by how much at most.
+    pub(super) fn far(&mut self, n: usize, worst: f64) {
+        // (rounded up: one of 1.04 is not "up to 1.0")
+        let up = (worst * 10.0).ceil() / 10.0;
+        self.add(Outcome::Approximated, format!("a LUT of {n} points is up to {up:.1} ΔE2000 from the grade"), 1, "")
+    }
     /// Into an answer; nothing when all of it was written.
     pub fn tell(self, o: &mut Value) {
         if !self.0.is_empty() {
@@ -131,10 +137,10 @@ pub(super) fn group_goes_on(p: &Project, clips: &[Id]) {
         return;
     }
     let mut seen: Vec<Id> = vec![];
-    for c in clips.iter().filter_map(|id| p.sequences.values().find_map(|s| s.clip(*id))) {
+    for c in clips.iter().filter_map(|id| p.sequences.having_id(*id).find_map(|s| s.clip(*id))) {
         if let Some(g) = of_group(p, c).filter(|_| !seen.contains(&c.group)) {
             seen.push(c.group);
-            let n = clips.iter().filter_map(|id| p.sequences.values().find_map(|s| s.clip(*id))).filter(|k| k.group == c.group).count();
+            let n = clips.iter().filter_map(|id| p.sequences.having_id(*id).find_map(|s| s.clip(*id))).filter(|k| k.group == c.group).count();
             crate::value::warn(format!("clip:{}{}: {g}, and goes on with it", c.id, if n > 1 { format!(" and {} more", n - 1) } else { String::new() }))
         }
     }
@@ -309,6 +315,20 @@ pub(super) fn of_cdl(p: &Project, s: &Sequence, clips: &[&ClipRef]) -> Leaves {
 fn local(id: &str) -> bool {
     matches!(id, "texture" | "clarity" | "dehaze" | "grain" | "mid_detail" | "key_blur" | "qual_clean" | "qual_grow" | "qual_inout" | "qual_clip" | "position" | "zoom" | "rotation" | "pitch" | "yaw" | "flip_h" | "flip_v" | "key_moves" | "matte" | "matte_channel" | "matte_offset") || ["blur", "sharpen", "mist", "nr_"].iter().any(|x| id.starts_with(x))
 }
+/// Switches of a correction that make what they switch go by how bright or how colourful it is around a place (`pn_render`'s `Work::Around`: highlights and
+/// shadows that keep white and black, tones as they are seen, even slices of the colour mixer; the key of a photograph as it is seen, without its grain), and
+/// what they switch: they do so only when one of that is set.
+const AROUND: [(&str, &[&str]); 4] = [
+    ("keep_ends", &["highlights", "shadows"]),
+    ("tone_seen", &["highlights", "shadows"]),
+    ("slice_even", &["slice_red", "slice_skin", "slice_yellow", "slice_green", "slice_cyan", "slice_blue", "slice_magenta", "slice_purple"]),
+    ("qual_seen", &["qual_on"]),
+];
+/// Those of a node that go by what is around a place.
+fn by_around(n: &Node) -> Vec<&'static str> {
+    let set: Vec<&str> = set(n).collect();
+    AROUND.iter().filter(|(x, of)| set.contains(x) && of.iter().any(|o| set.contains(o))).map(|x| x.0).collect()
+}
 fn colour_alone(fx: &str) -> bool {
     schemas::video_fx(fx).is_some_and(|s| s.flags & PIXELWISE != 0 && s.flags & (TEMPORAL | GENERATIVE | ANIMATES) == 0)
 }
@@ -347,6 +367,13 @@ pub(super) fn of_lut(p: &Project, s: &Sequence, c: &Clip) -> (Clip, Leaves) {
                     out.dropped(control(&id) + of, 1, at)
                 }
                 n.params.reset(&id)
+            }
+            // a table of colours knows nothing of what is around a place: what goes by it is written as of the place alone
+            for id in if n.kind == NodeType::Corrector { by_around(n) } else { vec![] } {
+                if on {
+                    out.dropped(format!("{}, which goes by what is around a place{of}", control(id)), 1, at)
+                }
+                n.params.reset(id)
             }
             if on {
                 out.dropped(format!("windows of a grade{of}: the node counts for the whole picture"), n.windows.len(), at);

@@ -9,7 +9,9 @@ const NAMED: usize = 24;
 /// Clips in a group: (timeline, its name, its clips), in the order of the timelines.
 pub(crate) fn users(p: &Project, g: Id) -> Vec<(Id, String, Vec<Id>)> {
     let of = |s: &Sequence| s.video.iter().flat_map(|t| &t.clips).filter(|c| c.group == g).map(|c| c.id).collect::<Vec<_>>();
-    p.sequences.values().map(|s| (s.id, s.name.to_string(), of(s))).filter(|x| !x.2.is_empty()).collect()
+    // (of timelines that are not read, those whose text names the group)
+    let (a, b) = (format!("\"group\": {g},"), format!("\"group\": {g}\n"));
+    p.sequences.having(&[&a, &b]).map(|s| (s.id, s.name.to_string(), of(s))).filter(|x| !x.2.is_empty()).collect()
 }
 pub(crate) fn users_json(u: &[(Id, String, Vec<Id>)]) -> Vec<Value> {
     u.iter().map(|(s, n, c)| json!({"timeline": format!("timeline:{s}"), "name": n, "clips": ids(c)})).collect()
@@ -74,8 +76,8 @@ pub(crate) fn tell(a: &Args, info: &mut Value, before: &Project, after: &Project
     // membership
     let mut moves = Moves::default();
     let mut joined: Vec<(Id, Id, Vec<Id>)> = vec![];
-    let mut all: Option<HashSet<Id>> = None;
-    for s in after.sequences.values() {
+    // (what neither has read is the same in both: `Timelines::changed`)
+    for s in after.sequences.changed(&before.sequences) {
         let was = before.seq(s.id);
         if was.is_some_and(|w| Arc::ptr_eq(w, s)) {
             continue;
@@ -90,7 +92,7 @@ pub(crate) fn tell(a: &Args, info: &mut Value, before: &Project, after: &Project
                     None => moves.0.push(((f, c.group), vec![c.id])),
                 },
                 // one that was moved here (into a compound) is in its group as before
-                None if c.group == 0 || all.get_or_insert_with(|| clips_of(before)).contains(&c.id) => continue,
+                None if c.group == 0 || clip_of(before, c.id) => continue,
                 None => {}
             }
             // what was put into it; of copies, where the timeline had none of this group before
@@ -156,8 +158,7 @@ pub(crate) fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
     if p.comps.is_empty() && p.sequences.keys().all(|s| *s == q) {
         return vec![];
     }
-    let of = |s: &Sequence| s.tracks().flat_map(|t| &t.clips).filter(|c| pn_model::comp::shows_timeline(p, c, q)).map(|c| c.id).collect::<Vec<_>>();
-    p.sequences.values().map(|s| (s.id, s.name.to_string(), of(s))).filter(|x| !x.2.is_empty()).collect()
+    pn_model::comp::showing(p, q)
 }
 /// A timeline without what is neither seen nor heard where it is shown.
 fn shown(s: &Sequence) -> Sequence {
@@ -181,7 +182,7 @@ fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
     let nested = |p: &Project, s: &Sequence| s.tracks().flat_map(|t| &t.clips).flat_map(|c| pn_model::comp::timelines_of(p, c).into_iter().map(|q| (c.id, q))).collect::<Vec<_>>();
     // timeline -> those that show it
     let mut by: HashMap<Id, HashSet<Id>> = HashMap::new();
-    for s in after.sequences.values() {
+    for s in after.sequences.having(&["\"sequence\": ", "\"comp\": "]) {
         nested(after, s).into_iter().for_each(|(_, q)| _ = by.entry(q).or_default().insert(s.id))
     }
     if by.is_empty() {
@@ -228,8 +229,7 @@ fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
         warn(info, Some(format!("{} is shown by {}: they changed as well (shown_in). compound(op=split, timeline=...) gives the clips of a timeline copies of their own", name(*id), places(&all))))
     }
     // clips that came to show what others show
-    let mut made: Option<HashSet<Id>> = None;
-    for s in after.sequences.values() {
+    for s in after.sequences.changed(&before.sequences) {
         let was = before.seq(s.id);
         if was.is_some_and(|w| Arc::ptr_eq(w, s)) {
             continue;
@@ -239,7 +239,7 @@ fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
         for (c, q) in nested(after, s) {
             let there = before.sequences.contains_key(&q) && !old.values().any(|x| *x == q);
             // (one that was moved here shows what it showed)
-            let moved = !old.contains_key(&c) && there && made.get_or_insert_with(|| nested_of(before)).contains(&c);
+            let moved = !old.contains_key(&c) && there && nested_of(before, c);
             if there && !moved {
                 match new.iter_mut().find(|x| x.0 == q) {
                     Some(x) => x.1.push(c),
@@ -275,14 +275,16 @@ impl App {
             return;
         }
         let could = |t: &Track| t.clips.iter().any(|c| c.is_nested() || c.comp != 0 || c.fx.iter().any(|f| f.comp != 0));
-        if self.nests.lock().of(after.sequences.values().flat_map(|s| s.tracks()), could).contains(&true) {
+        if self.nests.lock().of(after.sequences.having(&["\"sequence\": ", "\"comp\": "]).flat_map(|s| s.tracks()), could).contains(&true) {
             tell_nested(info, before, after)
         }
     }
 }
-fn nested_of(p: &Project) -> HashSet<Id> {
-    p.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).filter(|c| !pn_model::comp::timelines_of(p, c).is_empty()).map(|c| c.id).collect()
+/// A clip of this id shows a timeline in `p` (of timelines that are not read, those whose text has the id are read for it).
+fn nested_of(p: &Project, id: Id) -> bool {
+    p.sequences.having_id(id).flat_map(|s| s.tracks()).flat_map(|t| &t.clips).any(|c| c.id == id && !pn_model::comp::timelines_of(p, c).is_empty())
 }
-fn clips_of(p: &Project) -> HashSet<Id> {
-    p.sequences.values().flat_map(|s| &s.video).flat_map(|t| &t.clips).map(|c| c.id).collect()
+/// A clip of this id is on a track of pictures in `p`.
+fn clip_of(p: &Project, id: Id) -> bool {
+    p.sequences.having_id(id).flat_map(|s| &s.video).flat_map(|t| &t.clips).any(|c| c.id == id)
 }

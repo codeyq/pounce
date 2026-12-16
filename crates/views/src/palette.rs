@@ -10,6 +10,7 @@ use crate::session::{Page, Session};
 use crate::win::Pop;
 use pn_base::{Rect, Time, rect};
 use pn_model::{NodeType, ParamDef, ParamSchema, ParamType, schemas};
+use pn_ui::core::value::parse_number;
 use pn_ui::i18n::{Entry, pick, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
@@ -384,8 +385,7 @@ pub fn run_with(s: &mut Session, ui: &mut Ui, id: &str, v: &str) -> Result<(), S
     };
     match id {
         "clip.speed" => {
-            let x: f64 =
-                v.trim_end_matches('%').trim().parse().map_err(|_| trf("pal.bad_value", &[("name", &name), ("range", "1 – 10000 %")]))?;
+            let x = offer::alone(v, "%").ok_or_else(|| trf("pal.bad_value", &[("name", &name), ("range", "1 – 10000 %")]))?;
             let k = if v.ends_with('%') || x.abs() > 10.0 { x / 100.0 } else { x };
             let l = label(s);
             let (own, base): (Vec<pn_base::Id>, _) = (s.target_clips().iter().map(|c| c.id).collect(), s.seq().cloned());
@@ -513,7 +513,8 @@ impl Palette {
         }
         let p = s.f.p.clone();
         let quiet = p.quiet_bins();
-        for q in p.sequences.values().filter(|q| !q.off && !quiet.contains(&q.bin)) {
+        // (at a glance: timelines that are not read stay so)
+        for q in p.sequences.glances().filter(|q| !q.off && !quiet.contains(&q.bin)) {
             let a = format!("timeline:{}", q.id);
             push(
                 &mut v,
@@ -895,7 +896,7 @@ impl Palette {
         }
         if let Some(c) = raw.strip_prefix('=') {
             self.rows.clear();
-            if let Some(v) = pn_ui::core::value::parse_number(c, 0.0, "") {
+            if let Some(v) = parse_number(c, 0.0, "") {
                 self.extra.push(Item {
                     key: "calc".into(),
                     text: format!("= {}", trim_num(v)),
@@ -1327,14 +1328,16 @@ fn set_param(s: &mut Session, ui: &mut Ui, addr: &str, id: &'static str, val: &s
         ParamType::Str | ParamType::Color => json!(v),
         _ => {
             // "+=0.5" and "*=1.2" are relative
+            let number = |x: &str| parse_number(x, 0.0, d.unit);
             let rel = [("+=", "add", 1.0), ("-=", "add", -1.0), ("*=", "mul", 1.0)]
                 .iter()
-                .find_map(|(p, k, m)| v.strip_prefix(p).and_then(|n| n.trim().parse::<f64>().ok()).map(|n| json!({*k: n * m})));
+                .find_map(|(p, k, m)| v.strip_prefix(p).and_then(number).map(|n| json!({*k: n * m})))
+                .or_else(|| v.strip_prefix("/=").and_then(number).filter(|n| *n != 0.0).map(|n| json!({"mul": 1.0 / n})));
             match rel {
                 Some(r) => r,
                 None => {
                     let n: Vec<f64> =
-                        v.split([',', ' ']).filter(|x| !x.is_empty()).map(str::parse).collect::<Result<_, _>>().map_err(|_| bad())?;
+                        v.split([',', ' ']).filter(|x| !x.is_empty()).map(number).collect::<Option<_>>().ok_or_else(bad)?;
                     if n.iter().any(|x| *x < least as f64 || *x > most as f64) {
                         return Err(bad());
                     }

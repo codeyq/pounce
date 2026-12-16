@@ -41,7 +41,9 @@ pub(crate) fn standard_rate(r: FrameRate) -> FrameRate {
     STD.iter().map(|&(n, d)| FrameRate::new(n, d)).min_by(|a, b| (a.fps() - f).abs().total_cmp(&(b.fps() - f).abs())).unwrap()
 }
 pub(crate) fn unused_name(p: &Project, base: &str) -> String {
-    let taken = |n: &str| p.sequences.values().any(|s| sys::same_name(&s.name, n));
+    // (names at a glance: no timeline is read for them)
+    let names: Vec<String> = p.sequences.glances().map(|g| g.name).collect();
+    let taken = |n: &str| names.iter().any(|s| sys::same_name(s, n));
     (1..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap()
 }
 
@@ -175,12 +177,15 @@ pub fn split_nested(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
         // what nobody else shows is theirs already
         let mut own: HashSet<Id> = below.iter().copied().collect();
         loop {
-            let shown: HashSet<Id> = (p.sequences.values())
-                .flat_map(|s| s.tracks().flat_map(|t| &t.clips).filter(|c| !own.contains(&s.id) && !(s.id == seq && given.iter().any(|g| g.id == c.id))).collect::<Vec<_>>())
-                // (compositions show timelines too)
-                .flat_map(|c| crate::comp::timelines_of(p, c))
-                .filter(|q| own.contains(q))
-                .collect();
+            // (compositions show timelines too; what a timeline that is not read shows is seen at a glance, without reading it)
+            let mut shown: HashSet<Id> = HashSet::new();
+            for (k, s) in p.sequences.seen().filter(|(k, _)| !own.contains(k)) {
+                match s {
+                    Ok(s) => shown.extend(s.tracks().flat_map(|t| &t.clips).filter(|c| !(k == seq && given.iter().any(|g| g.id == c.id))).flat_map(|c| crate::comp::timelines_of(p, c))),
+                    Err(l) => shown.extend(l.clips.iter().flat_map(|u| crate::comp::timelines_of_use(p, u))),
+                }
+            }
+            shown.retain(|q| own.contains(q));
             if shown.is_empty() {
                 break;
             }
@@ -200,7 +205,7 @@ pub fn split_nested(p: &mut Project, seq: Id, clips: &[Id], name: &str) -> Resul
         let mut now: HashMap<Id, Id> = HashMap::new();
         for q in &copied {
             let old = p.seq(*q).context("no timeline")?.name.clone();
-            let free = (2..).map(|n| format!("{old} {n}")).find(|n| !p.sequences.values().any(|s| s.name == *n)).unwrap_or_default();
+            let free = (2..).map(|n| format!("{old} {n}")).find(|n| !p.sequences.glances().any(|s| s.name == *n)).unwrap_or_default();
             let n = duplicate_sequence(p, *q, if direct.contains(q) && !name.is_empty() { name } else { &free })?;
             now.insert(*q, n);
         }

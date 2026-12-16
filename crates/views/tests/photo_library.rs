@@ -278,7 +278,7 @@ fn an_effect_is_of_all_that_are_chosen() {
     r.sh.s.app.call(&pn_commands::Ctx::none(), "photo", a).unwrap();
     r.select(&[r.c[0], r.c[5], r.c[11]]);
     r.run("click photo.tabs/photo.detail");
-    r.run("dblclick inspector/photo/clarity/value\nkey cmd+a\ntype 30\nkey enter");
+    r.run("click inspector/photo/clarity/value\nkey cmd+a\ntype 30\nkey enter");
     let p = r.sh.s.app.engine.doc.snapshot();
     let q = p.active().unwrap();
     let of = |i: usize| {

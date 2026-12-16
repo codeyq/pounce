@@ -52,6 +52,8 @@ pub enum Act {
     Text(Id, String),
     Menu,
     Go([f32; 4]),
+    /// The nodes that lie in an underlay, which a double-click opens.
+    Choose(Vec<Id>),
 }
 fn color(ui: &Ui, m: &GraphNote) -> Color {
     LABELS.iter().find(|l| l.id == m.color).map_or(if m.kind == GraphNoteKind::Underlay { ui.theme.line_strong } else { ui.theme.accent }, |l| l.chip(ui.theme))
@@ -101,7 +103,12 @@ pub fn draw(ui: &mut Ui, area: Rect, v: &View, g: &Comp, at: &dyn Fn(Id) -> Vec2
                 ui.draw.text_elided(inner, name, T11, t.text_1, Align::Left, Elide::End);
             }
         }
-        if o.double_clicked && !book {
+        // a double-click opens it: a note what it says, for typing; an underlay what lies in it, chosen. It never names an underlay (G-18): its menu
+        // does
+        if o.double_clicked && m.kind == GraphNoteKind::Underlay {
+            let inside = |p: Vec2| p.x >= m.rect[0] && p.y >= m.rect[1] && p.x <= m.rect[0] + m.rect[2] && p.y <= m.rect[1] + m.rect[3];
+            acts.push(Act::Choose(g.nodes.iter().filter(|n| inside(at(n.id))).map(|n| n.id).collect()));
+        } else if o.double_clicked && !book {
             st.edit = Some((m.id, m.text.clone(), true));
         } else if o.clicked && book {
             acts.push(Act::Go(m.rect));
@@ -191,6 +198,11 @@ pub fn act(ui: &mut Ui, s: &mut Session, comp: &Comp, group: Id, g: &Comp, st: &
             }
             Act::Menu => ui.open_context_menu(mid),
             Act::Go(r) => go = Some(r),
+            Act::Choose(nodes) => {
+                s.sub.set(nodes.iter().map(|n| crate::objects::Obj::CompNode(c, *n)));
+                s.sub.lead = nodes.last().map(|n| crate::objects::Obj::CompNode(c, *n));
+                ui.relayout();
+            }
         }
     }
     if ui.popup_open(mid) {

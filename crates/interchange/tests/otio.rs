@@ -325,7 +325,7 @@ fn cues_drawings_and_the_storyline_survive() {
         id: 7,
         dur: Time::SECOND,
         name: "1".into(),
-        cue: Some(Cue { character: "ANNA".into(), ..Default::default() }),
+        cue: Some(Box::new(Cue { character: "ANNA".into(), ..Default::default() })),
         shapes: vec![Drawing { points: vec![[0.1, 0.2], [0.3, 0.4]], ..Default::default() }],
         ..Default::default()
     };

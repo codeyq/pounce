@@ -229,6 +229,29 @@ pub fn add(s: &mut Suite) {
             render_case(c, &p, &q2, Time::ZERO, &RenderOpts { quality: Quality::High, ..RenderOpts::new(3840, 2160) }, &f, fmt::RGBA16F)
         });
     }
+    // lens correction of a clip: one term, and Edge Distortion beside it; "none" is the same layer without it, which costs what it cost before
+    for (id, about, distort, edge) in [
+        ("none", "no lens correction", 0.0f32, 0.0f32),
+        ("barrel", "lens correction of one term (Lens Distortion 0.3)", 0.3, 0.0),
+        ("edge", "lens correction with Edge Distortion (0.3, -0.2)", 0.3, -0.2),
+    ] {
+        s.add(Weight::Gpu, format!("gpu.uhd.lens.{id}"), format!("uhd: one node, {about}"), move |c| {
+            let sc = schemas::clip_video();
+            if edge != 0.0 && sc.find("distort_edge").is_none() {
+                return Err(skipped("this version has no Edge Distortion"));
+            }
+            let f = camera_frame(3840, 2160, b"x420")?;
+            let (p, q) = scene::layers(3840, 2160, &[LayerSpec { nodes: 1, ..Default::default() }], |_, _, k| {
+                if distort != 0.0 {
+                    k.video.set_f(sc, "distort", distort).expect("distort");
+                }
+                if edge != 0.0 {
+                    k.video.set_f(sc, "distort_edge", edge).expect("distort_edge");
+                }
+            });
+            render_case(c, &p, &q, Time::ZERO, &RenderOpts { quality: Quality::High, ..RenderOpts::new(3840, 2160) }, &f, fmt::RGBA16F)
+        });
+    }
     for (id, about, space, output) in [
         ("sdr_on_pq", "Rec.709 clip on a PQ timeline", "rec709", "pq"),
         ("sdr_on_hlg", "Rec.709 clip on an HLG timeline", "rec709", "hlg"),

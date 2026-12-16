@@ -155,8 +155,15 @@ impl App {
         h.run(script, &mut f).unwrap_or_else(|e| panic!("{field:?}: {e:#}\n{}", h.dump()));
     }
     fn open(&mut self, text: &str) {
-        let p = self.path();
-        self.run(&format!("dblclick {p}\nwait 0.1\nkey cmd+a\ntype {text}"));
+        let (p, how) = (self.path(), self.how());
+        self.run(&format!("{how} {p}\nwait 0.1\nkey cmd+a\ntype {text}"));
+    }
+    /// What opens it for typing: a click on a number (a double-click puts it back, G-31); a time and a text open by a double-click too.
+    fn how(&self) -> &'static str {
+        match self.field {
+            Field::Timecode | Field::Hex => "dblclick",
+            _ => "click",
+        }
     }
     /// What the field says below itself.
     fn note(&self) -> Option<Node> {
@@ -327,8 +334,8 @@ fn a_press_in_the_field_is_the_fields() {
 fn an_unchanged_field_closes_without_a_word() {
     for field in FIELDS {
         let mut a = App::new(field);
-        let p = a.path();
-        a.run(&format!("dblclick {p}\nwait 0.1\ndown 250 250\nup 250 250\nwait 0.1"));
+        let (p, how) = (a.path(), a.how());
+        a.run(&format!("{how} {p}\nwait 0.1\ndown 250 250\nup 250 250\nwait 0.1"));
         assert!(a.log.is_empty() && a.pressed == 1 && a.note().is_none() && a.editing().is_none(), "{field:?}: {:?}", a.log);
     }
 }
@@ -344,8 +351,8 @@ fn what_is_no_number_says_so() {
         ("x", Field::Timecode),
     ] {
         let mut a = App::new(field);
-        let p = a.path();
-        a.run(&format!("dblclick {p}\nwait 0.1\nkey cmd+a"));
+        let (p, how) = (a.path(), a.how());
+        a.run(&format!("{how} {p}\nwait 0.1\nkey cmd+a"));
         if text.is_empty() {
             a.run("key backspace\nkey enter");
             // nothing is no time, and no reason to keep the field open
@@ -363,7 +370,7 @@ fn a_formula_is_handed_on() {
     for text in ["=abc", "=time*2", "=@clip:1.opacity"] {
         let mut a = App::new(Field::Float);
         let p = a.path();
-        a.run(&format!("dblclick {p}\nwait 0.1\nkey cmd+a\ntype {text}\nkey enter\nwait 0.3"));
+        a.run(&format!("click {p}\nwait 0.1\nkey cmd+a\ntype {text}\nkey enter\nwait 0.3"));
         assert!(a.editing().is_none() && a.note().is_none(), "{text}: {:?}", a.note());
         assert_eq!(a.v[0], 2.0, "{text}");
     }
@@ -421,7 +428,7 @@ fn a_full_text_says_so() {
     assert_eq!(s, "0123456789012345678");
     pn_ui::text::edit::set_text_limits(usize::MAX, usize::MAX);
 }
-/// Every component opens by its own double-click, also where two have the same short name (a Chinese range with a soft end on both sides).
+/// Every component opens by its own click, also where two have the same short name (a Chinese range with a soft end on both sides).
 #[test]
 fn components_with_the_same_name() {
     for (path, want) in
@@ -437,7 +444,7 @@ fn components_with_the_same_name() {
                 }
             }
         };
-        h.run(&format!("wait 0.1\ndblclick {path}\nwait 0.1\nkey cmd+a\ntype 7\nkey enter\nwait 0.1"), &mut f).unwrap();
+        h.run(&format!("wait 0.1\nclick {path}\nwait 0.1\nkey cmd+a\ntype 7\nkey enter\nwait 0.1"), &mut f).unwrap();
         drop(f);
         assert_eq!(v, want, "{path}");
     }

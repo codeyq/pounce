@@ -2,6 +2,8 @@
 //! the hardware encoder (formats_movies.rs renders them when it may be used): here a file that another program made in software as the table says is taken
 //! by `qc op=verify` for what the preset asks for, and one that departs from it is not, in the point in which it departs.
 mod films;
+#[path = "common/waits.rs"]
+mod waits;
 mod preset_table;
 use films::{Dir, ffmpeg, there};
 use pn_commands::{App, Ctx};
@@ -52,13 +54,9 @@ impl Kit {
     fn render(&self, id: &str, ext: &str) -> (Value, PathBuf) {
         let f = self.d.0.join(format!("{id}.{ext}"));
         let o = self.run("render", json!({"op": "add", "path": f, "preset": id}));
-        loop {
-            let r = self.run("job", json!({"op": "wait", "job": o["job"], "timeout": 25}));
-            if !matches!(r["state"].as_str(), Some("queued" | "running")) {
-                assert_eq!(r["state"], "done", "{id}: {r}");
-                return (o["job"].clone(), f);
-            }
-        }
+        let r = waits::over(&self.app, &o["job"]);
+        assert_eq!(r["state"], "done", "{id}: {r}");
+        (o["job"].clone(), f)
     }
 }
 /// One stream of a file, as ffprobe reads it.
@@ -256,7 +254,7 @@ fn picture_presets() {
         let dir = k.d.0.join(id);
         std::fs::create_dir_all(&dir).unwrap();
         let o = k.run("render", json!({"op": "add", "path": dir.join(format!("f.{ext}")), "preset": id}));
-        let r = k.run("job", json!({"op": "wait", "job": o["job"], "timeout": 25}));
+        let r = waits::over(&k.app, &o["job"]);
         assert_eq!(r["state"], "done", "{id}: {r}");
         let mut v: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.path()).collect();
         v.sort();

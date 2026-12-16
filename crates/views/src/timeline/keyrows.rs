@@ -663,6 +663,10 @@ impl KeyRows {
             self.changed(ui);
         }
     }
+    /// The height that the person gave the rows of a track; None: as high as they come.
+    pub fn own_height_of(&self, track: Id) -> Option<f32> {
+        self.open.heights.get(&track).copied()
+    }
     /// Rows as high as they come.
     pub fn own_height(&mut self, ui: &mut Ui, track: Id) {
         if self.open.heights.remove(&track).is_some() {

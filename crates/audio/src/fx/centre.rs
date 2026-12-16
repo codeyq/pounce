@@ -76,19 +76,19 @@ impl CentreFx {
             let like = 2.0 * self.lr[k] / (self.ll[k] + self.rr[k] + 1e-20);
             let w = ((like - SOME) / (ALL - SOME)).clamp(0.0, 1.0);
             let w = w * w * (3.0 - 2.0 * w);
-            // above the crossover, over half an octave
+            // above the crossover, over half an octave; below it nothing changes, whether the middle goes or stays alone
             let up = (((k as f32 * hz).max(1e-3) / bass).log2() * 2.0 + 0.5).clamp(0.0, 1.0);
-            let g = w * up;
-            let (cr, ci) = (0.5 * g * (lr + rr), 0.5 * g * (li + ri));
+            let (cr, ci) = (0.5 * w * (lr + rr), 0.5 * w * (li + ri));
+            let a = amount * up;
             if keep {
                 for c in 0..CH {
-                    self.re[c][k] += amount * (cr - self.re[c][k]);
-                    self.im[c][k] += amount * (ci - self.im[c][k]);
+                    self.re[c][k] += a * (cr - self.re[c][k]);
+                    self.im[c][k] += a * (ci - self.im[c][k]);
                 }
             } else {
                 for c in 0..CH {
-                    self.re[c][k] -= amount * cr;
-                    self.im[c][k] -= amount * ci;
+                    self.re[c][k] -= a * cr;
+                    self.im[c][k] -= a * ci;
                 }
             }
         }

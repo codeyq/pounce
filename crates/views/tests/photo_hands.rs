@@ -4,7 +4,7 @@ use pn_commands::{App, Ctx, id_of};
 use pn_engine::Engine;
 use pn_model::*;
 use pn_ui::i18n::{Lang, set_thread_lang};
-use pn_ui::prelude::{Flags, Headless, Ui};
+use pn_ui::prelude::{Flags, Headless, Role, Ui};
 use pn_views::{Obj, Page, Shell};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -617,7 +617,11 @@ fn a_mask_has_a_name_and_a_menu() {
     r.run("key enter");
     r.run("key cmd+a\ntype Other\nkey escape");
     assert_eq!(r.node(n).unwrap().label, "Dark top");
+    // a double-click opens it, as a press does, and never names it (G-18); Return does
     r.run(&format!("dblclick {chip}"));
+    assert!(!r.h.ui.is_editing(r.h.focus()), "a double-click names no mask:\n{}", r.h.dump());
+    assert!(r.sh.s.sub.iter().any(|o| matches!(o, Obj::Node(_, k) if *k == n)), "it is open: {:?}", r.sh.s.sub.to_vec());
+    r.run("key enter");
     r.run("key cmd+a\ntype Horizon\nkey enter");
     assert_eq!(r.node(n).unwrap().label, "Horizon");
     r.run("key cmd+z");
@@ -651,7 +655,7 @@ fn a_mask_has_a_name_and_a_menu() {
     let a = json!({"op": "mask", "mask": format!("node:{}/{m}", r.c[0]), "name": "Point colour"});
     assert!(r.sh.s.app.call(&Ctx::none(), "photo", a).is_err());
 }
-/// An album is chosen by a press, and the keys are its: Enter, a double press and its menu name it and never the photo that is seen, ⌫ deletes neither it nor a photo. The photo in the
+/// An album is chosen by a press, and the keys are its: Enter and its menu name it and never the photo that is seen, a double press opens it and never names it, ⌫ deletes neither it nor a photo. The photo in the
 /// viewer stays what the sliders change, and what has no meaning for an album means the photo.
 #[test]
 fn an_album_is_named() {
@@ -694,7 +698,8 @@ fn an_album_is_named() {
     r.run(&format!("click {row}"));
     r.run("key right");
     assert!(r.sh.s.subjects() == [Obj::Clip(r.c[1])], "an arrow goes to the photo: {:?}", r.sh.s.subjects());
-    r.run(&format!("dblclick {row}"));
+    r.run(&format!("click {row}"));
+    r.run("key enter");
     r.run("key cmd+a\ntype Rome\nkey enter");
     assert_eq!(name(&r), "Rome");
     r.run(&format!("rclick {row}"));
@@ -717,6 +722,55 @@ fn an_album_is_named() {
     r.run("key cmd+a\ntype Tower\nkey enter");
     let p = r.sh.s.app.project();
     assert!(name(&r) == "Rome" && (r.clip(1).name.contains("Tower") || p.media[&r.clip(1).media].name.contains("Tower")), "{}", r.clip(1).name);
+    // a double-click on another album opens it, its photos, as a bin or a timeline is opened, and never names it (G-18)
+    r.call("photo", json!({"op": "album", "name": "Other", "ids": [format!("media:{}", r.clip(3).media)]}));
+    r.settle();
+    let other = r.h.tree().nodes.iter().find(|n| n.path.contains("albums/") && n.label == "Other").unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
+    r.run(&format!("dblclick {other}"));
+    let fields: Vec<String> = r.h.tree().nodes.iter().filter(|n| n.path.contains("albums/") && matches!(n.role, Role::Field | Role::TextArea)).map(|n| n.path.clone()).collect();
+    let typing = r.h.ui.is_editing(r.h.focus());
+    if typing {
+        r.run("key escape");
+    }
+    assert!(fields.is_empty() && !typing, "a double-click names no album: {fields:?}");
+    assert_eq!((name(&r), r.photos()), ("Other".to_string(), 1), "it is open, its photos are seen");
+    assert!(r.sh.s.app.project().sequences.values().any(|q| q.name == "Rome"), "the other keeps its name");
+}
+/// A double-click on a bin of albums or on a smart album opens it, as a press does, and never names it (G-18): a bin shows or hides its albums (as
+/// its disclosure does), a smart album shows the photos it finds. Return and the menu name them.
+#[test]
+fn a_bin_of_albums_and_a_smart_album_are_opened_and_not_named_by_a_double_click() {
+    let mut r = Rig::new("bins");
+    let q = r.sh.s.seq().unwrap().id;
+    let o = r.call("media_set", json!({"op": "bin_create", "name": "Trips"}));
+    let b = o["bin"].as_u64().or_else(|| id_of(&o["bin"])).unwrap();
+    r.call("media_set", json!({"op": "bin_move", "ids": [format!("timeline:{q}")], "bin": format!("bin:{b}")}));
+    r.call("media_set", json!({"op": "bin_create", "name": "Stills", "query": "kind:still"}));
+    r.settle();
+    r.run("click browser/tabs/albums");
+    let row = |r: &Rig, label: &str| r.h.tree().nodes.iter().find(|n| n.path.contains("albums/") && n.path.ends_with("/row") && n.label == label).map(|n| n.path.clone()).unwrap_or_else(|| panic!("no {label}:\n{}", r.h.dump()));
+    let fields = |r: &Rig| r.h.tree().nodes.iter().filter(|n| n.path.contains("albums/") && matches!(n.role, Role::Field | Role::TextArea)).map(|n| n.path.clone()).collect::<Vec<_>>();
+    let shown = |r: &Rig| r.h.tree().nodes.iter().any(|n| n.path.contains("albums/") && n.path.ends_with("/row") && n.label == "Real");
+    assert!(shown(&r), "{}", r.h.dump());
+    let bin = row(&r, "Trips");
+    r.run(&format!("dblclick {bin}"));
+    let (named, typing) = (fields(&r), r.h.ui.is_editing(r.h.focus()));
+    if typing {
+        r.run("key escape");
+    }
+    assert!(named.is_empty() && !typing, "a double-click names no bin: {named:?}");
+    assert!(!shown(&r), "a double-click opens and closes it as its disclosure does: its albums are hidden");
+    r.run(&format!("dblclick {bin}"));
+    assert!(shown(&r), "and shown again");
+    let smart = row(&r, "Stills");
+    r.run(&format!("dblclick {smart}"));
+    let (named, typing) = (fields(&r), r.h.ui.is_editing(r.h.focus()));
+    if typing {
+        r.run("key escape");
+    }
+    assert!(named.is_empty() && !typing, "a double-click names no smart album: {named:?}");
+    let p = r.sh.s.app.project();
+    assert!(["Trips", "Stills"].iter().all(|n| p.bins.iter().any(|x| x.name == *n)), "their names stay");
 }
 impl Rig {
     /// The middle of what is at a path that ends so.
@@ -774,7 +828,7 @@ fn a_range_of_light_is_pulled() {
     }
     assert!(pn_views::photo_brush::film(&mut r.h.ui, &r.sh.s).is_none(), "and no longer");
     // typed
-    r.run("dblclick inspector/parts/qual_lum/a");
+    r.run("click inspector/parts/qual_lum/a");
     r.run("key cmd+a\ntype 25\nkey enter");
     assert_eq!(lum(&r)[0], 0.25);
     // (its numbers are whole ones from 0 to 100, each with its name, in the order in which the handles stand)
@@ -966,7 +1020,8 @@ fn a_size_of_ones_own() {
     let mut r = Rig::new("size");
     let long = |r: &Rig| r.h.ui.persist.get("photo.out").and_then(|t| serde_json::from_str::<Value>(t).ok()).map(|v| v["values"]["within"]["long"].clone()).unwrap_or_default();
     r.run("click shots/tools/export");
-    for (typed, want) in [("1500", json!(1500)), ("2048", json!(2048)), ("", Value::Null), ("99999", json!(16384))] {
+    // (nothing: as it is; a sum is worked out; what is out of the range is refused with it and changes nothing, mend 74)
+    for (typed, want) in [("1500", json!(1500)), ("2048", json!(2048)), ("", Value::Null), ("1500*2", json!(3000)), ("99999", json!(3000))] {
         let f = r.h.tree().nodes.iter().find(|n| n.path.ends_with("within-px")).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
         r.run(&format!("click {f}"));
         r.run("key cmd+a\nkey backspace");
@@ -976,6 +1031,7 @@ fn a_size_of_ones_own() {
         r.run("key enter");
         assert_eq!(long(&r), want, "{typed}");
     }
+    assert!(r.h.dump().contains("16 – 16384"), "what is out of the range is refused without it:\n{}", r.h.dump());
 }
 /// What is saved as a look is all that is seen of a photo, also what its group does.
 #[test]
@@ -1103,7 +1159,7 @@ fn history_says_photo_and_value() {
     let l = last(&r);
     assert!(l.starts_with("Contrast +") && l.ends_with(" · DSC_0710.png"), "{l}");
     // typed
-    r.run("dblclick inspector/photo/contrast/value");
+    r.run("click inspector/photo/contrast/value");
     r.run("key cmd+a\ntype 12\nkey enter");
     assert_eq!(last(&r), "Contrast +12 · DSC_0710.png");
     let m = r.mask(json!({"part": "radial", "points": [[0.3, 0.3], [0.5, 0.5]]}));
@@ -1155,7 +1211,7 @@ fn the_wheel_has_hue_saturation_luminance() {
     let bare: Vec<String> = r.h.tree().nodes.iter().filter(|x| x.path.contains("log_shadow/") && ["Y", "R", "G", "B"].iter().any(|c| x.path.ends_with(&format!("/{c}")))).map(|x| x.path.clone()).collect();
     assert!(bare.is_empty(), "{bare:?}");
     let mut set = |r: &mut Rig, k: &str, v: &str| {
-        r.run(&format!("dblclick grading_{k}/value"));
+        r.run(&format!("click grading_{k}/value"));
         r.run(&format!("key cmd+a\ntype {v}\nkey enter"));
     };
     // (a hue of no colour is kept until there is some of it)

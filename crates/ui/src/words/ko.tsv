@@ -117,6 +117,7 @@ A 3D table has the same size in all three directions	3D 테이블은 세 방향�
 A CDL with a 0 cannot be turned round	0이 포함된 CDL은 반전할 수 없습니다
 A Cineon picture of {0} x {1} is out of range	{0} x {1} Cineon 이미지는 범위를 벗어납니다
 A collage takes 30 photos at most	콜라주에는 사진을 30장까지 넣을 수 있습니다
+A cross that the arrow keys move does what the pointer does: Space holds, Return clicks, Esc ends.	화살표 키로 움직이는 십자가 포인터처럼 동작합니다. 스페이스로 누른 채, Return으로 클릭, Esc로 끝냅니다.
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	DCP로 정해집니다: 해당 영상의 X'Y'Z' JPEG 2000, 전체 범위
 A DPX picture of {0} x {1} is out of range	{0} x {1} DPX 이미지는 범위를 벗어납니다
 A LUT is missing: what is made of it would be without	LUT가 없습니다: 결과물에 그 LUT가 빠지게 됩니다
@@ -1570,6 +1571,7 @@ Comments	코멘트
 Comments and review	코멘트 및 검토
 Comments to markers	코멘트를 마커로
 Comp	합성
+Comp page	합성 페이지
 Compact	간결하게
 Compare	비교
 Compare frames	프레임 비교
@@ -1584,7 +1586,6 @@ Compiling its kernels took more than {0} MB of memory and was ended	커널 컴�
 Compiling…	컴파일 중…
 Compose	자동 구도
 Compose is on or off	자동 구도는 켜기 또는 끄기입니다
-Compose page	합성 페이지
 Compose places a crop of a shape: choose the shape too	자동 구도는 비율의 자르기를 배치합니다: 비율도 고르세요
 Composite	합성 모드
 Composition	컴포지션
@@ -2011,7 +2012,8 @@ Drag the line to move band {n}: all six are in use	선을 드래그하여 밴드
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	선을 드래그하면 포인트가 생깁니다 · ⌥-클릭하면 포인터 위치에 포인트를 설정합니다
 Drag the line to pull band {n} out of it, ⌥-click sets it	선을 드래그하여 밴드 {n}을(를) 끌어내고, ⌥-클릭으로 설정합니다
 Drag to a parameter to follow it	파라미터로 드래그하여 따라가게 하기
-Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	드래그 · ⇧ 정밀 · ⌘ 단계 · ⌥ 복사본 · 이중 클릭하여 입력
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to reset	드래그 · ⇧ 정밀 · ⌘ 단계 · ⌥ 복사본 · 이중 클릭하여 재설정
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · click to type · double-click to reset	드래그 · ⇧ 정밀 · ⌘ 단계 · ⌥ 복사본 · 클릭하여 입력 · 이중 클릭하여 재설정
 Drag to move the edit · ⇧ careful	드래그하여 편집점 이동 · ⇧ 정밀
 Drag to trim · hold T: what follows moves along · ⇧ careful	드래그하여 트림 · T 누른 채: 뒤따르는 것도 함께 이동 · ⇧ 정밀
 Drag: draw · Esc: leave	드래그: 그리기 · Esc: 나가기
@@ -2065,6 +2067,7 @@ EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
 Electronic music	전자 음악
+Esc always goes one level up: it cannot be a control	Esc는 항상 한 단계 위로 돌아가므로 컨트롤로 쓸 수 없습니다
 EXR sequence (ACEScg)	EXR 시퀀스(ACEScg)
 EXR with alpha (ACEScg)	EXR, 알파 포함(ACEScg)
 Earlier by 1 ms	1 ms 앞당기기
@@ -2193,6 +2196,7 @@ Exponential	지수
 E♭	E♭
 Fastest is between 100 and {1} %	최대 속도는 100~{1}%입니다
 Fifth above	5도 위
+Fifth below	5도 아래
 Film Base	필름 베이스
 Film from text	글로 영상 만들기
 Film from text…	글로 영상 만들기…
@@ -2223,10 +2227,12 @@ ID photo…	증명사진…
 Import recordings or photos first	먼저 영상이나 사진을 가져오세요
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	화면 녹화에서 입력하거나 클릭하거나 여는 곳으로 화면이 다가갔다가 다시 멀어집니다.
 Instant film	즉석 사진
+instead of {name}	{name} 대신
 Interval	음정
 Introduction	소개
 Introduction made. Change the words	소개를 만들었습니다. 문구를 바꾸세요
 Keep alone	이것만 남기기
+Key {key}	키 {key}
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	화면 아래쪽에 재생 위치와 챕터 이름을 보여 주는 막대를 놓습니다.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	소리에 맞춰 움직이는 막대를 화면 위에 올립니다. 선택한 클립의 소리 또는 영화 전체의 소리입니다. 스펙트럼을 선택했으면 소리를 다시 듣습니다.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	길이는 3초에서 600초이며, 최장은 최단보다 길어야 합니다
@@ -2281,8 +2287,10 @@ Passport of China, 33 × 48 mm	중국 여권, 33 × 48mm
 Piano	피아노
 Piano music	피아노 음악
 Pitch Correction	피치 보정
-Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	사진 내용에 맞게 자르기를 배치합니다: 얼굴을 자르지 않고 주인공을 삼분할선에 둡니다
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds or in the middle	사진 내용에 맞게 자르기를 배치합니다: 얼굴을 자르지 않고 주인공을 삼분할선이나 가운데에 둡니다
 Plays the clip, runs it back at the same speed, and plays it again.	클립을 재생하고 같은 속도로 되돌린 뒤 다시 재생합니다.
+Pointer by keys	키보드 포인터
+Pointer by keys · arrows move it · Space holds · Return clicks (⌘ ⌥ ⇧ as with a pointer) · {menu} menu · Esc ends · typing keeps its keys	키보드 포인터 · 화살표로 이동 · 스페이스로 누른 채 · Return으로 클릭(⌘ ⌥ ⇧는 포인터와 같음) · {menu}로 메뉴 · Esc로 끝 · 입력 중에는 키가 입력란의 것
 Pulse to the beat	비트에 맞춰 확대
 Punch in	한 컷씩 번갈아 확대
 Put here	여기에 놓기
@@ -4296,8 +4304,10 @@ Nothing is downloaded: a network comes as a file	아무것도 다운로드하지
 Pounce's own stands in for it	Pounce의 것이 대신합니다
 {0} here, {1} there	여기 {0}, 상대 {1}
 {0} is no aspect	{0}은(는) 비율이 아닙니다
+{0} is no key	{0}은(는) 키가 아닙니다
 {0} is no plug-in: a folder with {1}, a .metal file or a DCTL file	{0}은(는) 플러그인이 아닙니다: {1}이(가) 있는 폴더, .metal 파일 또는 DCTL 파일이어야 합니다
 {0} is not a value of the flight	{0}은(는) 비행 값이 아닙니다
+{0} is the shortcut of {1}: only you can put something else on it	{0}은(는) {1}의 단축키입니다. 다른 기능은 사용자만 지정할 수 있습니다
 {0} of a correction has to be three numbers	보정의 {0}은(는) 숫자 세 개여야 합니다
 {0} s ({1} frames)	{0}초({1}프레임)
 {1} to {2} is not in the timeline	{1}부터 {2}까지는 타임라인에 없습니다
@@ -5581,6 +5591,7 @@ Queue	대기열
 Queue panel	대기열 패널
 Queued	대기 중
 Quick	빠르게
+Quick	快剪	빠른 편집
 Quick render	빠른 렌더
 Quick render as	빠른 렌더 형식
 Quick strip	빠른 조정 바
@@ -5672,6 +5683,7 @@ Record screen and camera	화면 및 카메라 녹화
 Record voice	음성 녹음
 Recorded	촬영 일시
 Recorded motion	녹화된 모션
+Perforations of the film	필름의 퍼포레이션
 Recorded: {n} files in Recordings	녹화함: Recordings에 파일 {n}개
 Recording	원본
 Recording format	녹화 포맷
@@ -8883,6 +8895,7 @@ Waits: playing	대기: 재생 중
 Waits: recording	대기: 녹화 중
 Waits: rendering	대기: 렌더 중
 Waits: the Mac is hot	대기: Mac 과열
+Waits: the Mac sleeps	대기: Mac 잠자기 중
 Wand	마술봉 마스크
 Warm	따뜻함
 Warm print	따뜻한 프린트
@@ -9391,7 +9404,7 @@ drag moves, double-click edits, ⌥ copies	드래그로 이동, 이중 클릭으
 drag moves, ⌥ copies, double-click opens	드래그로 이동, ⌥로 복사, 이중 클릭으로 열기
 drag moves, ⌥ copies, double-click types	드래그로 이동, ⌥로 복사, 이중 클릭으로 입력
 drag sets the length	드래그로 길이 설정
-drag sets the length, double-click types, R resets	드래그로 길이 설정, 이중 클릭으로 입력, R로 재설정
+drag sets the length, double-click or R puts it back	드래그로 길이 설정, 이중 클릭 또는 R로 복원
 drag shows other media at the same place	드래그로 같은 위치에 다른 미디어 표시
 drag the line to pull a keyframe out of it, ⌥-click sets one	선을 드래그하면 키프레임이 생기고, ⌥-클릭하면 키프레임을 설정합니다
 drag trims and moves what follows	드래그로 트림하고 뒤따르는 항목 이동
@@ -9531,6 +9544,7 @@ it cannot be read	읽을 수 없습니다
 it carried {0} colour spaces, {1} of them are kept	색 공간 {0}개가 포함되어 있었으며, 그중 {1}개를 유지합니다
 it does not say how it takes motion	움직임 정보를 받는 방식을 알려 주지 않습니다
 it does not take these pictures	이 이미지들을 받지 않습니다
+macOS gave a broken picture twice ({0} pixels)	macOS에서 손상된 이미지가 두 번 전달되었습니다({0}픽셀)
 it does not take this motion	이 움직임 정보를 받지 않습니다
 it does not take this picture	이 이미지를 받지 않습니다
 it exists already	이미 존재함
@@ -10899,6 +10913,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is still being read; try again in a moment	아직 {name}을(를) 읽는 중이므로 잠시 후 다시 시도하세요
 {name} is under the film. Choose it again for another piece	{name}을(를) 넣었습니다. 다시 선택하면 다른 곡이 됩니다
 {name} is watched: what is written into it is imported when it is whole	{name}을(를) 감시 중입니다: 쓰기가 완료된 파일을 가져옵니다
+{name} keeps the key	이 키는 {name}에 그대로 있습니다
 {name} knows Pounce; restart it	{name}에서 Pounce를 사용할 수 있습니다. 다시 시작하세요
 {name} only follows the playhead · press it first	{name}은(는) 재생헤드만 따라갑니다 · 먼저 누르세요
 {name} ran	{name} 실행됨
@@ -11112,6 +11127,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {what} was not done	{what}을(를) 실행하지 못했습니다
 {what} · to {to}	{what} · 기준: {to}
 {what} · {n} clips	{what} · 클립 {n}개
+{what}, a key of the profile {profile}	{what}, 프로파일 {profile}의 키
 {what}: nothing to do here	{what}: 여기서 할 작업이 없습니다
 {what}: off	{what}: 끔
 {what}: on	{what}: 켬
@@ -12796,9 +12812,11 @@ Drag the {name} here	{name} 여기로 드래그
 circle	원을
 rectangle	사각형을
 Shortcut	단축키
-Hold the number and drag sideways, or double-click it and type	숫자를 누른 채 좌우로 드래그하거나 더블 클릭해 입력
+Hold the number and drag sideways, or click it and type	숫자를 누른 채 좌우로 드래그하거나 클릭해 입력
 Hold the slider and drag	슬라이더를 누른 채 드래그
 Hold the fader and drag	페이더를 누른 채 드래그
+Hold the slider and drag, or click the number beside it and type	슬라이더를 누른 채 드래그하거나 옆의 숫자를 클릭해 입력
+Hold the fader and drag, or click the number beside it and type	페이더를 누른 채 드래그하거나 옆의 숫자를 클릭해 입력
 A mask: {name}	마스크 추가: {name}
 A mask for “{what}”: {name}	“{what}”에 마스크 추가: {name}
 Hold B to see it as it was before	B를 누르는 동안 원래 화면 보기
@@ -13373,14 +13391,14 @@ Drag the handle at the left to the dashed line	왼쪽 점을 점선까지 드래
 Drag the handle at the top to the dashed line	위쪽 점을 점선까지 드래그
 Drag the handle at the corner to that of the dashed line	오른쪽 아래 모서리 점을 점선 모서리까지 드래그
 Press Return when it fits	맞으면 Return을 누르세요
-Drag the dial below the wheel sideways, or double-click the first number below it and type	휠 아래 다이얼을 좌우로 드래그하거나 아래 첫 번째 숫자를 더블 클릭해 입력하세요
+Drag the dial below the wheel sideways, or click the first number below it and type	휠 아래 다이얼을 좌우로 드래그하거나 아래 첫 번째 숫자를 클릭해 입력하세요
 Type this:	다음 글자를 입력하세요:
 Click the effect {name}	효과 ‘{name}’ 클릭
 Hold ⌘ and click {n} more transitions	⌘를 누른 채 다른 전환 {n}개도 클릭
 Click on the line to make a point, then drag it into the ring: {points}	선을 클릭해 점을 만들고 원 안으로 드래그하세요: {points}
 Take hold of it at its name, and let go in the lower part of the track	이름 부분을 잡고 트랙 아래쪽에서 놓으세요
 Take hold of it exactly where the two clips meet, at the height of their names	이름이 있는 높이에서 두 클립이 맞닿은 지점을 잡으세요
-Hold the dot in the middle and drag, or double-click the numbers below and type	가운데 점을 누른 채 드래그하거나 아래 숫자를 더블 클릭해 입력하세요
+Hold the dot in the middle and drag, or click the numbers below and type	가운데 점을 누른 채 드래그하거나 아래 숫자를 클릭해 입력하세요
 Picture and sound go apart: each can be chosen by itself	영상과 소리가 분리되어 따로 선택할 수 있습니다
 With nothing chosen it works on all tracks	아무것도 선택하지 않으면 모든 트랙에 적용됩니다
 It need not be exact	정확하지 않아도 됩니다
@@ -13393,7 +13411,7 @@ Hold the button of the mouse down all the way	마우스 버튼을 누른 채 화
 An effect for the whole track	트랙 전체에 효과를 줍니다
 Press Return when it is written	다 쓰면 Return을 누르세요
 Hold ⌘ and click {n} more photos	⌘를 누른 채 다른 사진 {n}장도 클릭
-Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	휠 아래 숫자를 더블 클릭해 입력하세요. 왼쪽부터 전체, 빨강, 초록, 파랑입니다
+Click the numbers below the wheel and type; from the left: overall, red, green, blue	휠 아래 숫자를 클릭해 입력하세요. 왼쪽부터 전체, 빨강, 초록, 파랑입니다
 What comes next changes only this colour of the photo	다음 작업은 사진에서 이 색만 바꿉니다
 Capture cards	캡처 카드
 This is not what the project says it is: it stays where it is	프로젝트에 적힌 내용과 다르므로 원래 위치에 둡니다
@@ -13499,6 +13517,7 @@ Install the panel {name}?	패널 {name}을(를) 설치하시겠습니까?
 Install	설치
 Somebody else has made it. In Pounce it can: {what}.	다른 사람이 만든 패널입니다. Pounce에서 할 수 있는 일: {what}.
 The installed one cannot: {what}.	설치된 패널이 할 수 없는 일: {what}.
+The installed one cannot call: {tools}.	설치된 패널이 호출할 수 없는 명령: {tools}.
 Commands: {tools}	명령: {tools}
 see the project	프로젝트 보기
 change the project	프로젝트 변경
@@ -13966,4 +13985,101 @@ No map: {why}	지도 없음: {why}
 Map: Apple	지도: Apple
 On the map	지도에 놓기
 Choose photos first	먼저 사진을 선택하세요
+Camera clock	카메라 시계
+As the photos say	사진에 적힌 대로
+As the photos say: {zone}	사진에 적힌 대로: {zone}
 Only for photos: the map of an album	사진 전용: 앨범의 지도
+Book	포토북
+Stabilise film by its perforations	퍼포레이션으로 필름 안정화
+Film held by its holes has no rolling shutter	퍼포레이션으로 고정한 필름에는 롤링 셔터가 없습니다
+No perforations were found: the scan has to show the holes along the edge of the film (overscan)	퍼포레이션을 찾지 못했습니다: 스캔에 필름 가장자리의 구멍이 보여야 합니다(오버스캔)
+No optical sound track was found beside the perforations	퍼포레이션 옆에서 광학 사운드트랙을 찾지 못했습니다
+The pictures of the scan are not all the same size	스캔 이미지의 크기가 서로 다릅니다
+The sound track lies outside the picture	사운드트랙이 이미지 밖에 있습니다
+The sound track is an even grey: it has no sound, or it is elsewhere	사운드트랙이 균일한 회색입니다: 소리가 없거나 다른 곳에 있습니다
+Apple Maps on the photo map	사진 지도에 Apple 지도 사용
+Lines only: Apple Maps is switched on in Settings, Connections	선만 표시: Apple 지도는 설정 › 연결에서 켭니다
+With Apple Maps on the photo map switched on, the Map of an album asks Apple for the part of the world that is seen, and so tells Apple roughly where those photos were taken.	'사진 지도에 Apple 지도 사용'을 켜면 앨범의 지도가 보이는 영역을 Apple에 요청하므로, 사진을 찍은 대략적인 위치가 Apple에 전달됩니다.
+Sound of the film	필름의 소리
+{key}, {p} % sure: set on {n} pitch corrections and harmonies	{key} (확신도 {p}%): 피치 보정과 하모니 {n}개에 설정함
+{key}, {p} % sure: there is no pitch correction or harmony to set it on	{key} (확신도 {p}%): 설정할 피치 보정이나 하모니가 없음
+{0} has no sound: choose a clip of sound, or a picture whose sound is linked to it	{0}에는 소리가 없습니다: 소리 클립이나 소리가 연결된 화면 클립을 고르세요
+The certificate has no key of RSA: cinemas take keys of RSA of 2048 bits	인증서에 RSA 키가 없습니다. 영화관은 2048비트 RSA 키만 받습니다
+The certificate has a key of {1} bits: cinemas take keys of 2048 bits	인증서 키가 {1}비트입니다. 영화관은 2048비트 키만 받습니다
+The certificate is signed with {1}: cinemas take SHA-256 with RSA	인증서가 {1}(으)로 서명되어 있습니다. 영화관은 RSA와 SHA-256 서명만 받습니다
+The certificate that signs is good from {1} to {2}: renew it, or let this Mac sign	서명 인증서의 유효 기간은 {1}~{2}입니다. 인증서를 갱신하거나 이 Mac이 서명하게 하십시오
+{0} is not on the clocks of this Mac: summer time jumps over that hour	이 Mac의 시계에는 {0}이(가) 없습니다. 서머타임이 시작될 때 그 한 시간을 건너뜁니다
+{0} is not in the calendar	{0}은(는) 달력에 없습니다
+The package to supplement is encrypted: switch Encrypt on	보충할 패키지가 암호화되어 있습니다. ‘암호화’를 켜십시오
+The keys of the package to supplement are on the Mac that made it: make the supplement there	보충할 패키지의 키는 그것을 만든 Mac에 있습니다. 보충 패키지는 그 Mac에서 만드십시오
+The keys of the package to supplement are not complete	보충할 패키지의 키가 완전하지 않습니다
+A provider runs at your cost: you say yes to each run in the window	생성 서비스 비용은 사용자가 부담합니다. 실행할 때마다 창에서 승인합니다
+{0} lies in the archive {1}: choose a folder beside it. Nothing was restored	{0}은(는) 아카이브 {1} 안에 있습니다. 그 옆의 폴더를 선택하세요. 아무것도 복원하지 않았습니다
+{0} cannot be cut: {1}	{0}을(를) 잘라낼 수 없습니다: {1}
+{0} files are copied whole: QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut	{0} 파일은 통째로 복사됩니다. QuickTime, MP4, MXF, AVI, Matroska와 번호가 매겨진 이미지 시퀀스는 잘라냅니다
+Its pictures cannot be cut apart there without decoding: it is copied whole	디코딩 없이 그 위치에서 이미지를 나눌 수 없어 통째로 복사됩니다
+What is used is nearly all of it: it is copied whole	거의 전부 사용되므로 통째로 복사됩니다
+It does not say its edit rate: it is copied whole	편집 속도가 표시되지 않아 통째로 복사됩니다
+{0}: it is copied whole	{0}: 통째로 복사됩니다
+Parts of it are damaged or missing	일부가 손상되었거나 없습니다
+What is used is nearly all of it	거의 전부 사용됩니다
+It has no index	인덱스가 없습니다
+Its pictures ({0}) can depend on each other	이미지({0})가 서로 의존할 수 있습니다
+Not every picture there is whole by itself	그 부분의 모든 이미지가 단독으로 완전하지는 않습니다
+It has other streams besides its pictures and sound	이미지와 소리 외의 다른 스트림이 있습니다
+Its sound is compressed ({0}): only PCM sound is cut	소리가 압축되어 있습니다({0}). PCM 소리만 잘라냅니다
+It cannot be read ({0})	읽을 수 없습니다({0})
+It is written in a way that is not cut ({0})	잘라낼 수 없는 방식으로 기록되어 있습니다({0})
+{0} cannot be cut there	{0}은(는) 그 위치에서 잘라낼 수 없습니다
+Its tables are in pieces or damaged: it is copied whole	테이블이 조각나 있거나 손상되어 통째로 복사됩니다
+Bends the corners more than the middle; against Lens Distortion it straightens a wave	가운데보다 모서리를 더 휘게 합니다. 렌즈 왜곡과 반대 방향이면 물결 모양 왜곡을 바로잡습니다
+Ask the person to allow it in Pounce > Settings, Providers.	Pounce > 설정 > 생성 서비스에서 허용하도록 사용자에게 요청하세요.
+a LUT of {0} points is up to {1} ΔE2000 from the grade	{0}포인트 LUT는 그레이딩과 최대 {1} ΔE2000 차이가 납니다
+a LUT of {} points is up to {} ΔE2000 from the grade	{}포인트 LUT는 그레이딩과 최대 {} ΔE2000 차이가 납니다
+Edge distortion	가장자리 왜곡
+Edge distortion goes from -100 to 100	가장자리 왜곡은 -100에서 100까지입니다
+Not on the paper, as no font of this Mac has them: {letters}	이 Mac의 어떤 글꼴에도 없어 인쇄되지 않습니다: {letters}
+A book has the title of each photo below it: names are of contact sheets and of photos one on a page	포토북에는 각 사진 아래에 제목이 들어갑니다. 파일 이름은 밀착 인화지와 한 페이지에 한 장 인쇄용입니다
+RAW developed by	RAW 현상
+RAW processor of macOS	macOS의 RAW 프로세서
+Decoded by	디코딩 방식
+RAW processor	RAW 프로세서
+None on this Mac	이 Mac에는 없음
+This Mac has no RAW processor for {0}: the camera maker's media extension, installed with its application, brings one; until then Pounce develops it	이 Mac에는 {0}의 RAW 프로세서가 없습니다: 카메라 제조사의 미디어 확장 프로그램이 해당 앱과 함께 설치되어 제공합니다. 그때까지는 Pounce가 현상합니다
+The RAW processor for {0} is switched off: switch it on in System Settings, General, Login Items & Extensions, then open Pounce again	{0}의 RAW 프로세서가 꺼져 있습니다: 시스템 설정의 일반, 로그인 항목 및 확장 프로그램에서 켠 다음 Pounce를 다시 여십시오
+{0} cannot be developed by the RAW processor of macOS	{0}은(는) macOS의 RAW 프로세서로 현상할 수 없습니다
+{0} of the RAW processor cannot be changed now	RAW 프로세서의 {0}은(는) 지금 변경할 수 없습니다
+{0} of the RAW processor is a number	RAW 프로세서의 {0}은(는) 숫자입니다
+{0} of the RAW processor is on or off	RAW 프로세서의 {0}은(는) 켬 또는 끔입니다
+{0} of the RAW processor is one of {1}	RAW 프로세서의 {0}은(는) {1} 중 하나입니다
+{0} of the RAW processor is a whole number	RAW 프로세서의 {0}은(는) 정수입니다
+{0} of the RAW processor goes from {1} to {2}	RAW 프로세서의 {0}은(는) {1}에서 {2}까지입니다
+The RAW processor has no setting {0}	RAW 프로세서에는 {0} 설정이 없습니다
+{0} of the RAW processor is a group, not a setting	RAW 프로세서의 {0}은(는) 설정이 아니라 그룹입니다
+The RAW processor gave no picture	RAW 프로세서가 이미지를 돌려주지 않았습니다
+Press a key or move a control	키를 누르거나 컨트롤을 움직이세요
+Press a key	키를 누르세요
+Press a key or move a control that sends OSC	키를 누르거나 OSC를 보내는 컨트롤을 움직이세요
+{0} never comes to the window: macOS gives keys up to F{1}	{0}은(는) 창에 전달되지 않습니다: macOS는 F{1}까지의 키만 전달합니다
+The Mac goes to sleep	Mac이 잠자기에 들어갑니다
+Stood still {0} for the Mac's sleep; goes on because {1}	Mac 잠자기로 {0} 동안 멈춰 있었습니다. 계속하는 이유: {1}
+the system says so	시스템이 깨어났다고 알림
+it did not go to sleep	잠자기에 들어가지 않음
+it slept, and a display is lit	잠자기 후 디스플레이가 켜져 있음
+it has run for five minutes since it slept	잠자기 후 5분 동안 작동함
+a program asked	프로그램이 요청함
+the window was used	창을 사용함
+a render was resumed	렌더링이 재개됨
+a render was cancelled	렌더링이 취소됨
+background work was resumed or cancelled	백그라운드 작업이 재개되거나 취소됨
+{n} numbers are needed, parted by commas	숫자 {n}개가 필요합니다. 쉼표로 구분하세요
+Stopped learning: nothing was learnt	학습을 중지했습니다. 아무것도 학습되지 않았습니다
+macOS uses F11 for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control	macOS는 F11을 데스크탑 보기에 사용합니다. 시스템 설정 › 키보드 › 키보드 단축키 › Mission Control에서 끈 경우는 예외입니다
+Draws the map of an album with Apple Maps; Apple then learns roughly where those photos were taken.	앨범의 지도를 Apple 지도로 표시합니다. 사진을 찍은 대략적인 위치가 Apple에 전달됩니다.
+{how}; a double-click resets it	{how}, 이중 클릭하면 재설정
+{0} is not there now: its sounds stay in the list	{0}이(가) 지금 없습니다. 그 안의 효과음은 목록에 남습니다
+The pointer is not over the window	포인터가 윈도우 위에 없습니다
+Menu at the pointer	포인터 위치의 메뉴
+Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	포인터가 있는 곳의 메뉴를 엽니다. 그곳을 오른쪽 클릭한 것과 같으며, 선택한 것이 없어도 열립니다.
+macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOS는 {key}을(를) 디스플레이 밝기 조절에 사용합니다. 시스템 설정 › 키보드 › 키보드 단축키 › 디스플레이에서 끈 경우는 예외입니다
+The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	윤곽을 다시 만들었습니다. 이전 버전에서 만든 윤곽은 위치가 달라질 수 있으니 확인하세요.

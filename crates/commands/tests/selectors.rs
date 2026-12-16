@@ -40,7 +40,7 @@ fn kit() -> Kit {
     follows.params.add_key(schemas::window(), "track_pos", Keyframe::vec(Time::ZERO, [0.1, 0.0, 0.0, 0.0])).unwrap();
     n.windows.push(follows);
     v3.grade = Some(Arc::new(Grade { nodes: vec![n], output: 900, ..Default::default() }));
-    v3.stabilization = Some(Stabilize::default());
+    v3.stabilization = Some(Box::new(Stabilize::default()));
     v3.group = 950;
     p.groups.push(GradeGroup { id: 950, name: "Beach".into(), ..Default::default() });
     let (mut w1, w2) = (clip(5, mini, "w1", 60, 60), clip(6, sony, "w2", 220, 25));

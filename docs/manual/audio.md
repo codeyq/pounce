@@ -51,7 +51,7 @@ Audio › **Write a 7.1.4 bed (ADM)…** and **Write a 22.2 bed (ADM)…** write
 
 ## Effects
 
-Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, convolution reverb; noise reduction, de-hum, de-click, de-clip, de-reverb, de-plosive, breath control; multiband compressor, soft clip, heard through (telephone, radio, next room, television, megaphone); pitch shift; pitch correction (to the nearest note of a key and scale, quickly or slowly); harmony (voices a third, a fifth or an octave above or below, in the key); voice changer (child, deep voice, robot, monster, cartoon); chorus, flanger, distortion, phaser, tremolo, vibrato; voice enhance, vocal channel, voice isolation; vocal remover (takes out the voice in the middle of a stereo song to sing along, or keeps it alone; bass and drums below the crossover stay; a voice that is not in the middle stays, and of a mono song everything above the crossover goes); stereo tool.
+Equaliser, filter; compressor, gate, limiter, de-esser, leveler; reverb, delay, convolution reverb; noise reduction, de-hum, de-click, de-clip, de-reverb, de-plosive, breath control; multiband compressor, soft clip, heard through (telephone, radio, next room, television, megaphone); pitch shift; pitch correction (to the nearest note of a key and scale, quickly or slowly); harmony (voices a third, a fifth or an octave above or below, in the key; in the chromatic scale a third is four semitones and a fifth seven); voice changer (child, deep voice, robot, monster, cartoon); chorus, flanger, distortion, phaser, tremolo, vibrato; voice enhance, vocal channel, voice isolation; vocal remover (takes out the voice in the middle of a stereo song to sing along, or keeps it alone; bass and drums below the crossover stay; a voice that is not in the middle stays, and of a mono song everything above the crossover goes); stereo tool.
 
 They go on clips, tracks, buses and the main output: press an empty place of the strip, or drop one from the Browser (Effects). `D` switches one off.
 
@@ -85,7 +85,7 @@ The files are in the folder Music beside the project. The beats of the music are
 
 ## Sound effects
 
-**Sounds**, in the Browser, has sound effects that come with Pounce and are free to use in your films: whooshes, hits, pops, bells, a camera shutter, typing, glitches, wind, rain, waves and more. A click plays one. Drag it onto the timeline, or press the button that lays its loudest moment on the playhead. Add folder adds sounds of your own.
+**Sounds**, in the Browser, has sound effects that come with Pounce and are free to use in your films: whooshes, hits, pops, bells, a camera shutter, typing, glitches, wind, rain, waves and more. A click plays one. Drag it onto the timeline, or press the button that lays its loudest moment on the playhead. Add folder adds sounds of your own; Look again reads every folder anew. The sounds of a folder whose disk is not connected stay in the list.
 
 **Timeline > Add sounds to transitions and titles** lays them where a transition or a title moves, on the track SFX. Dissolves and fades stay silent.
 
@@ -95,7 +95,7 @@ The sounds that a project uses lie in the folder Sounds beside it.
 
 - **Cut out silence** (`audio_process` with `remove_silence`): the threshold is found from the recording, between its noise and what is said, and told in the answer; look at it when the noise is loud. `preview` only lists, `mark` sets markers, `delete` closes the gaps, `lift` leaves them. Clips that run backwards, stand still, or have a ramp or a warp marker are refused.
 - **Beats** sets markers on the beats of music. **Fit music** re-cuts a song to a length with its beginning and end kept.
-- **Find the key** (Process menu of a clip) says the key of music, such as G major, and sets it on the pitch correction and harmony of the timeline. Keys with the same notes (C minor, E♭ major) are told apart less surely; the answer says how sure it is.
+- **Find the key** (Process menu of a clip) says the key of music as it is heard, such as G major (a clip that plays faster without keeping its pitch, or has a pitch shift, is in the key it is heard in), and sets it on every pitch correction and harmony of the timeline: of its tracks, clips and buses and of the main output. Keys with the same notes (C minor, E♭ major) are told apart less surely; the answer says how sure it is.
 - Remove fillers and Shorten pauses need a transcript ([Editing in depth](editing.md)).
 
 ```sh

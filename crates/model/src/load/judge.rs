@@ -213,7 +213,8 @@ impl Judge<'_> {
         let (a, b) = (self.a, self.b);
         // what compositions load lies in a timeline too
         let mut nested = a.comps.iter().any(|(k, c)| !b.comps.get(k).is_some_and(|o| Arc::ptr_eq(o, c)) && !c.sources().1.is_empty());
-        for (id, s) in &a.sequences {
+        // (what neither has read is as the file has it: `timelines`)
+        for (id, s) in a.sequences.changed_pairs(&b.sequences) {
             let o = b.sequences.get(id);
             if o.is_some_and(|o| Arc::ptr_eq(o, s)) {
                 continue;

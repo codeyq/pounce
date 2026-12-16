@@ -235,7 +235,7 @@ fn pull_and(app: &App, a: &Args, label: &str, also: &dyn Fn(&mut Project) -> Res
     }
     let all = match a.str("name") {
         Some(n) => n.to_string(),
-        None => (1..).map(|i| format!("VFX pull {i}")).find(|n| !p.sequences.values().any(|s| same(&s.name, n))).unwrap_or_default(),
+        None => (1..).map(|i| format!("VFX pull {i}")).find(|n| !p.sequences.glances().any(|s| same(&s.name, n))).unwrap_or_default(),
     };
     let ((id, plates), info) = app.mutate(a, label, |p| {
         also(p)?;

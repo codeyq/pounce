@@ -516,8 +516,9 @@ impl Ui {
             Event::Key { key, mods, repeat } => {
                 let k = input::KeyEvent { key: *key, mods: *mods, repeat: *repeat };
                 let own = mods.is_empty() && !matches!(key, Key::F(_)) || input::edit_cmd(&k).is_some();
-                !own && self.shortcut_ok(Shortcut { mods: *mods, key: *key })
-                    && self.cmds.lookup(Shortcut { mods: *mods, key: *key }).is_some()
+                let s = Shortcut { mods: *mods, key: *key };
+                // (a key that a profile of controls has is no shortcut, and the field keeps it)
+                !own && self.shortcut_ok(s) && self.cmds.lookup(s).is_some() && (self.m.doer.by != 0 || self.device_key(s).is_none())
             }
             _ => false,
         }

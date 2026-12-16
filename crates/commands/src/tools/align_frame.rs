@@ -89,12 +89,11 @@ fn warped(c: &Clip) -> bool {
 }
 /// Places of a picture where Lens Distortion (Inspector) shows them. `straight`: they are the corners of an outline, whose sides are bent.
 fn bent(c: &Clip, lt: Time, seq: &Sequence, of: (f64, f64), edge: Vec<[f64; 2]>, straight: bool) -> Result<Vec<[f64; 2]>> {
-    let k = c.video.f(schemas::clip_video(), cv::DISTORT, lt) as f64;
-    if k == 0.0 {
+    let lens = pn_vision::lens::Model::of_clip(c, lt);
+    if lens.is_none() {
         return Ok(edge);
     }
-    // (as `layer.metal` has it: a place shows what lies at its own distance from the middle over 1 - k r²; half a diagonal is 1)
-    let k = if k > 0.0 { k * 0.5 } else { k };
+    // (as `layer.metal` has it: the model of the lens, half a diagonal is 1)
     let g = pn_render::geometry(c, lt, of.0, of.1, seq, seq.width.max(1), seq.height.max(1));
     let x = g.size.0 / g.size.1;
     let half = (x * x + 1.0).sqrt() / 2.0;
@@ -107,12 +106,9 @@ fn bent(c: &Clip, lt: Time, seq: &Sequence, of: (f64, f64), edge: Vec<[f64; 2]>,
     let all: Vec<[f64; 2]> = if straight { (0..n).flat_map(|i| (0..STEPS).map(move |j| (i, j))).map(|(i, j)| along(i, j)).collect() } else { edge.clone() };
     all.into_iter()
         .map(|p| {
-            let s = ((p[0] - 0.5) * x).hypot(p[1] - 0.5) / half;
-            // r = s (1 - k r²): the place that is nearer to the middle
-            let d = 1.0 + 4.0 * k * s * s;
-            ensure!(d >= 0.0, "{} '{}': its Lens Distortion draws it out without an end, so it has no edge to align: take less of it", cid(c.id), c.name);
-            let by = if s < 1e-9 { 1.0 } else { 2.0 / (1.0 + d.sqrt()) };
-            Ok([0.5 + (p[0] - 0.5) * by, 0.5 + (p[1] - 0.5) * by])
+            let q = lens.corrected([(p[0] - 0.5) * x / half, (p[1] - 0.5) / half]);
+            let Some(q) = q else { bail!("{} '{}': its Lens Distortion draws it out without an end, so it has no edge to align: take less of it", cid(c.id), c.name) };
+            Ok([0.5 + q[0] * half / x, 0.5 + q[1] * half])
         })
         .collect()
 }

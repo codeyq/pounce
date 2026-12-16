@@ -188,7 +188,7 @@ impl Ui {
             self.m.text_of = f;
         }
         let mut c =
-            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, named: d.kind.numeric(), back: false, keys: None };
+            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, on_part: false, named: d.kind.numeric() || d.kind == ParamKind::Color, back: false, back_of: 0, clicked: false, keys: None };
         c.drag(self, &row);
         let outer = std::mem::replace(&mut self.m.param, pn_base::hash64(addr.as_bytes(), 0));
         // what stands in the row is one group; its numbers and what uses the arrows are stops of their own
@@ -203,7 +203,9 @@ impl Ui {
         }
         let mut acts = std::mem::take(&mut c.acts);
         if c.back && self.is_enabled() {
-            self.param_reset(d, v, &mut acts);
+            self.param_reset_of(d, v, c.back_of, &mut acts);
+        } else if c.open && c.clicked && self.is_enabled() && d.kind.numeric() {
+            self.open_number_clicked(c.num);
         } else if c.open && self.is_enabled() {
             self.param_open(d, c.num);
         }
@@ -217,7 +219,7 @@ impl Ui {
         if subject {
             self.param_verbs(d, v, c.num, c.keys.unwrap_or(0), &mut acts);
         }
-        self.param_hint(&row, d, if c.on_name { "ui.hint_label" } else if row.hovered { "ui.hint_row" } else { "ui.hint_value" });
+        self.param_hint(&row, d, if c.on_name { "ui.hint_label" } else if c.on_part { "ui.hint_part" } else if row.hovered { "ui.hint_row" } else { "ui.hint_value" });
         let val = d.text_of(v);
         let (help, key, off) = (d.help, v.key, v.off);
         self.pop_scope();
@@ -265,9 +267,27 @@ impl Ui {
     }
     /// Back to its default (G-31); one that is there says so.
     fn param_reset(&mut self, d: &ParamDesc, v: &ParamVal, acts: &mut Vec<ParamAct>) {
-        if d.is_modified(v) || v.mixed {
+        self.param_reset_of(d, v, 0, acts)
+    }
+    /// Some of its components back to their defaults, those of a part (0: all).
+    fn param_reset_of(&mut self, d: &ParamDesc, v: &ParamVal, comps: u8, acts: &mut Vec<ParamAct>) {
+        let n = d.kind.comps().clamp(1, 4);
+        let all = ((1u16 << n) - 1) as u8;
+        // (two that keep their ratio go back together)
+        let comps = if v.ratio && d.ratio && n >= 2 && comps & 3 != 0 { comps | 3 } else { comps } & all;
+        if comps != 0 && comps != all {
+            let mut x = v.v;
+            (0..n).filter(|i| comps & (1 << i) != 0).for_each(|i| x[i] = d.def[i]);
+            if x != v.v || v.mixed {
+                return acts.push(ParamAct::Set { v: x, comps, delta: None, phase: EditPhase::Once });
+            }
+        } else if d.is_modified(v) || v.mixed {
             return acts.push(ParamAct::Reset);
         }
+        self.say_at_default();
+    }
+    /// What is double-clicked is at its default already: the hint line says so (G-31).
+    pub(crate) fn say_at_default(&mut self) {
         let t = format!("{} · {}", self.cmds.label("object.reset"), tr("ui.is_default").text);
         self.say(&t);
     }
@@ -498,7 +518,7 @@ impl Ui {
         let mut b = r;
         self.modified_dot(rect(b.x, b.cy() - 10.0, 10.0, 20.0), d, v, &mut c.acts);
         b.cut_l(10.0);
-        let lw = self.draw.text.width(d.name, T11).ceil();
+        let lw = if d.beside { 0.0 } else { self.draw.text.width(d.name, T11).ceil() };
         let scalar = matches!(d.kind, ParamKind::Float | ParamKind::Int | ParamKind::Angle);
         // In the narrowest lines the name keeps its place and the number gives.
         let num = if scalar { number_width(self, d).min(if r.w < 110.0 && d.unit.is_empty() { 46.0 } else { b.w }) } else { 0.0 };
@@ -511,8 +531,10 @@ impl Ui {
             _ => b.w * 0.45,
         };
         let lr = b.cut_l(lw.min(most).max(0.0));
-        self.param_label(lr, d, v, c);
-        b.cut_l(6.0);
+        if !d.beside {
+            self.param_label(lr, d, v, c);
+            b.cut_l(6.0);
+        }
         // The diamond leaves after the editor, before the number (G-41). In a line of parameters only the one that is meant shows it.
         let meant = v.key != KeyState::None || c.subject || self.over(r);
         if d.animatable && meant && b.w - num >= DIAMOND + 4.0 && v.source == Source::Own {
@@ -520,6 +542,8 @@ impl Ui {
             self.key_cluster(k, v, true, &mut c.acts);
         }
         let editor = matches!(d.kind, ParamKind::Float | ParamKind::Int) && b.w - num - 6.0 >= 48.0;
+        // (a number alone in its place is that place: it is pressed anywhere in it)
+        let num = if d.beside && scalar && !editor { b.w } else { num };
         self.param_body(b, d, v, editor, num, 0.0, c);
     }
     /// Label and number side by side, so that a number is read with its own name.
@@ -555,7 +579,7 @@ impl Ui {
         let nw = if narrow { b.w } else { (b.w + STRIP_PAD - 2.0).min(62.0) };
         let nr = rect(b.x, b.y, nw, b.h).mid_strip(20.0);
         let n = self.number(nid, nr, v.v[0], &cfg);
-        c.take(self, &n.resp);
+        c.take_number(self, &n, nid, 0);
         self.number_node(nid, d, v, &n, 0);
         self.emit_number(&mut c.acts, d, v, &n, nid, 0);
     }
@@ -594,7 +618,7 @@ impl Ui {
         emit(&mut c.acts, d, v, &e, 0);
         let nid = self.id_of("value");
         let n = self.number(nid, nr, v.v[0], &cfg);
-        c.take(self, &n.resp);
+        c.take_number(self, &n, nid, 0);
         self.number_node(nid, d, v, &n, 0);
         self.emit_number(&mut c.acts, d, v, &n, nid, 0);
     }
@@ -679,7 +703,7 @@ impl Ui {
                 }
                 let nid = self.id_of("value");
                 let n = self.number(nid, nr, v.v[0], &cfg);
-                c.take(self, &n.resp);
+                c.take_number(self, &n, nid, 0);
                 self.number_node(nid, d, v, &n, 0);
                 self.emit_number(&mut c.acts, d, v, &n, nid, 0);
             }
@@ -704,7 +728,7 @@ impl Ui {
                     let name = d.comp_names.get(i).copied().unwrap_or("");
                     let nid = self.comp_id(d, i);
                     let o = self.number(nid, cell, v.v[i], &NumCfg { prefix: name, def: d.def[i], bare: bare && !d.unit.is_empty(), unit_col: 0.0, pad, auto: auto.then_some(v.result.map(|r| r[i])), ..cfg });
-                    c.take_number(self, &o.resp, nid);
+                    c.take_number(self, &o, nid, i);
                     self.number_node(nid, d, v, &o, i);
                     self.emit_number(&mut c.acts, d, v, &o, nid, i);
                 }
@@ -739,8 +763,8 @@ impl Ui {
                 }
                 let sw = b.cut_r(18.0).centered(18.0, 18.0);
                 let cur = Color::from_array(v.v);
-                let (so, n) = self.swatch_edit("swatch", d.name, sw, cur, v.mixed);
-                c.take(self, &so);
+                let (so, n) = self.swatch_edit("swatch", d.name, sw, cur, Color::from_array(d.def), v.mixed);
+                c.take_field(self, &so);
                 if let Some((n, phase)) = n {
                     c.acts.push(ParamAct::Set { v: n.to_array(), comps: 0xf, delta: None, phase });
                 }
@@ -1220,8 +1244,12 @@ impl Ui {
     }
     /// Same with a presentation and placement.
     pub fn param_look<T: ParamValue>(&mut self, place: Place, look: ParamLook, d: &ParamDesc, value: &mut T) -> Response {
+        self.param_look_of(place, look, d, value, "")
+    }
+    /// The same of a value that has an address: pressed, that is the subject (and what it belongs to), not the path of the row.
+    pub fn param_look_of<T: ParamValue>(&mut self, place: Place, look: ParamLook, d: &ParamDesc, value: &mut T, addr: &str) -> Response {
         let text = value.text();
-        let val = ParamVal { text: &text, ..ParamVal::new(value.get()) };
+        let val = ParamVal { text: &text, addr, ..ParamVal::new(value.get()) };
         let (w, h) = match look {
             ParamLook::Row => (0.0, row_height(self, d, &val)),
             ParamLook::Inline => (220.0, dim::CTL),
@@ -1347,9 +1375,16 @@ pub struct ParamCtx {
     carry: Option<Response>,
     /// The pointer is on the name, which is chosen but not dragged.
     on_name: bool,
-    /// It has a number to type: a double-click on that opens it, one on the name puts it back (G-31). What has none opens by its name too.
+    /// The pointer is on a part that has no name beside it (`take_part`).
+    on_part: bool,
+    /// It has a number to type or a colour to choose, which a click opens: a double-click on its name or on what shows it puts it back (G-31). What has
+    /// none (a list, a switch, a text) opens by its name too.
     named: bool,
     back: bool,
+    /// The components that are put back: those of the part that was double-clicked (0: all of them).
+    back_of: u8,
+    /// What opens was opened by a click on its number (`take_number`).
+    clicked: bool,
     /// The component that `[` and `]` change: the one of the part that has the keyboard, else the first.
     pub(crate) keys: Option<usize>,
 }
@@ -1367,20 +1402,51 @@ impl ParamCtx {
     /// The name of the parameter: chooses it, puts it back (opens it, where there is no number), carries its value with ⌥.
     pub fn take_name(&mut self, ui: &mut Ui, o: &Response) {
         let was = self.open;
-        self.take(ui, o);
+        self.take_plain(ui, o);
         if self.named && o.double_clicked {
-            (self.open, self.back) = (was, true);
+            (self.open, self.back, self.back_of) = (was, true, 0);
         }
         self.on_name |= o.hovered;
     }
-    /// A number: a double-click opens the one that was meant, not the first of several.
-    pub fn take_number(&mut self, ui: &mut Ui, o: &Response, id: Id) {
-        self.take(ui, o);
-        if o.double_clicked {
+    /// A part that shows the value by its place or its shape: a slider, a knob, a fader, a wheel, a bar, a handle. It is dragged as the value is, and a
+    /// double-click on it puts the value back (G-31); its number is typed (`take_number`).
+    pub fn take(&mut self, ui: &mut Ui, o: &Response) {
+        self.take_of(ui, o, 0)
+    }
+    /// (as `take`, of a part that shows some of the components: the dial of a wheel, a bar; `comps` as in `ParamAct::Set`, 0 for all)
+    pub fn take_of(&mut self, ui: &mut Ui, o: &Response, comps: u8) {
+        let was = self.open;
+        self.take_plain(ui, o);
+        if self.named && o.double_clicked {
+            (self.open, self.back, self.back_of) = (was, true, comps);
+        }
+        self.on_part |= o.hovered;
+    }
+    /// (as `take`: the fader and the knob of a strip, which have no name beside them)
+    pub(crate) fn take_part(&mut self, ui: &mut Ui, o: &Response) {
+        self.take(ui, o)
+    }
+    /// A number, that of the component `comp`: a single click opens it for typing, the one that was meant and not the first of several (G-43); a drag
+    /// scrubs it; a double-click puts that component back, as the control beside it does (G-31). (A double-click in a number that was open before
+    /// selects all of it.)
+    pub(crate) fn take_number(&mut self, ui: &mut Ui, n: &NumOut, id: Id, comp: usize) {
+        let o = &n.resp;
+        self.take_field(ui, o);
+        if n.back {
+            (self.open, self.back, self.back_of) = (false, true, 1 << comp.min(3));
+        } else if o.clicked && o.button == MouseButton::Left && !ui.is_editing(id) {
             self.num = id;
+            self.open = true;
+            self.clicked = true;
         }
     }
-    pub fn take(&mut self, ui: &mut Ui, o: &Response) {
+    /// A field that opens by itself with a single click (the swatch of a colour): it chooses the parameter and carries its value with ⌥.
+    pub fn take_field(&mut self, ui: &mut Ui, o: &Response) {
+        self.pressed |= o.pressed || o.right_clicked;
+        self.drag(ui, o);
+    }
+    /// Chooses the parameter and carries its value with ⌥; a double-click opens it.
+    pub fn take_plain(&mut self, ui: &mut Ui, o: &Response) {
         self.pressed |= o.pressed || o.right_clicked;
         self.open |= o.double_clicked;
         self.drag(ui, o);

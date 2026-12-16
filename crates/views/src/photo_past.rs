@@ -42,7 +42,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip) {
     let mut now = std::mem::take(ui.state::<Shown>(id));
     let of = (c.id, s.app.past.rev(), s.f.rev);
     if now.of != of && !s.dragging() {
-        let album = s.seq().filter(|q| q.clip(c.id).is_some()).or_else(|| s.f.p.sequences.values().find(|q| q.album && q.clip(c.id).is_some())).cloned();
+        let album = s.seq().filter(|q| q.clip(c.id).is_some()).or_else(|| s.f.p.sequences.albums().find(|q| q.clip(c.id).is_some())).cloned();
         match album.and_then(|q| s.app.past.rows(&s.f.p, &q, c)) {
             Some(rows) => (now.of, now.rows) = (of, rows),
             // (it is being read: until then nothing of another photo)

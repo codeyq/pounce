@@ -279,7 +279,7 @@ impl Obj {
             Obj::Lut(f) => crate::browser::colour::lut_name(f),
             Obj::Still(i) => p.stills.iter().find(|s| s.id == *i).map(|s| s.name.clone()).unwrap_or_default(),
             Obj::Preset(x) => preset_name(x),
-            Obj::Timeline(i) => p.seq(*i).map(|s| s.name.clone()).unwrap_or_default(),
+            Obj::Timeline(i) => p.sequences.glance(i).map(|s| s.name).unwrap_or_default(),
             Obj::Track(i) => seq.and_then(|s| track_label(s, *i)).unwrap_or_default(),
             Obj::Clip(i) | Obj::Cut(i, _) => clip(i),
             Obj::Transition(i, e) => seq

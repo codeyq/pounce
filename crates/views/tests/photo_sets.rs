@@ -167,7 +167,7 @@ fn the_photo_page_straightens_and_bends() {
     };
     let steps = r.sh.s.app.engine.doc.position().0;
     r.run("click photo.tabs/photo.frame");
-    r.run("dblclick inspector/photo/straighten/value\nkey cmd+a\ntype 2.5\nkey enter");
+    r.run("click inspector/photo/straighten/value\nkey cmd+a\ntype 2.5\nkey enter");
     assert!((turn(&r) - 2.5).abs() < 0.01, "{}", turn(&r));
     r.run("drag inspector/photo/straighten 30 0 6");
     let n = r.sh.s.app.engine.doc.position().0;
@@ -282,7 +282,7 @@ fn a_part_is_changed_by_itself() {
     let w = r.sh.s.node(part.0, part.1).unwrap().windows.clone();
     let size = w[0].params.get(schemas::window(), schemas::window().find("size").unwrap(), Time::ZERO);
     assert!(w.len() == 1 && (size[0] - 0.2).abs() < 0.03 && (size[1] - 0.2).abs() < 0.03, "{size:?}");
-    r.run("dblclick inspector/photo/exposure/value\nkey cmd+a\ntype -1\nkey enter");
+    r.run("click inspector/photo/exposure/value\nkey cmd+a\ntype -1\nkey enter");
     let exposure = |r: &Rig, n: (Id, Id)| r.sh.s.node(n.0, n.1).unwrap().params.f(schemas::node(), schemas::np::EXPOSURE, Time::ZERO);
     assert_eq!((exposure(&r, part), exposure(&r, whole)), (-1.0, 0.0));
     r.run("click inspector/parts/part.whole");
@@ -361,7 +361,7 @@ fn several_photos_change_what_they_belong_to() {
     choose(&mut r, &[1, 2]);
     assert_eq!(owners(&r), sorted(vec![r.group, r.c[2]]), "two photos of a set are that set once");
     // what is typed is there in both
-    r.run("dblclick inspector/photo/exposure/value\nkey cmd+a\ntype 0.5\nkey enter");
+    r.run("click inspector/photo/exposure/value\nkey cmd+a\ntype 0.5\nkey enter");
     let exposure = |r: &Rig, k: Id| {
         let s = schemas::node();
         let p = r.sh.s.app.engine.doc.snapshot();

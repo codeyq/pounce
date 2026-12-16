@@ -26,9 +26,9 @@ pub enum Page {
 }
 /// In the order of the page bar.
 pub const PAGES: [Page; 8] = [Page::Media, Page::Cut, Page::Edit, Page::Compose, Page::Color, Page::Audio, Page::Deliver, Page::Photo];
-/// As `Page` counts them: their ids, their commands, their icons.
-const IDS: [&str; 8] = ["media", "edit", "color", "audio", "deliver", "photo", "cut", "compose"];
-const COMMANDS: [&str; 8] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.cut", "page.compose"];
+/// As `Page` counts them: their ids (those that profiles of controls hold on, too), their commands, their icons.
+const IDS: [&str; 8] = pn_commands::control::map::PAGES;
+pub(crate) const COMMANDS: [&str; 8] = ["page.media", "page.edit", "page.color", "page.audio", "page.deliver", "page.photo", "page.cut", "page.compose"];
 const ICONS: [&str; 8] = ["page_media", "page_edit", "page_color", "page_audio", "page_deliver", "gallery", "cut", "node_layer"];
 impl Page {
     pub fn id(self) -> &'static str {
@@ -45,8 +45,15 @@ impl Page {
     pub fn for_some(self) -> bool {
         matches!(self, Page::Cut | Page::Compose)
     }
+    /// A page by its id, or by the name that the page bar gives it in any language, whatever the case ("quick" and "快剪" are `cut`).
     pub fn parse(s: &str) -> Option<Page> {
-        PAGES.into_iter().find(|p| p.id() == s)
+        let named = |p: &Page| pn_ui::i18n::every(p.command()).iter().any(|w| w.to_lowercase() == s.trim().to_lowercase());
+        PAGES.into_iter().find(|p| p.id() == s).or_else(|| PAGES.into_iter().find(named))
+    }
+    /// Every page by its id, with the name in the page bar where that is another word: "media, cut (Quick), …".
+    pub fn listed() -> String {
+        let name = |p: &Page| pn_ui::i18n::every(p.command()).first().copied().filter(|w| !w.eq_ignore_ascii_case(p.id()));
+        PAGES.iter().map(|p| name(p).map_or(p.id().to_string(), |w| format!("{} ({w})", p.id()))).collect::<Vec<_>>().join(", ")
     }
 }
 /// Persistent states that change what gestures or playback do; the closed list GT-6.
@@ -664,7 +671,7 @@ impl Session {
         // (only the Photo page shows albums, and it shows nothing else: no film is changed where nobody sees it)
         let seq = p.active().filter(|q| self.page != Page::Photo || q.album).cloned();
         if let Some(s) = &seq {
-            pb.set_sequence(s.id);
+            pb.set_sequence_of(opened, s.id);
         }
         self.f = Frame { seq, t: st.t, playing: st.playing, rev: self.app.engine.doc.changes(), opened, p };
         self.pin_age = self.pin_age.saturating_add(1);
@@ -1481,7 +1488,7 @@ impl Session {
         let clip = |id: &Id| seq.as_ref().and_then(|s| s.clip(*id));
         let node = |c: &Id, n: &Id| crate::desk::target::grade_with(&p, seq.as_deref(), *c, *n).is_some();
         // (a search may find photos of several albums)
-        let album = |i: &Id| seq.as_ref().is_some_and(|q| q.album) && p.sequences.values().any(|q| q.album && q.clip(*i).is_some());
+        let album = |i: &Id| seq.as_ref().is_some_and(|q| q.album) && p.sequences.albums().any(|q| q.clip(*i).is_some());
         let ok = |o: &Obj| match o {
             Obj::Media(i) => p.media.contains_key(i),
             Obj::Bin(i) => *i == 0 || crate::browser::catalog::smart::is(*i) || p.bins.iter().any(|b| b.id == *i),
@@ -2105,6 +2112,10 @@ impl Session {
         }
         moved || self.preview.is_some()
     }
+    /// Does the viewer show a preview of what is looked at, which Esc ends (`end_preview`)?
+    pub fn previewing(&self) -> bool {
+        self.moving.shown() || self.preview.is_some()
+    }
     /// Does the viewer show the preview of this?
     pub fn previews(&self, key: &str) -> bool {
         self.preview.is_some() && self.preview_of == key && self.playback().program().is_some()
@@ -2284,6 +2295,8 @@ impl Session {
     /// The user made an address the subject (G-07).
     pub fn choose(&mut self, addr: &str) {
         let o = self.subject_at(addr);
+        // ("node:12/1" is the first node, whatever its id is: as it was written it would be a node that is not there, and gone in the next pass)
+        let o = if matches!(o, Obj::Node(..)) { self.settle(o) } else { o };
         self.set_sub(o);
     }
     /// Show another state of the project while the pointer is on what stands for it (history, G-81): not while something is played. Call every frame.

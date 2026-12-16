@@ -103,7 +103,8 @@ impl Settle {
 const RULES: [&str; 3] = ["timecode", "name", "similarity"];
 fn other(s: &Session, to: Id) -> Option<Id> {
     // the one that was open before, else the first of another number
-    s.f.p.sequences.values().filter(|q| q.id != to && q.video.iter().any(|t| t.clips.iter().any(|c| c.grade.is_some()))).map(|q| q.id).next().or(s.f.p.sequences.keys().copied().find(|i| *i != to))
+    // (of timelines that are not read, those whose text has a grade)
+    s.f.p.sequences.having(&["\"grade\": "]).filter(|q| q.id != to && q.video.iter().any(|t| t.clips.iter().any(|c| c.grade.is_some()))).map(|q| q.id).next().or(s.f.p.sequences.keys().copied().find(|i| *i != to))
 }
 /// Looks for what the list has; what was chosen of it before goes.
 fn look(s: &mut Session, ui: &mut Ui, list: List, seq: Id, tool: &'static str, a: Value) {
@@ -363,7 +364,7 @@ pub fn section(g: &mut Grid, ui: &mut Ui, s: &mut Session, seq: Id) {
 fn sources(ui: &mut Ui, s: &mut Session, seq: Id) {
     let r = ui.alloc_fill(dim::ROW);
     let v = labelled(ui, r, tr("settle.from").text);
-    let mut all: Vec<(Id, String)> = s.f.p.sequences.values().filter(|q| q.id != seq).map(|q| (q.id, q.name.clone())).collect();
+    let mut all: Vec<(Id, String)> = s.f.p.sequences.glances().filter(|q| q.id != seq).map(|q| (q.id, q.name)).collect();
     all.sort_by(|a, b| a.1.cmp(&b.1));
     let keys: Vec<String> = all.iter().map(|x| format!("t{}", x.0)).collect();
     let items: Vec<Choice> = all.iter().zip(&keys).map(|(x, k)| Choice::new(k.as_str(), x.1.as_str())).collect();

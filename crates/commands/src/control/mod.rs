@@ -1,6 +1,7 @@
 //! Control surfaces: MIDI, HID and OSC. A control moves what a person would move, through the same commands: one undo step per gesture, and what changes, by
 //! whatever hand, is seen on the device. Which control does what is the person's (`map`), and no device is opened before the person has allowed it (`doors`).
 pub mod hui;
+pub mod keys;
 pub mod map;
 pub mod mcu;
 pub mod midi;
@@ -215,6 +216,10 @@ pub struct Surfaces {
     /// A gesture is open.
     moving: AtomicBool,
     frames: AtomicU64,
+    /// The keymap of the window, while there is one (`set_keymap`).
+    keymap: RwLock<Option<Arc<keys::Keymap>>>,
+    /// Counts what is kept as it changes: whoever shows it looks again.
+    changed: AtomicU64,
 }
 #[derive(Default)]
 struct Queue {
@@ -389,6 +394,7 @@ impl Surfaces {
     }
     fn file<'a>(&self, m: &'a mut Inner) -> &'a mut File {
         if m.file.is_none() {
+            self.changed.fetch_add(1, Ordering::AcqRel);
             m.file = Some(File::load().unwrap_or_else(|e| {
                 m.problem = format!("{e:#}");
                 File::default()
@@ -413,7 +419,41 @@ impl Surfaces {
         m.rates.retain(|_, r| x.profiles.iter().any(|p| p.bindings.contains(&r.0)));
         (m.file, m.problem) = (Some(x), String::new());
         m.last_shown = None;
+        self.changed.fetch_add(1, Ordering::AcqRel);
         Ok(r)
+    }
+    /// How often what is kept has changed here: the keys of a page are looked at again when it does.
+    pub fn changes(&self) -> u64 {
+        self.changed.load(Ordering::Acquire)
+    }
+    /// The keys that profiles have on a page (`keys::on`).
+    pub fn keys_on(&self, page: &str) -> Vec<keys::On> {
+        let mut m = self.m.lock();
+        keys::on(self.file(&mut m), page)
+    }
+    /// The keymap of the window, as it is now: what a key is mapped over is said by it.
+    pub fn set_keymap(&self, k: keys::Keymap) {
+        let mut w = self.keymap.write();
+        if w.as_deref() != Some(&k) {
+            *w = Some(Arc::new(k))
+        }
+    }
+    /// The keymap that the window has, or (without one) that the settings say; an error where neither is known.
+    pub fn keymap(&self, app: &App) -> Result<Arc<keys::Keymap>> {
+        if let Some(k) = self.keymap.read().clone() {
+            return Ok(k);
+        }
+        let unknown = "which keys the commands have is known only where the application runs";
+        let h = app.prefs.read().clone().context(unknown)?;
+        let o = h.keymap(&json!({"op": "get"}))?;
+        let mut k = keys::Keymap::new();
+        for c in o["commands"].as_array().context(unknown)? {
+            let s = |n: &str| c[n].as_str().unwrap_or("").to_string();
+            for key in c["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|k| keys::written(k).ok()) {
+                k.entry(key).or_insert_with(|| keys::Has { id: s("id"), en: s("name"), zh: s("name_zh") });
+            }
+        }
+        Ok(Arc::new(k))
     }
     pub fn kept(&self) -> Result<File> {
         File::load()
@@ -434,6 +474,11 @@ impl Surfaces {
     }
     pub fn learning(&self) -> bool {
         self.m.lock().learn.as_ref().is_some_and(|l| l.until > Instant::now())
+    }
+    /// The person learns a control in the window: the next key that is pressed there is one too, as a control of a desk or an address of OSC is. (What an
+    /// agent or a script learns takes no key of the person's hand.)
+    pub fn learns_keys(&self) -> bool {
+        self.m.lock().learn.as_ref().is_some_and(|l| l.until > Instant::now() && l.binding.by_hand())
     }
     /// What was learnt last.
     pub fn learnt(&self) -> Option<Binding> {
@@ -653,7 +698,9 @@ impl Surfaces {
             let learn = m.learn.take().filter(|l| l.until > Instant::now());
             let mut learnt = None;
             if let Some(mut l) = learn {
-                if i == In::Pressed(false) || !l.takes(false, &control) {
+                // (a key is of the person's hand: learnt by the person in the window whatever else is, for it is no datagram, and never by an agent or a script)
+                let takes = if keys::is_key(&control) { l.binding.by_hand() } else { l.takes(false, &control) };
+                if i == In::Pressed(false) || !takes {
                     m.learn = Some(l)
                 } else {
                     learnt = Some(l)

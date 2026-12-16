@@ -377,7 +377,7 @@ pub(super) fn read_marker(m: &Element, rate: FrameRate, at: impl Fn(Time) -> Tim
         name: m.get("value").unwrap_or("").into(),
         note: m.get("note").unwrap_or("").into(),
         color,
-        chapter: (m.name == "chapter-marker").then(|| Chapter { title: String::new(), thumb: time(m, "posterOffset").unwrap_or_default() }),
+        chapter: (m.name == "chapter-marker").then(|| Box::new(Chapter { title: String::new(), thumb: time(m, "posterOffset").unwrap_or_default() })),
         ..Default::default()
     })
 }

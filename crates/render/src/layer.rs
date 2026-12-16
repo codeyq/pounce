@@ -254,12 +254,13 @@ impl Setup {
         if geo.identity && crop == [0.0; 4] && soft <= 0.0 {
             self.bits |= bit::IDENTITY
         }
-        // positive = barrel; pincushion pulls the corners of the picture outside its rectangle
-        let distort = l.clip.video.f(s, cv::DISTORT, lt);
-        if distort != 0.0 {
+        // positive = barrel; pincushion pulls the corners of the picture outside its rectangle (`pn_vision::lens::Model`; `layer_point` of layer.metal)
+        let lens = pn_vision::lens::Model::of_clip(&l.clip, lt);
+        if !lens.is_none() {
             self.bits = (self.bits | bit::DISTORT) & !bit::IDENTITY;
-            u.ext[1] = if distort > 0.0 { distort * 0.5 } else { distort };
-            if distort < 0.0 {
+            // (the second term: the bits of a float, in a place that nothing else of a layer uses)
+            (u.ext[1], u.strip[2]) = (lens.k1 as f32, (lens.k2 as f32).to_bits());
+            if lens.k1 < 0.0 || lens.k2 < 0.0 {
                 bounds = [0.0, 0.0, ow as f64, oh as f64]
             }
         }
@@ -638,7 +639,7 @@ pub(crate) fn elsewhere(plan: &Plan, l: &Layer, w: u32, h: u32) -> bool {
     let (sw, sh) = (plan.seq.width as f64, plan.seq.height as f64);
     let at = Prepared::dst(plan);
     !geometry(&l.clip, l.local_t, sw, sh, &plan.seq, w, h).identity
-        || l.clip.video.f(schemas::clip_video(), cv::DISTORT, l.local_t) != 0.0
+        || !pn_vision::lens::Model::of_clip(&l.clip, l.local_t).is_none()
         // (around, in a picture of everything)
         || l.clip.video.i(schemas::clip_video(), cv::SPHERE, l.local_t) != 0
         || !motion_path(plan, l, &at, w, h, &mut [0.0, 0.0, w as f64, h as f64]).is_empty()

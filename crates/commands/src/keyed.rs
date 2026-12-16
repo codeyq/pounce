@@ -98,6 +98,13 @@ fn of_timeline(s: &Sequence) -> Sets<'_> {
     }
     out
 }
+/// `of_clip` has a key somewhere: only then can one be taken away.
+fn clip_has_keys(c: &Clip) -> bool {
+    let fx = |v: &[Effect]| v.iter().any(|e| e.params.any_animated());
+    let grade = |g: &Arc<Grade>| g.nodes.iter().any(|n| n.params.any_animated() || n.windows.iter().any(|w| w.params.any_animated()));
+    let ends = [&c.head, &c.tail].into_iter().flatten().any(|t| t.params.any_animated());
+    c.video.any_animated() || c.audio.any_animated() || c.gen_params.any_animated() || fx(&c.fx) || fx(&c.afx) || ends || c.grade.as_ref().is_some_and(grade)
+}
 /// `of_timeline` has a key somewhere.
 fn timeline_has_keys(s: &Sequence) -> bool {
     let fx = |v: &[Effect]| v.iter().any(|e| e.params.any_animated());
@@ -144,7 +151,7 @@ pub(crate) fn whole() -> bool {
 /// Keys that were there and were taken away.
 fn lost(before: &Project, after: &Project, what: What) -> Vec<Lost> {
     let mut out = vec![];
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(w) = before.seq(*id).filter(|w| !Arc::ptr_eq(w, s)) else { continue };
         // (its names are made of text, and hardly ever is there a key)
         if timeline_has_keys(w) {
@@ -157,13 +164,22 @@ fn lost(before: &Project, after: &Project, what: What) -> Vec<Lost> {
             if !whole() && old.is_some_and(|o| Arc::ptr_eq(o, t)) {
                 continue;
             }
-            for (i, c) in t.clips.iter().enumerate() {
-                // it is nearly always where it was; only where something was put in or taken out are the others looked for
-                let was = match old.and_then(|o| o.clips.get(i)).filter(|o| o.id == c.id && !whole()) {
-                    Some(o) => Some(o),
+            let olds = old.map_or(&[][..], |o| &o.clips[..]);
+            let mut k = 0;
+            for c in &t.clips {
+                // it is nearly always where it was, or one or two further after something was put in or taken out; one that the edit made was
+                // nowhere; only the others are looked for
+                let near = olds.get(k..(k + 3).min(olds.len())).and_then(|l| l.iter().position(|o| o.id == c.id)).filter(|_| !whole());
+                let was = match near {
+                    Some(j) => {
+                        k += j + 1;
+                        Some(&olds[k - 1])
+                    }
+                    None if c.id >= before.next_id && !whole() => None,
                     None => all.get_or_insert_with(|| w.tracks().flat_map(|t| &t.clips).map(|c| (c.id, c)).collect()).get(&c.id).copied(),
                 };
-                if let Some(o) = was.filter(|o| !Arc::ptr_eq(o, c)) {
+                // (one that has no key loses none: its names are not made)
+                if let Some(o) = was.filter(|o| !Arc::ptr_eq(o, c) && (whole() || clip_has_keys(o))) {
                     compare(&mut out, of_clip(o), of_clip(c), what)
                 }
             }

@@ -93,15 +93,16 @@ impl Files {
         Seen { id, rested: now.saturating_duration_since(e.since) >= REST }
     }
 }
-/// A film of a sensor (CinemaDNG): what takes long to make is worth keeping, and its frames are files that nobody paints over.
-pub(super) fn of_sensor(m: &pn_model::MediaItem) -> bool {
-    m.info.container == "image_sequence" && m.is_raw_movie()
+/// A run of numbered pictures (a film of a sensor, a time-lapse of photos, plates of effects): each picture is a file of its own, which may be painted over
+/// by itself. What is made of one is named by that file.
+pub(super) fn of_run(m: &pn_model::MediaItem) -> bool {
+    m.info.container == "image_sequence"
 }
 /// The file of the frame so many frames after the one at a time of the medium. The folder is asked about as often as a file is.
 pub(super) fn frame(m: &pn_model::MediaItem, t: pn_base::Time, step: i32) -> Option<PathBuf> {
     type Kept = Vec<(String, Instant, std::sync::Arc<Vec<PathBuf>>)>;
     static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
-    if !of_sensor(m) {
+    if !of_run(m) {
         return None;
     }
     let key = format!("{} {:?}", m.path, m.pictures());

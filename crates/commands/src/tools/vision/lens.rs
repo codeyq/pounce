@@ -40,12 +40,18 @@ fn analyze(app: &App, a: &Args) -> Result<Out> {
     }
     let (_, info) = app.mutate(a, "Straighten lines", |p| {
         for (id, l) in &rows {
-            let v = (l.distort * 1e4).round() / 1e4;
-            p.clip_mut(seq.id, *id)?.video.set_f(schemas::clip_video(), "distort", v as f32)?
+            let (s, c) = (schemas::clip_video(), p.clip_mut(seq.id, *id)?);
+            c.video.set_f(s, "distort", round(l.distort, 4) as f32)?;
+            // the second term where the edges ask for one, and none of one that was there before
+            let e = round(l.edge, 4);
+            if e == 0.0 { c.video.reset("distort_edge") } else { c.video.set_f(s, "distort_edge", e as f32)? }
         }
         Ok(())
     })?;
-    let out: Vec<Value> = rows.iter().map(|(id, l)| json!({"clip": cid(*id), "distort": round(l.distort, 4), "edges": l.lines, "bend_before": round(l.before, 5), "bend_after": round(l.after, 5)})).collect();
+    let out: Vec<Value> = rows
+        .iter()
+        .map(|(id, l)| json!({"clip": cid(*id), "distort": round(l.distort, 4), "distort_edge": round(l.edge, 4), "edges": l.lines, "bend_before": round(l.before, 5), "bend_after": round(l.after, 5)}))
+        .collect();
     Ok(with(info, json!({"clips": out})).into())
 }
 /// Camera, lens and focal length (mm), as the file of a clip names them.
@@ -70,8 +76,12 @@ fn save(app: &App, a: &Args) -> Result<Out> {
     let sc = schemas::clip_video();
     let at = c.local_time(c.start);
     let mut v = serde_json::Map::new();
-    let d = c.video.f(sc, sc.find("distort").context("distort")?, at);
+    let d = c.video.f(sc, schemas::cv::DISTORT, at);
     v.insert("distort".into(), json!((d as f64 * 1e4).round() / 1e4));
+    let edge = c.video.f(sc, schemas::cv::DISTORT_EDGE, at);
+    if edge != 0.0 {
+        v.insert("distort_edge".into(), json!((edge as f64 * 1e4).round() / 1e4));
+    }
     if let (Some(e), Some(s)) = (c.fx.iter().find(|e| e.enabled && e.kind == "chromatic_correction"), schemas::video_fx("chromatic_correction")) {
         for k in ["red", "blue", "purple", "green", "radius"] {
             if !e.params.is_default(k) {
@@ -79,7 +89,7 @@ fn save(app: &App, a: &Args) -> Result<Out> {
             }
         }
     }
-    ensure!(d != 0.0 || v.len() > 1, "{} '{}' has nothing to keep: no distort and no chromatic_correction", cid(id), c.name);
+    ensure!(d != 0.0 || v.len() > 1, "{} '{}' has nothing to keep: no distort, no distort_edge and no chromatic_correction", cid(id), c.name);
     for (k, x) in [("camera", &n.camera), ("lens", &n.lens)] {
         if !x.is_empty() {
             v.insert(k.into(), json!(x));
@@ -147,6 +157,11 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
             let c = p.clip_mut(seq.id, *id)?;
             c.video.reset("distort");
             c.video.set_f(schemas::clip_video(), "distort", num("distort").unwrap_or(0.0) as f32)?;
+            // the second term of the profile: one that has none (as those that were kept before there was one) leaves none
+            c.video.reset("distort_edge");
+            if let Some(e) = num("distort_edge").filter(|e| *e != 0.0) {
+                c.video.set_f(schemas::clip_video(), "distort_edge", e as f32)?
+            }
             let fringe: Vec<(&str, f64)> = ["red", "blue", "purple", "green", "radius"].into_iter().filter_map(|k| Some((k, num(k)?))).collect();
             if !fringe.is_empty() {
                 let s = schemas::video_fx("chromatic_correction").context("effect")?;

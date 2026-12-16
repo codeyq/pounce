@@ -178,7 +178,7 @@ pub const STRINGS: &[Entry] = &[
     ("tl.hint_roll", "drag moves the cut", "拖动移动剪辑点"),
     ("tl.hint_slip", "drag shows other media at the same place", "拖动改变所用素材，位置不变"),
     ("tl.hint_slide", "drag moves the clip between its neighbours", "拖动片段，前后片段随之修剪"),
-    ("tl.hint_fade", "drag sets the length, double-click types, R resets", "拖动设定长度，连按输入，R 重置"),
+    ("tl.hint_fade", "drag sets the length, double-click or R puts it back", "拖动设定长度，连按或 R 恢复原样"),
     ("tl.hint_line", "drag changes the value, ⌥ sets a keyframe", "拖动改变数值，⌥ 设定关键帧"),
     ("tl.hint_stretch", "drag moves the two chosen keyframes up and down, ⌥-click sets one", "上下拖动移动选中的两个关键帧，⌥ 点按设定关键帧"),
     ("tl.hint_key", "drag moves, ⌥ copies, double-click types", "拖动移动，⌥ 复制，连按输入"),
@@ -305,6 +305,8 @@ pub struct Timeline {
 }
 /// Tracks whose height goes back to the default.
 pub struct ResetHeights(pub Vec<Id>);
+/// Tracks that are opened (GT-1: their lanes), wherever they are double-clicked or opened by a key: shown, or hidden again, as the first of them is.
+pub struct OpenLanes(pub Vec<Id>);
 /// How a label is seen; none of `None`.
 pub fn label_color(l: LabelColor) -> Option<&'static pn_ui::theme::LabelColor> {
     clip::label(l)
@@ -590,7 +592,8 @@ impl Timeline {
         ui.node(id, "divider", g.divider, Role::Splitter, tr("tl.divider").text, |n| n.min_hit = 5.0);
         let room = g.video.h + g.audio.h;
         let pulled = ui.edge(id, g.divider);
-        if o.dragging || pulled != 0.0 {
+        // (Esc in the middle, here and at the headers: where it was before)
+        if !ui.kept_back(&o, &["timeline/split"]) && o.dragging || pulled != 0.0 {
             let h = if pulled != 0.0 { g.video.h + pulled } else { ui.input.mouse.y - g.video.y };
             ui.persist.set_f32("timeline/split", (h / room.max(1.0)).clamp(0.0, 1.0));
             ui.relayout();
@@ -608,7 +611,7 @@ impl Timeline {
         let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeH);
         ui.node(id, "headers", r, Role::Splitter, tr("tl.headers").text, |n| n.min_hit = 5.0);
         let pulled = ui.edge(id, r);
-        if o.dragging || pulled != 0.0 {
+        if !ui.kept_back(&o, &["timeline/headers"]) && o.dragging || pulled != 0.0 {
             let w = if pulled != 0.0 { g.video.x - g.panel.x + pulled } else { ui.input.mouse.x - g.panel.x };
             ui.persist.set_f32("timeline/headers", w.clamp(120.0, 320.0).round());
             ui.relayout();
@@ -653,6 +656,14 @@ impl Timeline {
                 if let Some(t) = s.seq().and_then(|q| q.track(i)).cloned() {
                     self.views.reset(ui, &t);
                 }
+            }
+        }
+        for m in ui.drain::<OpenLanes>() {
+            let Some(seq) = s.seq().cloned() else { continue };
+            let tracks: Vec<&TrackRef> = m.0.iter().filter_map(|i| seq.track(*i)).collect();
+            let on = tracks.first().is_some_and(|t| !self.views.display(t).lanes);
+            for t in tracks {
+                self.views.set_display(ui, t, |d| d.lanes = on);
             }
         }
         if ui.over(g.panel) && ui.command("view.subject") {

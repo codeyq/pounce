@@ -36,6 +36,8 @@ pub const CODES: &[Code] = &[
     Code { id: "unsupported", en: "Cannot be done on this Mac", zh: "此 Mac 不支持", hint: ("app_info says what this Mac can do.", "app_info 说明此 Mac 的能力。"), said: &["not supported", "unsupported", "needs macos", "this mac", "not available here", "no device", "not built"] },
     Code { id: "not_possible", en: "Not possible as things are", zh: "当前无法执行", hint: ("The sentence says what stands in the way; change that first.", "说明中指出了阻碍，请先处理。"), said: &[] },
 ];
+/// What to do about a provider that the person has not allowed.
+pub const PROVIDER_HINT: (&str, &str) = ("Ask the person to allow it in Pounce > Settings, Providers.", "请使用者在 Pounce > 设置 > 生成服务 中允许它。");
 pub fn code(id: &str) -> &'static Code {
     CODES.iter().find(|c| c.id == id).unwrap_or(&CODES[CODES.len() - 1])
 }
@@ -135,6 +137,10 @@ pub fn told(tool: &str, text: &str) -> Value {
     let c = kind(text);
     let t = of(tool, text);
     let mut o = json!({"code": c.id, "message": text, "en": c.en, "zh": c.zh, "hint": c.hint.0, "hint_zh": c.hint.1});
+    // (a provider is allowed in the window alone: no switch of a program allows it)
+    if c.id == "not_allowed" && text.contains("Settings, Providers") {
+        (o["hint"], o["hint_zh"]) = (json!(PROVIDER_HINT.0), json!(PROVIDER_HINT.1))
+    }
     if let Some(t) = t {
         if t.name != tool {
             o["tool"] = json!(t.name)
@@ -173,6 +179,14 @@ pub fn list() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A provider that the person has not allowed is allowed in the window: the hint says so, not the switch of `pounce mcp`.
+    #[test]
+    fn a_provider_is_allowed_in_settings() {
+        let o = told("generate", "provider acme was not allowed on this Mac, or was changed since: the person at this Mac reads it and allows it (Pounce > Settings, Providers). Nothing was done");
+        assert!(o["code"] == "not_allowed" && o["hint"] == PROVIDER_HINT.0 && o["hint_zh"] == PROVIDER_HINT.1, "{o}");
+        let o = told("media_import", "not allowed: /etc/hosts is in none of the folders that agents may use (/a). Ask the person.");
+        assert!(o["code"] == "not_allowed" && o["hint"] == code("not_allowed").hint.0, "{o}");
+    }
     #[test]
     fn a_name_is_not_the_kind() {
         assert_eq!(kind("'the locked room' has no sound").id, "not_found");

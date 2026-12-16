@@ -104,7 +104,7 @@ pub(super) fn from_subtitles(app: &App, a: &Args, seq: &Sequence) -> Result<Out>
                 name: (last + 1 + k as u32).to_string(),
                 note: line.clone(),
                 color: LabelColor::Yellow,
-                cue: Some(Cue { character: who.clone(), of: 0 }),
+                cue: Some(Box::new(Cue { character: who.clone(), of: 0 })),
                 ..Default::default()
             };
             made.push(format!("marker:{}", ed::add_marker(p, seq.id, m)?));

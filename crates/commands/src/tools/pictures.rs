@@ -14,6 +14,14 @@ pub(crate) struct Pic {
     /// An effect is missing from it.
     undrawn: Option<String>,
 }
+#[cfg(test)]
+impl Pic {
+    /// A picture of one grey, or one that lacks its media for this reason (`Fault::word`).
+    pub(crate) fn plain(w: u32, h: u32, grey: f32, why: Option<&str>) -> Pic {
+        let image = Img { w, h, px: vec![[grey, grey, grey, 1.0]; (w * h) as usize], color_space: "srgb".into() };
+        Pic { image, warnings: vec![], said: json!({}), why: why.map(|w| (format!("not there: {w}"), w.to_string())), undrawn: None }
+    }
+}
 impl From<Picture> for Pic {
     fn from(p: Picture) -> Pic {
         let mut said = json!({});
@@ -63,6 +71,25 @@ impl Pic {
             None => Ok(()),
             Some(w) => bail!("{w}"),
         }
+    }
+    /// Its media did not come in time (`FrameFault::late`): nothing is wrong with them, and asked again it may be there.
+    pub fn late(&self) -> bool {
+        self.why.as_ref().is_some_and(|w| matches!(w.1.as_str(), "late" | "unavailable"))
+    }
+    /// What stands for a picture that is not there yet: a field that says so, and not the black of what was not drawn.
+    pub fn stood_for(&mut self) {
+        let (w, h) = (self.image.w.max(2), self.image.h.max(2));
+        let size = (h as f32 * 0.09).clamp(9.0, 40.0);
+        let mut c = pn_render::text_ffi::Canvas::new(w, h, [0.30, 0.27, 0.24, 1.0]);
+        c.draw(|p| {
+            let face = pn_render::text_ffi::Face::ui(600, size);
+            let ink = [0.95, 0.80, 0.55, 1.0];
+            p.text("not decoded in time", w as f32 / 2.0, h as f32 / 2.0 - size * 0.3, &face, ink, 0.5);
+            p.text("no picture: late", w as f32 / 2.0, h as f32 / 2.0 + size * 1.1, &pn_render::text_ffi::Face::ui(400, size * 0.8), ink, 0.5);
+        });
+        let mut i = c.image();
+        i.color_space = self.image.color_space.clone();
+        self.image = i
     }
     /// The word for why there is no picture.
     pub fn word(&self) -> Option<String> {

@@ -23,14 +23,14 @@ The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripp
 ### How things are handled
 
 - A press selects. What is selected shows its settings in the Inspector.
-- A double press opens: a clip its source, a title its text, a node its first parameter, a job its file.
+- A double press opens: a clip its source, a title its text, a generator, an effect and a node its first parameter, a marker its note, a track its lanes, a job its file, a keyframe (on a clip or in the lanes of a track), a point of a curve or of a window or an EQ band its value to type. It does so wherever the thing is shown: in the timeline, the Shots, the Index, the mixer and the Inspector, and `⌘↩` does the same. It never renames: `↩` does. On a control that shows a value it puts the value back.
 - A right press shows the menu of the thing, with everything that can be done to it.
 - A drag moves a thing or changes a value. `⇧` while dragging is careful: a tenth of the way, on one axis, without snapping. `⌘` is stepped: from target to target, round values. `⌥` drags a copy.
 - `⌫` removes, `⇧⌫` removes and closes the time, `D` switches off and on, `S` solos, `R` resets, `↩` renames or types the value, `⌘D` duplicates, `[` and `]` move by one unit, `↑` `↓` go to the one before and behind. These keys do the same to clips, nodes, windows, markers, jobs and every other thing.
 - Nothing is removed while it only follows the playhead: press it first.
 - `⇧⌘/` (Why) explains a value or an automatic decision.
-- Numbers: drag them, or double-click and type; sums such as `1+2` are worked out. A double-click on the name of a number resets it. A value that is not possible stays in the field with the range that is.
-- A double press on a divider between panels, the edge of a track or a column, a zoom or size slider or the line of a comparison puts it back.
+- Numbers: drag them, or click and type; sums such as `1+2` are worked out, also in times (`1:00:00+12`), and `+=12` adds to what is there. A double-click puts a value back: on the number itself or its name, a slider, a knob, a fader, a wheel, a bar, the ends of a range, a handle in the picture, the line or the fade of a clip, or the automation line of a track (where it is double-clicked). A timecode is typed after a click or a double-click. A colour opens its picker with a click. A value that is not possible stays in the field with the range that is.
+- A double press on a divider between panels, the edge of a track or a column, a zoom or size slider or the line of a comparison puts it back. `Esc` while you drag one gives back the size that it had.
 - Two fingers pan, pinch or `⌘`-scroll zooms at the pointer, `Z` fits the panel under the pointer.
 
 ### Without a pointer
@@ -39,9 +39,10 @@ Everything in the window is reached by keys when Keyboard navigation is on (Syst
 
 - Controls that stand together are one stop: the arrows go from one to the next, `Space` or `↩` presses, `[` and `]` change a slider, knob, fader or wheel.
 - A list, a tree, the nodes, the points of a curve and the timeline are one stop each: `↑` `↓` choose in it, `⌘↑` `⌘↓` its first and last.
-- `⌃↩` opens the menu of what has the keyboard, else of what is selected.
+- `⌃↩` opens the menu of what has the keyboard, else of what is selected. `⌃M` opens the menu of the place where the pointer is, as a right click there does.
 - The edges between panels and under tracks come last: the arrows go from one to the next, `[` and `]` pull.
 - Nodes: `Space` on the end of a wire and then on another end connects them, `⌫` on a wire removes it.
+- `⌃P` puts a cross over what has the keyboard, which does what the pointer does: the arrows move it (`⇧` by a point, `⌘` far), `Space` holds the button down while the arrows drag, `↩` clicks (twice: a double click), `⌥↩` is an `⌥`-click and `⌘↩` a `⌘`-click, which chooses one more, `⌃M` or `⌃↩` is a right click: the menu of that place opens, also where nothing is, and the keys are the menu's until it is closed (on the empty node graph it has Add node). `Esc` ends it (while `Space` is held it first takes back what is carried, as with the pointer). While you type into a field, the keys are the field's: `↩` settles what you typed. So an outline is drawn with the pen, a stroke painted, a colour picked in the picture, the handle of an ease pulled and a point set anywhere on a curve, with keys alone.
 - A parameter follows another one: `⌥⌘C` copies the address of the one, `=@` and that address are typed into the other.
 - Transcript: `[` and `]` carry the chosen words (of one word its paragraph) to the paragraph before or behind.
 - The size of the interface is `⌥⌘=` and `⌥⌘-`; increased contrast and reduced motion follow the system or are set in the settings of the application.

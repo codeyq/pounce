@@ -251,8 +251,9 @@ impl Index {
                     Some(o) => s.click(o, None),
                     None => s.hold(),
                 },
-                ItemEvent::Open(_) => ui.run("object.open"),
-                ItemEvent::Rename(_) => ui.run("object.edit"),
+                // (here and now: the list takes `object.open` and `object.edit` itself, and would be handed its own command in every pass)
+                ItemEvent::Open(o) => crate::verbs::object::open_object(s, ui, &o),
+                ItemEvent::Rename(o) => crate::verbs::object::rename(s, ui, &o),
                 ItemEvent::Verb(v) => crate::verbs::media::object(s, ui, &v),
                 ItemEvent::Menu(o, _) => {
                     self.menu = o;

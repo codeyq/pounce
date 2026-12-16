@@ -146,6 +146,30 @@ fn a_set_has_one_lens() {
     d.photo(json!({"op": "edit", "ids": d.clips[..1], "alone": true, "values": {"distortion": 40}}));
     assert_eq!(of(cv::DISTORT), [0.4, 0.2, 0.0]);
 }
+/// The second term of the lens (Edge distortion) the same: of the whole set unless one photo is meant, so much more where it is said so, within -100..100, what is
+/// left of each has no empty corner, and one step goes back.
+#[test]
+fn a_set_has_one_lens_at_its_edges_too() {
+    let d = desk("lens-edge", &[&[], &[], &[]]);
+    d.f.call("grade_group", json!({"op": "add", "clips": d.clips[..2], "name": "G", "timeline": "A"}));
+    use pn_model::schemas::cv;
+    let sc = pn_model::schemas::clip_video();
+    let of = |k: usize| (0..3).map(|i| d.clip(i).video.f(sc, k, pn_base::Time::ZERO)).collect::<Vec<_>>();
+    let crops = || (0..3).map(|i| d.clip(i).video.get(sc, cv::CROP, pn_base::Time::ZERO)).collect::<Vec<_>>();
+    let was = crops();
+    let o = d.edit(&d.clips[..1], json!({"edge_distortion": 30}));
+    assert!(of(cv::DISTORT_EDGE) == [0.3, 0.3, 0.0] && of(cv::DISTORT) == [0.0; 3], "{:?} {o}", of(cv::DISTORT_EDGE));
+    let now = crops();
+    assert!(now[0].iter().all(|v| *v > 1.0) && now[1].iter().all(|v| *v > 1.0) && now[2] == was[2], "what is left has no empty corner: {now:?}");
+    d.photo(json!({"op": "edit", "ids": d.clips[..1], "alone": true, "values": {"edge_distortion": -20}}));
+    assert_eq!(of(cv::DISTORT_EDGE), [-0.2, 0.3, 0.0]);
+    d.photo(json!({"op": "edit", "ids": d.clips[..1], "alone": true, "values": {"edge_distortion": {"add": 10}}}));
+    assert!((of(cv::DISTORT_EDGE)[0] + 0.1).abs() < 1e-6, "{:?}", of(cv::DISTORT_EDGE));
+    d.f.undo();
+    assert_eq!(of(cv::DISTORT_EDGE), [-0.2, 0.3, 0.0], "one step");
+    let e = d.f.no("photo", json!({"op": "edit", "ids": d.clips[..1], "values": {"edge_distortion": 150}}));
+    assert!(e.contains("edge_distortion is from -100 to 100"), "{e}");
+}
 /// What is drawn over the first lies in all of them; as long as it is a copy it is the same mask. Found things are the same as what they are.
 #[test]
 fn masks_that_are_copies_are_the_same() {

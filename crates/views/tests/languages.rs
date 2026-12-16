@@ -594,6 +594,8 @@ fn keys_and_presets_have_their_words() {
     let transition = pn_model::schemas::transition("split").unwrap();
     assert_eq!((split.name(), pn_ui::i18n::pick(transition.en, transition.zh)), ("Teilen", "Teilung"));
     assert_eq!((pn_ui::i18n::tr("nodes.group").text, pn_ui::i18n::tr("capture.go").text), ("Gruppe", "Aufnehmen"));
+    // the page and the pace that are both "Quick" in English: the page bar says the page, short, as the palette means it
+    assert_eq!((pn_ui::i18n::tr("page.cut").text, pn_ui::i18n::tr("assemble.quick").text), ("Schnell", "Zügig"));
     set_thread_lang(None);
 }
 /// A word that a list has for one place (`§key`) has its place: a text of the interface, or a command.

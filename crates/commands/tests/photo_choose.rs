@@ -210,10 +210,50 @@ fn photos_go_onto_paper() {
     assert!(has(&b, "/DeviceCMYK") && has(&b, "/N 4") && !has(&b, "/Width 600"), "at 100 pixels to an inch less is enough");
     let said = pn_interchange::report::pdf::text_of(&b);
     assert!(said.len() == 1 && (0..3).all(|i| said[0].contains(&format!("DSC_000{i}"))) && !said[0].contains("DSC_0003"), "{said:?}");
+    // a book: the first on the cover with the name of the album, the two others on one page, square
+    d.f.call("photo", json!({"op": "tag", "ids": [c[1]], "title": "Morning"}));
+    let o = d.f.call("photo", json!({"op": "print", "album": "A", "path": to, "overwrite": true, "book": true}));
+    assert_eq!((&o["pages"], &o["paper_mm"]), (&json!(2), &json!([210.0, 210.0])), "{o}");
+    let said = pn_interchange::report::pdf::text_of(&std::fs::read(&to).unwrap());
+    assert_eq!(said.iter().map(|p| p.trim().to_string()).collect::<Vec<_>>(), ["A", "Morning\n1"], "{said:?}");
+    // one with four stars has a page of its own
+    d.f.call("photo", json!({"op": "tag", "ids": [c[2]], "rating": 4}));
+    assert_eq!(d.f.call("photo", json!({"op": "print", "album": "A", "path": to, "overwrite": true, "book": true}))["pages"], json!(3));
+    assert!(d.f.no("photo", json!({"op": "print", "album": "A", "path": to, "overwrite": true, "book": true, "columns": 2})).contains("contact sheets"));
     for (a, why) in [(json!({"margin": 200}), "0 to 100"), (json!({"margin": 90, "paper": "a6"}), "leave nothing"), (json!({"paper": "a9"}), "a4"), (json!({"paper": "12x14"}), "no paper"), (json!({"space": "srgb", "profile": PAPER}), "not both")] {
         let mut v = json!({"op": "print", "album": "A", "path": to, "overwrite": true});
         a.as_object().unwrap().iter().for_each(|(k, x)| v[k] = x.clone());
         let no = d.f.no("photo", v);
         assert!(no.contains(why), "{a}: {no}");
     }
+}
+/// While a photo is developed the viewer shows what its camera made of it with the crop cut out (`photo_kept`): that crop, as `get` says it, in shares of the
+/// picture; none where more than a crop was done to it (straightened, mirrored), which that picture is not.
+#[test]
+fn what_stands_in_for_a_photo_is_its_crop_alone() {
+    let d = desk("kept");
+    let id = wall(&d, "a.jpg", 1.0, 1.0);
+    let o = d.f.call("photo", json!({"op": "album", "name": "A", "ids": [id]}));
+    let c = o["added"][0]["clip"].as_str().unwrap().to_string();
+    let kept = |d: &Desk| {
+        let (p, c) = (d.f.app.project(), clip(d, &c));
+        let q = p.sequences.values().find(|s| s.clip(c.id).is_some()).unwrap().clone();
+        pn_commands::tools::photo_kept(&q, &c, p.media.get(&c.media).unwrap())
+    };
+    let said = |d: &Desk| {
+        let x: Vec<f32> = d.f.call("photo", json!({"op": "get", "ids": [c]}))["photos"][0]["crop"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        [x[0], x[1], x[0] + x[2], x[1] + x[3]]
+    };
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 2e-3);
+    assert_eq!(kept(&d), Some([0.0, 0.0, 1.0, 1.0]));
+    // 1200 by 800, square: the middle 800
+    d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"aspect": "1:1"}}));
+    let k = kept(&d).unwrap();
+    assert!(near(k, [1.0 / 6.0, 0.0, 5.0 / 6.0, 1.0]) && near(k, said(&d)), "{k:?} {:?}", said(&d));
+    d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"straighten": 3}}));
+    assert_eq!(kept(&d), None, "straightened");
+    d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"straighten": 0, "flip_h": true}}));
+    assert_eq!(kept(&d), None, "mirrored");
+    d.f.call("photo", json!({"op": "edit", "ids": [c], "values": {"flip_h": false}}));
+    assert!(kept(&d).is_some_and(|k| near(k, said(&d))));
 }

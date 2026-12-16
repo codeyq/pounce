@@ -1497,8 +1497,9 @@ pub fn program(text: &str) -> Arc<Res<Program>> {
 pub const CODE: &str = "code";
 static PLAIN: [ParamDef; 1] = [txt(CODE, "Code", "代码", "code")];
 pub static SCHEMA: ParamSchema = ParamSchema { id: "comp.custom", en: "Custom", zh: "自定义", category: "custom", defs: &PLAIN, flags: 0 };
-/// The parameters of a custom node: its code, and what that declares. One schema per set of declarations and process (so many that a person never sees
-/// the end of it; after that the code alone).
+/// The parameters of a custom node: its code, and what that declares. One schema per set of declarations and process, kept for the process: every set that
+/// was ever given has its own, however many there are (names and labels are kept once each, so a set costs its definitions alone, some hundred bytes a
+/// value: less than the text of the program that the history of the project keeps of each change anyway).
 pub fn schema(text: &str) -> &'static ParamSchema {
     type Key = Vec<(String, String, u8, [u32; 4], Option<[u32; 2]>)>;
     static KNOWN: OnceLock<Mutex<HashMap<Key, &'static ParamSchema>>> = OnceLock::new();
@@ -1512,10 +1513,16 @@ pub fn schema(text: &str) -> &'static ParamSchema {
     if let Some(s) = known.get(&key) {
         return s;
     }
-    if known.len() >= 4096 {
-        return &SCHEMA;
-    }
-    let keep = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+    static WORDS: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    let mut words = WORDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let mut keep = |s: &str| -> &'static str {
+        if let Some(w) = words.get(s) {
+            return w;
+        }
+        let w: &'static str = Box::leak(s.to_string().into_boxed_str());
+        words.insert(w);
+        w
+    };
     let mut defs: Vec<ParamDef> = PLAIN.to_vec();
     for d in &p.params {
         let (id, name) = (keep(&d.id), keep(&d.label));

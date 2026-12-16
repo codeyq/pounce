@@ -70,6 +70,10 @@ fn filled_in(t: &str) -> bool {
     let camera = ["CAMERA", "SONY DSC", "PICTURE", "DCIM"];
     t.eq_ignore_ascii_case("default") || !t.contains(char::is_lowercase) && camera.iter().any(|c| t.contains(c)) || t.starts_with("Exif_JPEG")
 }
+/// Where the file of a photo says it was taken.
+pub(super) fn file_place(photo: &Path) -> Option<[f64; 2]> {
+    within(photo)?.place
+}
 /// What stands in the file of a photo itself: stars that its camera gave, and what was written into it since.
 fn within(photo: &Path) -> Option<Xmp> {
     let mut x = xmp::read(&pn_media::xmp(photo).ok()?).ok()?;
@@ -93,17 +97,28 @@ fn fill(m: &mut MediaItem, x: &Xmp) -> Vec<&'static str> {
     };
     take(m, &x)
 }
-/// Photos that come into an album and of which nobody has said anything yet bring what they say themselves, and what their sidecars say.
+/// Photos that come into an album and of which nobody has said anything yet bring what they say themselves, and what their sidecars say. Where a photo was
+/// taken, as its file says it, is the file's whatever was said of it (an import reads it; an item of an older version has it only in the file).
 pub(super) fn came(p: &mut Project, new: &[Id]) -> Result<()> {
     let free = |m: &MediaItem| m.rating == 0 && m.keywords.is_empty() && m.label == L::None && m.notes.is_empty();
-    let all: Vec<(Id, PathBuf)> = new.iter().filter_map(|i| p.media.get(i)).filter(|m| free(m) && !m.offline).map(|m| (m.id, PathBuf::from(&m.path))).collect();
+    let placed = |m: &MediaItem| m.info.meta.contains_key("gps");
+    let all: Vec<(Id, PathBuf, bool)> = new.iter().filter_map(|i| p.media.get(i)).filter(|m| (free(m) || !placed(m)) && !m.offline).map(|m| (m.id, PathBuf::from(&m.path), free(m))).collect();
     // (a damaged one is told where somebody asks for it)
-    let told: Vec<(Id, Option<Xmp>, Option<Xmp>)> = all.into_par_iter().map(|(id, f)| (id, within(&f), beside(&f).and_then(|f| read(&f).ok()))).collect();
-    for (id, own, side) in told.iter().filter(|t| t.1.is_some() || t.2.is_some()) {
+    let told: Vec<(Id, bool, Option<Xmp>, Option<Xmp>)> = all.into_par_iter().map(|(id, f, free)| (id, free, within(&f), beside(&f).filter(|_| free).and_then(|f| read(&f).ok()))).collect();
+    for (id, free, own, side) in told.iter().filter(|t| t.2.is_some() || t.3.is_some()) {
         let m = p.media_mut(*id)?;
-        // a sidecar is what was said last
-        own.iter().for_each(|x| drop(fill(m, x)));
-        side.iter().for_each(|x| drop(take(m, x)))
+        if let Some(at) = own.as_ref().and_then(|x| x.place).filter(|_| !placed(&*m)) {
+            m.info.meta.insert("gps".into(), pn_model::place_text(at));
+            // (what an older version kept of it as told is the file's)
+            if super::place::told(m).is_some_and(|t| (t[0] - at[0]).abs() <= super::place::SAME && (t[1] - at[1]).abs() <= super::place::SAME) {
+                m.fields.remove("gps");
+            }
+        }
+        if *free {
+            // a sidecar is what was said last
+            own.iter().for_each(|x| drop(fill(m, x)));
+            side.iter().for_each(|x| drop(take(m, x)))
+        }
     }
     Ok(())
 }

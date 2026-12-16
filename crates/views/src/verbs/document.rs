@@ -754,7 +754,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         "timeline.stack" => {
             let next = match s.win.stack {
                 Some(_) => None,
-                None => s.ids(crate::objects::Kind::Timeline).into_iter().find(|i| s.seq().is_none_or(|q| q.id != *i)).or_else(|| crate::stack::others(s).first().map(|q| q.id)),
+                None => s.ids(crate::objects::Kind::Timeline).into_iter().find(|i| s.seq().is_none_or(|q| q.id != *i)).or_else(|| crate::stack::others(s).first().map(|q| q.0)),
             };
             crate::stack::set(s, ui, next)
         }

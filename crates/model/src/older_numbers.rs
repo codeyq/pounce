@@ -547,7 +547,11 @@ fn each_set<'a>(p: &'a Project, f: &mut dyn FnMut(Whose, &'a ParamSet)) {
     p.comps.values().for_each(|c| comp_sets(c, c.id, true, f));
     p.stills.iter().for_each(|s| grade_sets(&s.grade, None, f));
     p.groups.iter().for_each(|g| group_sets(g, f));
-    p.sequences.values().for_each(|s| seq_sets(s, f));
+    // (a timeline that is not read is written as its file has it, while a file is written: `timelines`)
+    match crate::timelines::marking() {
+        true => p.sequences.loaded().for_each(|(_, s)| seq_sets(s, f)),
+        false => p.sequences.values().for_each(|s| seq_sets(s, f)),
+    }
     p.story.variants.values().flat_map(|v| v.made.values()).for_each(|c| clip_sets(c, f));
 }
 fn media_sets<'a>(m: &'a MediaItem, f: &mut dyn FnMut(Whose, &'a ParamSet)) {

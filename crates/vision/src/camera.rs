@@ -32,6 +32,8 @@ impl From<pn_model::StabModel> for Model {
             pn_model::StabModel::Similarity => Model::Similarity,
             pn_model::StabModel::Perspective => Model::Perspective,
             pn_model::StabModel::Gyro => Model::Gyro,
+            // (the film is held where it lay: shifts alone)
+            pn_model::StabModel::Perforations => Model::Translation,
         }
     }
 }
@@ -299,14 +301,16 @@ impl CameraTracker {
             Readout::Known(r) => (r.clamp(0.0, 1.0), false),
             Readout::Measure => (0.0, true),
         };
+        // the motion as the registrar measured it, which stays where no readout is found
+        let found: Vec<Mat3> = self.path.motion.iter().map(|m| m.m).collect();
         // every round corrects the evidence a little better, so more of the bent rows agree and the next estimate sees them too
         for round in 0..8 {
-            let (found, motion) = self.solve(readout);
+            let (seen, motion) = self.solve(readout);
             let mut step = 0.0;
             if measure {
-                step = match found {
+                step = match seen {
                     Some(d) => (readout + d).clamp(0.0, 1.0) - readout,
-                    // not distinguishable from a global shutter
+                    // not distinguishable from a global shutter, or not what the parts of the picture agree on
                     None if round == 0 => return self.path,
                     None => 0.0,
                 };
@@ -321,6 +325,10 @@ impl CameraTracker {
                 break;
             }
         }
+        if readout <= 0.0 {
+            // (straight rows: the motion is what was measured, not what two frames alone fit it to be, which moves near and far things less alike)
+            self.path.motion.iter_mut().zip(&found).for_each(|(p, m)| p.m = *m);
+        }
         self.path.readout = readout;
         self.path
     }
@@ -331,7 +339,8 @@ impl CameraTracker {
         let k = scaling(self.h, self.h);
         // fitted in pixels, where the thresholds of `fit` are meant
         let o = FitOptions { dof: self.o.model.dof(), center: [0.0; 2], radius: 0.5 * self.h, threshold: 1.5, rounds: 80 };
-        let (mut out, mut sums) = (vec![], Sums::default());
+        // the whole picture, and its top, bottom, left and right halves: a shutter bends every part alike, near and far things moving differently do not
+        let (mut out, mut sums, mut parts) = (vec![], Sums::default(), [Sums::default(), Sums::default(), Sums::default(), Sums::default()]);
         for (i, r) in self.records.iter().enumerate() {
             let Some(r) = r else {
                 out.push(None);
@@ -356,24 +365,39 @@ impl CameraTracker {
                     (b, [b[0] - q[0], b[1] - q[1]], [gb[0] - jac[0] * ga[0] - jac[1] * ga[1], gb[1] - jac[2] * ga[0] - jac[3] * ga[1]])
                 })
                 .collect();
-            match self.o.model {
-                Model::Perspective => sums.add::<8>(&rows, |p| {
-                    [
-                        [1.0, 0.0],
-                        [0.0, 1.0],
-                        [-p[1], p[0]],
-                        p,
-                        [p[0], -p[1]],
-                        [p[1], p[0]],
-                        [p[0] * p[0], p[0] * p[1]],
-                        [p[0] * p[1], p[1] * p[1]],
-                    ]
-                }),
-                _ => sums.add::<4>(&rows, |p| [[1.0, 0.0], [0.0, 1.0], [-p[1], p[0]], p]),
+            let half = |k: usize, p: &P2| match k {
+                0 => p[1] < 0.0,
+                1 => p[1] >= 0.0,
+                2 => p[0] < 0.0,
+                _ => p[0] >= 0.0,
+            };
+            for (k, sums) in std::iter::once((4, &mut sums)).chain(parts.iter_mut().enumerate()) {
+                let rows: Vec<(P2, P2, P2)> = rows.iter().filter(|r| k == 4 || half(k, &r.0)).copied().collect();
+                match self.o.model {
+                    Model::Perspective => sums.add::<8>(&rows, |p| {
+                        [
+                            [1.0, 0.0],
+                            [0.0, 1.0],
+                            [-p[1], p[0]],
+                            p,
+                            [p[0], -p[1]],
+                            [p[1], p[0]],
+                            [p[0] * p[0], p[0] * p[1]],
+                            [p[0] * p[1], p[1] * p[1]],
+                        ]
+                    }),
+                    _ => sums.add::<4>(&rows, |p| [[1.0, 0.0], [0.0, 1.0], [-p[1], p[0]], p]),
+                }
             }
             out.push(Some(h));
         }
-        (sums.estimate(readout > 0.0), out)
+        let all = sums.estimate(readout > 0.0);
+        // where the halves of the picture disagree on how late its rows are, what bends them is not the shutter (or not it alone): things near and far
+        // that move differently as the camera travels, below or above. Rows cannot straighten that, and a readout guessed of it bends the picture where
+        // it was straight. (Measured on drawn walks: there one half says less than a tenth of the whole or the opposite; a shutter alone makes each half
+        // say 0.6 to 1.5 times the whole, the top and the bottom a little apart where the readout is long, as the first estimate is a straight line.)
+        let agree = |d: f64| d <= 0.0 || parts.iter().all(|p| p.estimate(true).is_none_or(|(e, sigma)| e + 3.0 * sigma >= 0.4 * d && e - 3.0 * sigma <= 2.5 * d));
+        (all.filter(|(d, _)| readout > 0.0 || agree(*d)).map(|(d, _)| d), out)
     }
 }
 /// Least squares for one common factor: how much of the residuals late rows explain, after removing everything the motion model could explain.
@@ -419,13 +443,14 @@ impl Sums {
             self.count += 2;
         }
     }
-    fn estimate(&self, started: bool) -> Option<f64> {
+    /// The change of the readout and its uncertainty.
+    fn estimate(&self, started: bool) -> Option<(f64, f64)> {
         if self.den < 1e-12 || self.count < 200 {
             return None;
         }
         let d = self.num / self.den;
         let sigma = ((self.res - d * self.num).max(0.0) / self.count as f64 / self.den).sqrt();
-        (started || (d > 0.03 && d > 5.0 * sigma)).then_some(d)
+        (started || (d > 0.03 && d > 5.0 * sigma)).then_some((d, sigma))
     }
 }
 /// The picture's motion from one frame to its neighbours: where the content of the frame is up to two frames earlier and later.

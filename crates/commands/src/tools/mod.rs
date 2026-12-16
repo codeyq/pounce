@@ -2,6 +2,7 @@
 mod analyze;
 mod align_frame;
 mod leaves;
+pub(crate) mod lut_table;
 mod attributes;
 mod audio;
 mod auto_key;
@@ -76,7 +77,7 @@ pub(crate) use render::{any_replaces as render_replaces, carried as render_carri
 pub use render::{hooks_of_person, replaced as jobs_replace};
 pub use speech::{As, HeardAs};
 use photo::named as photo_named;
-pub use photo::{border as photo_border, collage as photo_collage, document as photo_document, look_of as photo_look, bytes as photo_bytes, part as photo_part, room as photo_room, shown as photo_shown, whole as photo_whole};
+pub use photo::{border as photo_border, collage as photo_collage, document as photo_document, look_of as photo_look, bytes as photo_bytes, part as photo_part, kept as photo_kept, room as photo_room, shown as photo_shown, whole as photo_whole};
 pub use photo::blur as photo_blur;
 pub use photo::effects as photo_effects;
 pub use photo::hdr as photo_hdr;

@@ -80,11 +80,13 @@ fn a_job_of_photos_waits_is_cancelled_and_held() {
     assert!(queue(&d)[0].photos.as_ref().unwrap().clips.is_empty(), "an album: what it has when the job runs");
     d.f.call("render", json!({"op": "remove", "job": o["job"]}));
     assert!(queue(&d).is_empty());
-    // the Mac rests: a job that is begun waits, and is cancelled while it waits; nothing is written
+    // the Mac rests: a job that the person begins meanwhile waits, and is cancelled while it waits; nothing is written (what a program does, and the
+    // person's hand in the window, show that the Mac is awake: b_mend_wake)
     assert!(ex.rest(Duration::from_secs(5)));
-    let o = d.f.call("render", json!({"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("cancelled")}));
-    assert_eq!(d.f.call("job", json!({"op": "get", "job": o["job"]}))["state"], "queued");
-    d.f.call("render", json!({"op": "cancel", "job": o["job"]}));
+    let person = pn_commands::Ctx { actor: "person", ..pn_commands::Ctx::none() };
+    let o = d.f.app.call(&person, "render", json!({"op": "add", "photos": [clips[0]], "values": {"format": "png"}, "path": d.dir.join("cancelled")})).unwrap().json;
+    assert_eq!(d.f.app.call(&person, "job", json!({"op": "get", "job": o["job"]})).unwrap().json["state"], "queued");
+    d.f.app.call(&person, "render", json!({"op": "cancel", "job": o["job"]})).unwrap();
     ex.wake();
     let s = wait(&d, &o["job"]);
     assert_eq!(s["state"], "cancelled", "{s}");

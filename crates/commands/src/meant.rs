@@ -12,7 +12,7 @@ fn what(p: &Project, at: &str) -> String {
     let media = |i: Id| p.media.get(&i).map(|m| pn_base::ground::plain(std::path::Path::new(&*m.path)).to_string_lossy().into_owned()).unwrap_or_default();
     match kind {
         "media" => media(id),
-        "clip" => p.sequences.values().find_map(|s| s.clip(id)).map(|c| if c.media == 0 { format!("{:?} {}", c.kind, c.name) } else { media(c.media) }).unwrap_or_default(),
+        "clip" => p.sequences.having_id(id).find_map(|s| s.clip(id)).map(|c| if c.media == 0 { format!("{:?} {}", c.kind, c.name) } else { media(c.media) }).unwrap_or_default(),
         "timeline" => p.sequences.get(&id).map(|s| s.name.to_string()).unwrap_or_default(),
         "bin" => p.bins.iter().find(|b| b.id == id).map(|b| b.name.to_string()).unwrap_or_default(),
         "job" => p.queue.iter().find(|j| j.id == id).and_then(|j| Some(pn_engine::job::output_path(j, p, pn_engine::job::sequence(p, j)?).to_string_lossy().into_owned())).unwrap_or_default(),

@@ -65,18 +65,15 @@ struct Seen {
     to_source: geom::Mat3,
     looked: usize,
 }
-fn of_a_still(seq: &SequenceRef, clip: &Clip, m: &MediaItem) -> Result<Seen> {
-    let i = pn_media::load_image(std::path::Path::new(&m.path))?;
-    let rgb: Vec<u8> = i.px.iter().flat_map(|p| [0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
-    let p = pn_vision::frames::Picture::from_rgb(i.w, i.h, &rgb);
-    let key = clip.local_time(clip.start);
-    let (w, h) = (seq.width.max(1), seq.height.max(1));
-    let g = pn_render::geometry(clip, key, i.w as f64, i.h as f64, seq, w, h);
+fn of_a_still(app: &App, seq: &SequenceRef, clip: Id) -> Result<Seen> {
+    let s = Shot::seen(app, seq, clip)?;
+    // (as it is shown: its colours, and as it was turned by hand)
+    let p = picture_of_photo(&s.f.media, pn_vision::mask::PHOTO)?;
     Ok(Seen {
         people: apple::faces(&p, false, false)?.into_iter().filter(|f| f.confidence >= 0.5).map(|f| vec![(0, f.bounds)]).collect(),
-        shows: vec![(clip.start, key, 0)],
         here: 0,
-        to_source: g.inv.mul(&geom::scaling(w as f64, h as f64)),
+        to_source: s.to_source(0),
+        shows: s.shows.into_iter().take(1).collect(),
         looked: 1,
     })
 }
@@ -136,7 +133,7 @@ pub(super) fn add(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     ensure!(e.masks.is_empty(), "{target} has outlines already, and all of them move together: delete them first (mask op=delete), or add the effect once more");
     let still = app.project().read_by(&c0).filter(|m| c0.kind == ClipKind::Media && m.info.is_still());
     let Seen { people, shows, here, to_source, looked } = match still {
-        Some(m) => of_a_still(&seq, &c0, &m)?,
+        Some(_) => of_a_still(app, &seq, clip)?,
         None => of_a_movie(app, c, a, &seq, clip)?,
     };
     let n = people.len();

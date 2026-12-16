@@ -112,7 +112,7 @@ impl Catalog {
                 self.gone = p.trashed_bins();
                 self.quiet = p.quiet_bins();
             }
-            let seqs = old.as_ref().is_some_and(|q| same(&p.sequences, &q.sequences) && same(&p.comps, &q.comps));
+            let seqs = old.as_ref().is_some_and(|q| p.sequences.len() == q.sequences.len() && p.sequences.all_keys().all(|k| p.sequences.same(k, &q.sequences)) && same(&p.comps, &q.comps));
             if !media {
                 self.read_media(p, waker);
             }
@@ -132,7 +132,8 @@ impl Catalog {
                 for m in p.media.values() {
                     *self.counts.entry(m.bin).or_default() += 1;
                 }
-                for q in p.sequences.values() {
+                // (of timelines that are not read, their text: `Glance`)
+                for q in p.sequences.glances() {
                     *self.counts.entry(q.bin).or_default() += 1;
                 }
             }
@@ -261,7 +262,7 @@ impl Catalog {
             smart::UNUSED => p.media.values().filter(|m| self.here(m) && !self.used.contains_key(&m.id)).count(),
             smart::REJECTED => p.media.values().filter(|m| self.here(m) && m.rating < 0).count(),
             smart::UNSURE => p.media.values().filter(|m| self.here(m) && unsure(m)).count(),
-            smart::TIMELINES => p.sequences.values().filter(|q| !self.gone.contains(&q.bin)).count(),
+            smart::TIMELINES => p.sequences.glances().filter(|q| !self.gone.contains(&q.bin)).count(),
             smart::GENERATORS => super::library::how_many(),
             smart::CAMERAS => self.cameras.len(),
             b if smart::is(b) => self.cameras.iter().find(|c| c.bin == b).map_or(0, |c| c.ids.len()),
@@ -343,10 +344,10 @@ impl Catalog {
             }
         }
         let timelines = searching || bin == smart::TIMELINES || (!smart::is(bin) && user.is_none());
-        for t in p.sequences.values().filter(|_| timelines) {
+        for t in p.sequences.glances().filter(|_| timelines) {
             let place = if searching { !t.off && !self.quiet.contains(&t.bin) } else { bin == smart::TIMELINES && !self.gone.contains(&t.bin) || t.bin == bin };
             if place && (!searching || q.matches_name(&t.name, &super::find::words_of(&[&t.name]))) {
-                v.push((Obj::Timeline(t.id), keys(&|c| seq_key(t, c))));
+                v.push((Obj::Timeline(t.id), keys(&|c| seq_key(&t, c))));
             }
         }
         // (they are not of this project: in the bins that one makes there are none)
@@ -405,10 +406,10 @@ impl Catalog {
 fn kind_rank(m: &MediaItem) -> f64 {
     if m.info.is_still() { 1.0 } else if m.info.has_video() { 0.0 } else { 2.0 }
 }
-fn seq_key(t: &Sequence, col: &str) -> Key {
+fn seq_key(t: &pn_model::timelines::Glance, col: &str) -> Key {
     match col {
         "name" => Key::Text(t.name.clone()),
-        "dur" => Key::Num(t.duration().secs()),
+        "dur" => Key::Num(t.duration.secs()),
         "rate" => Key::Num(t.rate.fps()),
         "res" => Key::Num(t.width as f64 * t.height as f64),
         "kind" => Key::Num(-1.0),

@@ -188,7 +188,7 @@ fn decompose_refuses_what_it_would_lose() {
             let g = Arc::new(default_grade(p));
             p.clip_mut(s, v).unwrap().versions.push(g)
         }),
-        ("stabilisation", |p, s, v, _| p.clip_mut(s, v).unwrap().stabilization = Some(Default::default())),
+        ("stabilisation", |p, s, v, _| p.clip_mut(s, v).unwrap().stabilization = Some(Box::new(Default::default()))),
         ("timeline grade", |p, _, _, i| {
             let g = Arc::new(default_grade(p));
             p.seq_mut(i).unwrap().grade = Some(g)

@@ -3,6 +3,7 @@
 //! sequences use intermediate textures. Grades with neighbourhood nodes (noise reduction, blur, effects) run their node graph as
 //! fused compute passes into node-space images; only the last fused segment runs inside the compositing pass.
 pub mod alpha;
+mod alone;
 pub mod comp;
 pub mod automatic;
 mod compose;

@@ -499,7 +499,7 @@ pub(super) fn graded(p: &Project, clip: Id) -> Option<Arc<Grade>> {
 pub fn alike(a: &Project, b: &Project) -> bool {
     // (timelines that nobody touched are the same)
     let (mut a, mut b) = (a.clone(), b.clone());
-    let same: Vec<Id> = a.sequences.iter().filter(|(i, q)| b.sequences.get(i).is_some_and(|x| Arc::ptr_eq(q, x))).map(|(i, _)| *i).collect();
+    let same: Vec<Id> = a.sequences.all_keys().filter(|i| b.sequences.contains_key(i) && a.sequences.same(i, &b.sequences)).copied().collect();
     for i in same {
         a.sequences.remove(&i);
         b.sequences.remove(&i);

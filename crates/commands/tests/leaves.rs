@@ -58,6 +58,11 @@ impl Kit {
         format!("node:{}/{}", &clip[5..], o["grades"][0]["nodes"][0]["id"])
     }
 }
+/// What a LUT leaves out, without what it says of its own accuracy ("approximated: a LUT of 9 points is up to … ΔE2000 from the grade"; grade_out.rs `left`): that
+/// is said of every coarse table, and is nothing of the grade that was left out.
+fn left(v: Vec<String>) -> Vec<String> {
+    v.into_iter().filter(|w| !w.starts_with("approximated: a LUT of ")).collect()
+}
 #[track_caller]
 fn has(v: &[String], want: &[&str]) {
     for w in want {
@@ -95,14 +100,15 @@ fn what_a_lut_cannot_hold() {
     let k = kit("lut");
     k.ok("grade", json!({"op": "cdl_set", "clips": [k.clip], "slope": [1.2, 1.0, 0.9], "offset": [0.02, 0.0, 0.0], "power": [1.0, 1.1, 1.0], "sat": 0.8}));
     let ask = json!({"op": "export", "clip": k.clip, "size": 9});
-    assert!(k.says("lut", ask.clone(), "plain.cube").is_empty(), "colours alone are written whole");
+    let v = k.says("lut", ask.clone(), "plain.cube");
+    assert!(left(v.clone()).is_empty(), "colours alone are written whole: {v:#?}");
     let plain = std::fs::read_to_string(k.dir.join("plain.cube")).unwrap();
     let n = k.node(&k.clip);
     k.ok("param_set", json!({"target": n, "values": {"blur": 20, "sharpen": 100, "mid_detail": 40}}));
     k.ok("grade_node", json!({"op": "window_add", "clip": k.clip, "node": n, "shape": "circle"}));
     k.ok("grade_node", json!({"op": "add", "clip": k.clip, "after": n, "kind": "fx", "fx": "gaussian_blur"}));
     k.ok("fx", json!({"op": "add", "clips": [k.clip], "type": "vignette"}));
-    let v = k.says("lut", ask.clone(), "some.cube");
+    let v = left(k.says("lut", ask.clone(), "some.cube"));
     has(
         &v,
         &[

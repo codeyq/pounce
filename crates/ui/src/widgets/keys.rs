@@ -298,6 +298,7 @@ impl<'a> KeyLanes<'a> {
         out.seek = self.ruler(ui, rect(time.x, head.y, time.w, head.h), &v);
         ui.draw.hline(r.x, head.b() - ui.draw.hair(), r.w, t.bg_app);
         let total: f32 = self.rows.iter().map(KeyRow::height).sum();
+        // (keyframes are objects: a double-click opens one, its value for typing, GT-2)
         let opts = ItemsOpts { movable: true, verbs: true, ..Default::default() };
         // Order of all keys, for ranges and siblings.
         let flat: Vec<(usize, usize)> =
@@ -537,7 +538,7 @@ impl<'a> KeyLanes<'a> {
                         let id = ui.id_of("value");
                         let cfg = NumCfg { bare: true, pad: 3.0, lit: c.subject, key: KeyState::None, ..NumCfg::of(d, v) };
                         let n = ui.number(id, nr, v.v[0], &cfg);
-                        c.take(ui, &n.resp);
+                        c.take_number(ui, &n, id, 0);
                         ui.number_node(id, d, v, &n, 0);
                         ui.emit_number(&mut c.acts, d, v, &n, id, 0);
                     })
@@ -574,7 +575,12 @@ impl<'a> KeyLanes<'a> {
             if o.double_clicked && h != GRAPH {
                 acts.push(KeyAct::Graph(ri, Some(GRAPH)));
             }
-            if o.dragging && o.delta.y != 0.0 || pulled != 0.0 {
+            if o.pressed || o.drag_started {
+                *ui.state::<f32>(hid) = h;
+            }
+            if ui.taken_back(&o) {
+                acts.push(KeyAct::Graph(ri, Some(*ui.state::<f32>(hid))));
+            } else if o.dragging && o.delta.y != 0.0 || pulled != 0.0 {
                 acts.push(KeyAct::Graph(ri, Some((h + if pulled != 0.0 { pulled } else { o.delta.y }).clamp(64.0, 320.0))));
             }
             let seg = format!("height.{}", row.seg);

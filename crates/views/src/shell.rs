@@ -181,6 +181,7 @@ impl Shell {
         ui.demos = Some(crate::demos::of);
         ui.menu_end = "assistant.ask";
         ui.cmds.register(verbs::view::HIDDEN);
+        ui.cmds.set_never(keyboard::never());
         crate::extensions::register(ui);
         // what the palette and the libraries look names up by
         static NAMES: std::sync::Once = std::sync::Once::new();
@@ -223,6 +224,9 @@ impl Shell {
             self.first(ui);
         }
         self.host.enter();
+        // whoever does something in the window shows that the Mac is awake, whether or not the system said so, once the clocks have seen it sleep (or no sleep
+        // came): after this pass, so that what the hand does lands on what it saw (Resume on a card is no Pause that the same hand made)
+        let acted = ui.input.acted();
         // what a control was set to do is not the person's hand, nor an agent's
         let by = ui.done_for();
         let control = by == crate::surfaces::BY;
@@ -317,6 +321,8 @@ impl Shell {
         self.subject(ui);
         crate::inspector::requests(ui, &mut self.s);
         self.escape(ui);
+        // (what is more fleeting than learning a control takes Esc first: a preview, the keyboard overview)
+        ui.set_esc_first(self.s.previewing() || self.s.win.keys != keyboard::Overlay::Off);
         if ui.command("view.maximize") {
             self.maximize(ui);
         }
@@ -350,6 +356,9 @@ impl Shell {
         }
         // (whether the panels of others are seen: one look at a field while the panel was never shown)
         self.panels.extensions.after();
+        if acted {
+            self.s.app.engine.sign_of_life("the window was used");
+        }
     }
     fn window(&mut self, ui: &mut Ui, full: Rect) {
         let mut r = full;

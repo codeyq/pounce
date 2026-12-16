@@ -117,6 +117,7 @@ A 3D table has the same size in all three directions	3Dテーブルは3方向す
 A CDL with a 0 cannot be turned round	0を含むCDLは反転できません
 A Cineon picture of {0} x {1} is out of range	{0} x {1}のCineon画像は範囲外です
 A collage takes 30 photos at most	コラージュは最大 30 枚です
+A cross that the arrow keys move does what the pointer does: Space holds, Return clicks, Esc ends.	矢印キーで動かす十字がポインタと同じことをします。スペースで押したまま、Returnでクリック、Escで終了。
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	DCPで決まります：映像サイズに応じたX'Y'Z'のJPEG 2000、フルレンジ
 A DPX picture of {0} x {1} is out of range	{0} x {1}のDPX画像は範囲外です
 A LUT is missing: what is made of it would be without	LUT が見つかりません：作成されるものには LUT が含まれません
@@ -1570,6 +1571,7 @@ Comments	コメント
 Comments and review	コメントとレビュー
 Comments to markers	コメントをマーカーに
 Comp	合成
+Comp page	合成ページ
 Compact	コンパクト
 Compare	比較
 Compare frames	フレームを比較
@@ -1584,7 +1586,6 @@ Compiling its kernels took more than {0} MB of memory and was ended	カーネル
 Compiling…	コンパイル中…
 Compose	自動構図
 Compose is on or off	自動構図はオンかオフです
-Compose page	合成ページ
 Compose places a crop of a shape: choose the shape too	自動構図は比率の切り抜きを配置します：比率も選んでください
 Composite	コンポジット
 Composition	コンポ
@@ -2011,7 +2012,8 @@ Drag the line to move band {n}: all six are in use	ラインをドラッグし�
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	線をドラッグしてポイントを引き出します · ⌥クリックでポインタの位置にポイントを設定します
 Drag the line to pull band {n} out of it, ⌥-click sets it	ラインをドラッグしてバンド{n}を引き出します、⌥クリックで設定
 Drag to a parameter to follow it	パラメーターにドラッグして追従
-Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	ドラッグ · ⇧ 微調整 · ⌘ ステップ · ⌥ コピー · ダブルクリックで入力
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to reset	ドラッグ · ⇧ 微調整 · ⌘ ステップ · ⌥ コピー · ダブルクリックでリセット
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · click to type · double-click to reset	ドラッグ · ⇧ 微調整 · ⌘ ステップ · ⌥ コピー · クリックで入力 · ダブルクリックでリセット
 Drag to move the edit · ⇧ careful	ドラッグで編集点を移動 · ⇧ 精密
 Drag to trim · hold T: what follows moves along · ⇧ careful	ドラッグでトリム · Tを押したまま：後続も移動 · ⇧ 精密
 Drag: draw · Esc: leave	ドラッグ：描画 · Esc：終了
@@ -2065,6 +2067,7 @@ EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
 Electronic music	電子音楽
+Esc always goes one level up: it cannot be a control	Esc は常に1つ上の階層に戻るため、コントロールにはできません
 EXR sequence (ACEScg)	EXR連番（ACEScg）
 EXR with alpha (ACEScg)	EXR、アルファ付き（ACEScg）
 Earlier by 1 ms	1 ms早く
@@ -2193,6 +2196,7 @@ Exponential	指数
 E♭	E♭
 Fastest is between 100 and {1} %	最大速度は 100～{1} % です
 Fifth above	5度上
+Fifth below	5度下
 Film Base	フィルムベース
 Film from text	テキストから動画
 Film from text…	テキストから動画…
@@ -2223,10 +2227,12 @@ ID photo…	証明写真…
 Import recordings or photos first	先に素材や写真を読み込んでください
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	画面収録で、入力、クリック、メニューを開いた場所に寄り、終わると戻ります。
 Instant film	インスタント写真
+instead of {name}	{name} の代わり
 Interval	音程
 Introduction	紹介
 Introduction made. Change the words	紹介を作成しました。文字を変更してください
 Keep alone	これだけ残す
+Key {key}	キー {key}
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	映像の下端に、再生位置とチャプター名を示すバーを置きます。
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	音に合わせて動くバーを映像の上に置きます。選んだクリップの音、または全体の音です。スペクトラムを選んでいるときは、音を聞き直します。
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	長さは 3 から 600 秒で、最長は最短より長くしてください
@@ -2281,8 +2287,10 @@ Passport of China, 33 × 48 mm	中国パスポート、33 × 48 mm
 Piano	ピアノ
 Piano music	ピアノ音楽
 Pitch Correction	ピッチ補正
-Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	写真の内容に合わせて切り抜きを配置します：顔を切らず、主役を三分割線に置きます
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds or in the middle	写真の内容に合わせて切り抜きを配置します：顔を切らず、主役を三分割線上か中央に置きます
 Plays the clip, runs it back at the same speed, and plays it again.	クリップを再生し、同じ速さで逆再生して、もう一度再生します。
+Pointer by keys	キーボードポインタ
+Pointer by keys · arrows move it · Space holds · Return clicks (⌘ ⌥ ⇧ as with a pointer) · {menu} menu · Esc ends · typing keeps its keys	キーボードポインタ · 矢印キーで移動 · スペースで押したまま · Returnでクリック（⌘ ⌥ ⇧ はポインタと同じ）· {menu}でメニュー · Escで終了 · 入力中はキーが入力欄のもの
 Pulse to the beat	ビートでズーム
 Punch in	1カットおきに寄る
 Put here	ここに置く
@@ -4296,8 +4304,10 @@ Nothing is downloaded: a network comes as a file	何もダウンロードしま�
 Pounce's own stands in for it	代わりに Pounce 付属のものを使用
 {0} here, {1} there	こちらは{0}、相手は{1}
 {0} is no aspect	{0} は比率ではありません
+{0} is no key	{0} はキーではありません
 {0} is no plug-in: a folder with {1}, a .metal file or a DCTL file	{0} はプラグインではありません：{1} を含むフォルダ、.metal ファイル、または DCTL ファイルが必要です
 {0} is not a value of the flight	{0} はフライトの値ではありません
+{0} is the shortcut of {1}: only you can put something else on it	{0} は {1} のショートカットです。別の機能を割り当てられるのはあなただけです
 {0} of a correction has to be three numbers	補正の{0}は3つの数値でなければなりません
 {0} s ({1} frames)	{0}秒（{1}フレーム）
 {1} to {2} is not in the timeline	{1} から {2} はタイムラインにありません
@@ -5581,6 +5591,7 @@ Queue	キュー
 Queue panel	キューパネル
 Queued	待機中
 Quick	速い
+Quick	快剪	クイック
 Quick render	クイックレンダー
 Quick render as	クイックレンダー
 Quick strip	クイックストリップ
@@ -5672,6 +5683,7 @@ Record screen and camera	画面とカメラを収録
 Record voice	音声を録音
 Recorded	撮影日時
 Recorded motion	記録されたモーション
+Perforations of the film	フィルムのパーフォレーション
 Recorded: {n} files in Recordings	収録しました：Recordingsに{n}個のファイル
 Recording	収録素材
 Recording format	記録フォーマット
@@ -8883,6 +8895,7 @@ Waits: playing	待機中：再生中
 Waits: recording	待機中：録音中
 Waits: rendering	待機中：レンダー中
 Waits: the Mac is hot	待機中：Macが高温
+Waits: the Mac sleeps	待機中：Macがスリープ中
 Wand	マジックワンド
 Warm	ウォーム
 Warm print	ウォームプリント
@@ -9391,7 +9404,7 @@ drag moves, double-click edits, ⌥ copies	ドラッグで移動、ダブルク�
 drag moves, ⌥ copies, double-click opens	ドラッグで移動、⌥でコピー、ダブルクリックで開く
 drag moves, ⌥ copies, double-click types	ドラッグで移動、⌥でコピー、ダブルクリックで入力
 drag sets the length	ドラッグで長さを設定
-drag sets the length, double-click types, R resets	ドラッグで長さを設定、ダブルクリックで入力、Rでリセット
+drag sets the length, double-click or R puts it back	ドラッグで長さを設定、ダブルクリックまたはRで元に戻す
 drag shows other media at the same place	ドラッグでメディアの別の部分を同じ位置に表示
 drag the line to pull a keyframe out of it, ⌥-click sets one	線をドラッグしてキーフレームを引き出します、⌥クリックで設定します
 drag trims and moves what follows	ドラッグでトリムし、後続を移動
@@ -9531,6 +9544,7 @@ it cannot be read	読み込めません
 it carried {0} colour spaces, {1} of them are kept	{0}個の色空間が含まれていて、{1}個を保持しました
 it does not say how it takes motion	モーション情報の形式が示されていません
 it does not take these pictures	これらの画像を受け付けません
+macOS gave a broken picture twice ({0} pixels)	macOSから2回続けて壊れた画像が返されました（{0}ピクセル）
 it does not take this motion	このモーション情報を受け付けません
 it does not take this picture	この画像を受け付けません
 it exists already	すでに存在します
@@ -10899,6 +10913,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is still being read; try again in a moment	{name}をまだ読み込み中です。しばらくしてからもう一度お試しください
 {name} is under the film. Choose it again for another piece	{name}を付けました。もう一度選ぶと別の曲になります
 {name} is watched: what is written into it is imported when it is whole	{name}を監視中：書き込みが完了したファイルは読み込まれます
+{name} keeps the key	このキーは {name} のままです
 {name} knows Pounce; restart it	{name}がPounceを認識しました。再起動してください
 {name} only follows the playhead · press it first	{name}は再生ヘッドに追従するだけです · 先に押してください
 {name} ran	{name}を実行しました
@@ -11112,6 +11127,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {what} was not done	{what} は実行されませんでした
 {what} · to {to}	{what} · 基準：{to}
 {what} · {n} clips	{what} · {n}個のクリップ
+{what}, a key of the profile {profile}	{what}（プロファイル {profile} のキー）
 {what}: nothing to do here	{what}：ここでは何もすることがありません
 {what}: off	{what}：オフ
 {what}: on	{what}：オン
@@ -12804,9 +12820,11 @@ Drag the {name} here	{name}をここへドラッグ
 circle	円
 rectangle	四角
 Shortcut	ショートカット
-Hold the number and drag sideways, or double-click it and type	数字を押したまま左右にドラッグ、またはダブルクリックして入力
+Hold the number and drag sideways, or click it and type	数字を押したまま左右にドラッグ、またはクリックして入力
 Hold the slider and drag	スライダーを押したままドラッグ
 Hold the fader and drag	フェーダーを押したままドラッグ
+Hold the slider and drag, or click the number beside it and type	スライダーを押したままドラッグ、または横の数字をクリックして入力
+Hold the fader and drag, or click the number beside it and type	フェーダーを押したままドラッグ、または横の数字をクリックして入力
 A mask: {name}	マスクを追加：{name}
 A mask for “{what}”: {name}	「{what}」にマスクを追加：{name}
 Hold B to see it as it was before	B を押している間は元の画像
@@ -13381,14 +13399,14 @@ Drag the handle at the left to the dashed line	左の点を破線までドラッ
 Drag the handle at the top to the dashed line	上の点を破線までドラッグ
 Drag the handle at the corner to that of the dashed line	右下の角の点を破線の角までドラッグ
 Press Return when it fits	合ったら Return を押します
-Drag the dial below the wheel sideways, or double-click the first number below it and type	ホイールの下のダイヤルを左右にドラッグするか、下の最初の数値をダブルクリックして入力します
+Drag the dial below the wheel sideways, or click the first number below it and type	ホイールの下のダイヤルを左右にドラッグするか、下の最初の数値をクリックして入力します
 Type this:	次の文字を入力：
 Click the effect {name}	エフェクト「{name}」をクリック
 Hold ⌘ and click {n} more transitions	⌘を押したまま、ほかの{n}個のトランジションもクリック
 Click on the line to make a point, then drag it into the ring: {points}	線をクリックして点を作り、丸の中までドラッグします：{points}
 Take hold of it at its name, and let go in the lower part of the track	名前の部分をつかみ、トラックの下のほうで放します
 Take hold of it exactly where the two clips meet, at the height of their names	名前の高さで、2 つのクリップのちょうど境目をつかみます
-Hold the dot in the middle and drag, or double-click the numbers below and type	中央の点を押したままドラッグするか、下の数値をダブルクリックして入力します
+Hold the dot in the middle and drag, or click the numbers below and type	中央の点を押したままドラッグするか、下の数値をクリックして入力します
 Picture and sound go apart: each can be chosen by itself	映像と音声が分かれ、別々に選べます
 With nothing chosen it works on all tracks	何も選ばなければ、すべてのトラックに効きます
 It need not be exact	ぴったりでなくても大丈夫です
@@ -13401,7 +13419,7 @@ Hold the button of the mouse down all the way	マウスのボタンを押した�
 An effect for the whole track	トラック全体にエフェクトをかけます
 Press Return when it is written	書き終えたら Return を押します
 Hold ⌘ and click {n} more photos	⌘を押したまま、ほかの{n}枚の写真もクリック
-Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	ホイールの下の数値をダブルクリックして入力します。左から全体、赤、緑、青です
+Click the numbers below the wheel and type; from the left: overall, red, green, blue	ホイールの下の数値をクリックして入力します。左から全体、赤、緑、青です
 What comes next changes only this colour of the photo	次の操作は写真の中のこの色だけを変えます
 Capture cards	キャプチャカード
 This is not what the project says it is: it stays where it is	プロジェクトの記載と内容が違うため、元の場所に残しました
@@ -13507,6 +13525,7 @@ Install the panel {name}?	パネル{name}をインストールしますか？
 Install	インストール
 Somebody else has made it. In Pounce it can: {what}.	ほかの人が作ったパネルです。Pounceでできること：{what}。
 The installed one cannot: {what}.	インストール済みのものにはできないこと：{what}。
+The installed one cannot call: {tools}.	インストール済みのものが呼び出せないもの：{tools}。
 Commands: {tools}	コマンド：{tools}
 see the project	プロジェクトの表示
 change the project	プロジェクトの変更
@@ -13974,4 +13993,101 @@ No map: {why}	地図なし：{why}
 Map: Apple	地図：Apple
 On the map	地図に置く
 Choose photos first	先に写真を選択してください
+Camera clock	カメラの時計
+As the photos say	写真の記録どおり
+As the photos say: {zone}	写真の記録どおり：{zone}
 Only for photos: the map of an album	写真専用：アルバムの地図
+Book	フォトブック
+Stabilise film by its perforations	パーフォレーションでフィルムを安定化
+Film held by its holes has no rolling shutter	パーフォレーションで固定したフィルムにはローリングシャッターはありません
+No perforations were found: the scan has to show the holes along the edge of the film (overscan)	パーフォレーションが見つかりません：スキャンにはフィルム端の穴が写っている必要があります（オーバースキャン）
+No optical sound track was found beside the perforations	パーフォレーションの横に光学サウンドトラックが見つかりません
+The pictures of the scan are not all the same size	スキャンの画像のサイズがそろっていません
+The sound track lies outside the picture	サウンドトラックが画像の外にあります
+The sound track is an even grey: it has no sound, or it is elsewhere	サウンドトラックが均一なグレーです：音が入っていないか、別の場所にあります
+Apple Maps on the photo map	写真の地図でAppleマップを使う
+Lines only: Apple Maps is switched on in Settings, Connections	経緯線のみ：Appleマップは「設定」›「接続」でオンにします
+With Apple Maps on the photo map switched on, the Map of an album asks Apple for the part of the world that is seen, and so tells Apple roughly where those photos were taken.	「写真の地図でAppleマップを使う」をオンにすると、アルバムの地図は表示中の範囲をAppleに要求するため、写真の撮影場所がおおよそAppleに伝わります。
+Sound of the film	フィルムの音
+{key}, {p} % sure: set on {n} pitch corrections and harmonies	{key}（確度 {p} %）：{n} 個のピッチ補正とハーモニーに設定しました
+{key}, {p} % sure: there is no pitch correction or harmony to set it on	{key}（確度 {p} %）：設定するピッチ補正やハーモニーがありません
+{0} has no sound: choose a clip of sound, or a picture whose sound is linked to it	{0} には音声がありません：音声クリップか、音声がリンクされた映像クリップを選んでください
+The certificate has no key of RSA: cinemas take keys of RSA of 2048 bits	証明書に RSA 鍵がありません。映画館が受け付けるのは 2048 ビットの RSA 鍵です
+The certificate has a key of {1} bits: cinemas take keys of 2048 bits	証明書の鍵は {1} ビットです。映画館が受け付けるのは 2048 ビットの鍵です
+The certificate is signed with {1}: cinemas take SHA-256 with RSA	証明書は {1} で署名されています。映画館が受け付けるのは RSA と SHA-256 の署名です
+The certificate that signs is good from {1} to {2}: renew it, or let this Mac sign	署名する証明書の有効期間は {1} から {2} です。更新するか、この Mac に署名させてください
+{0} is not on the clocks of this Mac: summer time jumps over that hour	この Mac の時計に {0} はありません。夏時間の開始でその 1 時間は飛ばされます
+{0} is not in the calendar	{0} は暦にありません
+The package to supplement is encrypted: switch Encrypt on	補足するパッケージは暗号化されています。「暗号化」をオンにしてください
+The keys of the package to supplement are on the Mac that made it: make the supplement there	補足するパッケージの鍵は、それを作った Mac にあります。補足パッケージはその Mac で作ってください
+The keys of the package to supplement are not complete	補足するパッケージの鍵がそろっていません
+A provider runs at your cost: you say yes to each run in the window	プロバイダの費用はあなたの負担です。実行のたびにウィンドウで承認します
+{0} lies in the archive {1}: choose a folder beside it. Nothing was restored	{0}はアーカイブ{1}の中にあります。その隣のフォルダを選んでください。何も復元していません
+{0} cannot be cut: {1}	{0}は切り出せません：{1}
+{0} files are copied whole: QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut	{0}ファイルは丸ごとコピーされます。QuickTime、MP4、MXF、AVI、Matroska、連番画像は切り出されます
+Its pictures cannot be cut apart there without decoding: it is copied whole	デコードせずにそこで画像を分けられないため、丸ごとコピーされます
+What is used is nearly all of it: it is copied whole	ほぼすべてが使われているため、丸ごとコピーされます
+It does not say its edit rate: it is copied whole	編集レートが示されていないため、丸ごとコピーされます
+{0}: it is copied whole	{0}：丸ごとコピーされます
+Parts of it are damaged or missing	一部が破損しているか欠けています
+What is used is nearly all of it	ほぼすべてが使われています
+It has no index	インデックスがありません
+Its pictures ({0}) can depend on each other	画像（{0}）が互いに依存している可能性があります
+Not every picture there is whole by itself	その部分の画像はすべてが単独で完結しているわけではありません
+It has other streams besides its pictures and sound	画像と音声以外のストリームがあります
+Its sound is compressed ({0}): only PCM sound is cut	音声が圧縮されています（{0}）。切り出せるのは PCM の音声だけです
+It cannot be read ({0})	読み込めません（{0}）
+It is written in a way that is not cut ({0})	切り出しに対応しない書き方です（{0}）
+{0} cannot be cut there	{0} はそこでは切り出せません
+Its tables are in pieces or damaged: it is copied whole	テーブルが分散しているか壊れているため、丸ごとコピーされます
+Bends the corners more than the middle; against Lens Distortion it straightens a wave	中央より四隅を強く曲げます。レンズ歪みと逆向きにすると波状の歪みをまっすぐにします
+Ask the person to allow it in Pounce > Settings, Providers.	Pounce > 設定 > プロバイダ で許可するよう本人に依頼してください。
+a LUT of {0} points is up to {1} ΔE2000 from the grade	{0} 点の LUT はグレーディングから最大 {1} ΔE2000 ずれます
+a LUT of {} points is up to {} ΔE2000 from the grade	{} 点の LUT はグレーディングから最大 {} ΔE2000 ずれます
+Edge distortion	周辺の歪曲
+Edge distortion goes from -100 to 100	周辺の歪曲は -100 から 100 までです
+Not on the paper, as no font of this Mac has them: {letters}	この Mac のどのフォントにもないため、印刷されません：{letters}
+A book has the title of each photo below it: names are of contact sheets and of photos one on a page	フォトブックでは各写真の下にタイトルが入ります。ファイル名はコンタクトシートと 1 ページ 1 枚の印刷のものです
+RAW developed by	RAWの現像
+RAW processor of macOS	macOSのRAWプロセッサ
+Decoded by	デコード方法
+RAW processor	RAWプロセッサ
+None on this Mac	このMacにはありません
+This Mac has no RAW processor for {0}: the camera maker's media extension, installed with its application, brings one; until then Pounce develops it	このMacには{0}のRAWプロセッサがありません：カメラメーカーのメディア拡張（そのアプリと一緒にインストールされます）が提供します。それまではPounceが現像します
+The RAW processor for {0} is switched off: switch it on in System Settings, General, Login Items & Extensions, then open Pounce again	{0}のRAWプロセッサはオフです：システム設定の一般、ログイン項目と機能拡張でオンにしてから、Pounceを開き直してください
+{0} cannot be developed by the RAW processor of macOS	{0}はmacOSのRAWプロセッサで現像できません
+{0} of the RAW processor cannot be changed now	RAWプロセッサの{0}は今は変更できません
+{0} of the RAW processor is a number	RAWプロセッサの{0}は数値です
+{0} of the RAW processor is on or off	RAWプロセッサの{0}はオンかオフです
+{0} of the RAW processor is one of {1}	RAWプロセッサの{0}は{1}のいずれかです
+{0} of the RAW processor is a whole number	RAWプロセッサの{0}は整数です
+{0} of the RAW processor goes from {1} to {2}	RAWプロセッサの{0}は{1}から{2}までです
+The RAW processor has no setting {0}	RAWプロセッサには設定{0}がありません
+{0} of the RAW processor is a group, not a setting	RAWプロセッサの{0}はグループで、設定ではありません
+The RAW processor gave no picture	RAWプロセッサが画像を返しませんでした
+Press a key or move a control	キーを押すか、コントロールを動かしてください
+Press a key	キーを押してください
+Press a key or move a control that sends OSC	キーを押すか、OSC を送るコントロールを動かしてください
+{0} never comes to the window: macOS gives keys up to F{1}	{0} はウインドウに届きません：macOS がウインドウに渡すのは F{1} までのキーです
+The Mac goes to sleep	Mac がスリープします
+Stood still {0} for the Mac's sleep; goes on because {1}	Mac のスリープのため {0} 停止していました。再開の理由：{1}
+the system says so	システムが復帰を知らせた
+it did not go to sleep	スリープしなかった
+it slept, and a display is lit	スリープ後、ディスプレイが点灯している
+it has run for five minutes since it slept	スリープ後 5 分間動いている
+a program asked	プログラムから要求があった
+the window was used	ウインドウが操作された
+a render was resumed	レンダリングが再開された
+a render was cancelled	レンダリングがキャンセルされた
+background work was resumed or cancelled	バックグラウンドの作業が再開またはキャンセルされた
+{n} numbers are needed, parted by commas	{n} 個の数値が必要です（カンマで区切る）
+Stopped learning: nothing was learnt	学習を停止しました。何も学習されていません
+macOS uses F11 for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control	macOSはF11を「デスクトップを表示」に使います。「システム設定」›「キーボード」›「キーボードショートカット」›「Mission Control」でオフにしていない場合です
+Draws the map of an album with Apple Maps; Apple then learns roughly where those photos were taken.	アルバムの地図をAppleマップで表示します。写真の撮影場所がおおよそAppleに伝わります。
+{how}; a double-click resets it	{how}。ダブルクリックでリセット
+{0} is not there now: its sounds stay in the list	{0}は現在見つかりません。中の効果音はリストに残ります
+The pointer is not over the window	ポインタがウインドウの上にありません
+Menu at the pointer	ポインタの位置のメニュー
+Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	ポインタのある場所のメニューを開きます。そこで右クリックしたときと同じで、何も選択されていなくても開きます。
+macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOSは{key}をディスプレイの明るさの調整に使います。「システム設定」›「キーボード」›「キーボードショートカット」›「ディスプレイ」でオフにしていない場合です
+The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	アウトラインを作り直しました。以前のバージョンで作成したものは位置が変わることがあります。確認してください。

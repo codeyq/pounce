@@ -20,6 +20,8 @@ mod keyed;
 mod nested;
 mod shared;
 mod check;
+/// The range of a number that a tool takes (tool, argument), as its schema has it.
+pub use check::range as number_range;
 pub mod assistants;
 pub mod diagnostics;
 pub mod diff;
@@ -432,16 +434,24 @@ impl App {
     }
     pub fn seq(&self, a: &Args) -> Result<SequenceRef> {
         let p = self.project();
+        let id = self.seq_id(a)?;
+        p.seq(id).cloned().with_context(|| format!("no timeline:{id}. Timelines: {}", timelines(&p)))
+    }
+    /// The timeline that the call names (`timeline`, by its id or its name), or the active one, without reading it or any other (`timelines`).
+    pub fn seq_id(&self, a: &Args) -> Result<Id> {
+        let p = self.project();
         match a.get("timeline").or(a.get("seq")) {
-            None | Some(Value::Null) => p.active().cloned().context("no active timeline; create one with timeline(op=create)"),
+            None | Some(Value::Null) => Some(p.active_sequence).filter(|i| *i != 0 && p.sequences.contains_key(i)).context("no active timeline; create one with timeline(op=create)"),
             Some(Value::String(s)) if parse_id(s).is_none() => {
-                let all = p.sequences.values().map(|q| (q.id, q.name.clone(), format!("{} fps, {} frames", q.rate, q.frame_count())));
+                // (names, rates and lengths at a glance)
+                let frames = |g: &pn_model::timelines::Glance| if g.duration.0 <= 0 { 0 } else { g.rate.to_frame(g.duration - Time(1)) + 1 };
+                let all = p.sequences.glances().map(|g| (g.id, g.name.clone(), format!("{} fps, {} frames", g.rate, frames(&g))));
                 let id = reasons::called("timeline", s, all)?;
-                id.and_then(|id| p.seq(id).cloned()).with_context(|| format!("no timeline named '{s}'. Timelines: {}", timelines(&p)))
+                id.filter(|id| p.sequences.contains_key(id)).with_context(|| format!("no timeline named '{s}'. Timelines: {}", timelines(&p)))
             }
             Some(v) => {
                 let id = id_of(v).context("timeline must be an id like timeline:3")?;
-                p.seq(id).cloned().with_context(|| format!("no timeline:{id}. Timelines: {}", timelines(&p)))
+                Some(id).filter(|id| p.sequences.contains_key(id)).with_context(|| format!("no timeline:{id}. Timelines: {}", timelines(&p)))
             }
         }
     }
@@ -784,8 +794,18 @@ impl App {
         let _apart = (outer && ctx.actor != "person").then(|| self.activity.apart());
         // what lies on the disk now is what this call is about (the window looks by itself, and never waits for a disk)
         if outer && ctx.actor != "person" {
-            self.engine.doc.refresh_soon(Looked::Glance, LOOK)
+            self.engine.doc.refresh_soon(Looked::Glance, LOOK);
         }
+        // the process is not napped while a program's call is served (a call of the person is an event of the window, which needs nothing of this)
+        let _working = (outer && ctx.actor != "person").then(sys::working);
+        // a program that asks shows that the Mac is awake, whether or not the system said so, once the clocks have seen it sleep (or no sleep came): what stood
+        // still for its sleep (renders, the work of agents that renders, and whatever waits for the wake) goes on before the call is done, and the answer says so.
+        // Before, the call is served and sets nothing going: the system sleeps seconds after its word (the window: the person's hand)
+        let sign = (outer && ctx.actor != "person").then(|| self.engine.sign_of_life("a program asked"));
+        let woke = match sign {
+            Some(pn_engine::asleep::Sign::Woke(d)) => Some(d).filter(|_| self.engine.exporter.list().iter().any(|j| j.live())),
+            _ => None,
+        };
         // from here on, also while somebody is asked whether it may
         // (what the assistant does is about the film in which the person spoke to it)
         let of = (outer && ctx.actor == chat::ACTOR).then(|| self.chat.enters(self, tool, &args)).transpose()?;
@@ -824,6 +844,24 @@ impl App {
                 let said = tools::plug::told(a);
                 if !said.is_empty() {
                     m.insert("plug_ins".into(), json!(said));
+                }
+            }
+            o
+        });
+        // (what rests after this call, a render that it added too)
+        let waits = sign.is_some() && self.engine.exporter.asleep() && self.engine.exporter.list().iter().any(|j| j.live());
+        let r = r.map(|mut o| {
+            let said = match woke {
+                Some(d) => {
+                    let long = if d.as_secs() < 90 { format!("{} s", d.as_secs()) } else { format!("{:.0} min", d.as_secs_f64() / 60.0) };
+                    Some(format!("renders stood still for {long} because this Mac was said to sleep, and nothing said that it woke: they go on now"))
+                }
+                None if waits => Some("renders stand still because this Mac goes to sleep: they go on by themselves when it is awake again, or when the person at this Mac resumes them".into()),
+                None => None,
+            };
+            if let (Some(said), Some(m)) = (said, o.json.as_object_mut()) {
+                if let Value::Array(l) = m.entry("warnings").or_insert_with(|| json!([])) {
+                    l.push(said.into())
                 }
             }
             o
@@ -1173,7 +1211,7 @@ fn short_numbers(v: &mut Value) {
     }
 }
 fn timelines(p: &Project) -> String {
-    p.sequences.values().map(|q| format!("{} (timeline:{})", q.name, q.id)).collect::<Vec<_>>().join(", ")
+    p.sequences.glances().map(|q| format!("{} (timeline:{})", q.name, q.id)).collect::<Vec<_>>().join(", ")
 }
 fn place_call(t: &str) -> String {
     format!("track(op=set, track={t}, values={{\"position_lock\":false}})")
@@ -1226,8 +1264,11 @@ fn check(before: &Project, after: &Project) -> Result<()> {
 fn locked_untouched(before: &Project, after: &Project) -> Result<()> {
     // who a clip is linked with is the business of the other clips too
     let same = |a: &Clip, b: &Clip| a == b || Clip { link: 0, ..a.clone() } == Clip { link: 0, ..b.clone() };
-    for (id, s) in &before.sequences {
-        let Some(now) = after.sequences.get(id).filter(|n| !Arc::ptr_eq(n, s)) else { continue };
+    // (of those that both have: one that went is not read for it)
+    for ((_, s), now) in before.sequences.differ(&after.sequences) {
+        if Arc::ptr_eq(now, s) {
+            continue;
+        }
         for t in s.tracks().filter(|t| t.locked) {
             let Some(n) = now.track(t.id).filter(|n| n.locked) else { continue };
             let kept = Arc::ptr_eq(n, t) || n.clips.len() == t.clips.len() && n.clips.iter().zip(&t.clips).all(|(x, y)| Arc::ptr_eq(x, y) || same(x, y));

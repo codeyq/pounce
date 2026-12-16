@@ -41,16 +41,21 @@ fn an_upright_crop_goes_where_somebody_is() {
     // the head (0.2 ± half its size) is inside, a third or so from the left or in the middle
     assert!(r[0] < 0.2 - HEAD as f64 && r[0] + r[2] > 0.2 + HEAD as f64, "{r:?}");
 }
+/// Of two people, where the square in the middle cuts a face in two, the composed square cuts none and has somebody in it.
 #[test]
 fn of_two_no_face_is_cut() {
-    let (f, clip) = album("two", &[0.33, 0.67]);
+    let (f, clip) = album("two", &[0.2, 0.45]);
+    let whole = |r: [f64; 4], x: f64| r[0] <= x - HEAD as f64 * 0.75 && r[0] + r[2] >= x + HEAD as f64 * 0.75;
+    let out = |r: [f64; 4], x: f64| r[0] >= x + HEAD as f64 * 0.75 || r[0] + r[2] <= x - HEAD as f64 * 0.75;
+    f.call("photo", json!({"op": "edit", "ids": [clip], "values": {"aspect": "1:1"}}));
+    let middle = crop(&f, &clip);
+    assert!(!whole(middle, 0.2) && !out(middle, 0.2), "the square in the middle cuts the face at 0.2: {middle:?}");
     f.call("photo", json!({"op": "edit", "ids": [clip], "values": {"aspect": "1:1", "compose": true}}));
     let r = crop(&f, &clip);
-    let whole = |x: f64| r[0] <= x - HEAD as f64 * 0.75 && r[0] + r[2] >= x + HEAD as f64 * 0.75;
-    let out = |x: f64| r[0] >= x + HEAD as f64 * 0.75 || r[0] + r[2] <= x - HEAD as f64 * 0.75;
-    for x in [0.33, 0.67] {
-        assert!(whole(x) || out(x), "the face at {x} is cut: {r:?}");
+    for x in [0.2, 0.45] {
+        assert!(whole(r, x) || out(r, x), "the face at {x} is cut: {r:?}");
     }
+    assert!(whole(r, 0.2) || whole(r, 0.45), "nobody is in it: {r:?}");
 }
 #[test]
 fn compose_asks_for_an_aspect() {

@@ -20,7 +20,7 @@ pub(crate) fn tell(info: &mut Value, before: &Project, after: &Project, since: I
         // a track, or the settings of a timeline: all of it
         let whole = match p {
             Place::Header(q) | Place::Timeline(q) => Some(*q),
-            Place::Track(k) => after.sequences.values().chain(before.sequences.values()).find(|q| q.track(*k).is_some()).map(|q| q.id),
+            Place::Track(k) => after.sequences.having_id(*k).chain(before.sequences.having_id(*k)).find(|q| q.track(*k).is_some()).map(|q| q.id),
             _ => None,
         };
         if let Some(q) = whole.and_then(|q| after.seq(q)) {

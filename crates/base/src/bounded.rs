@@ -67,6 +67,18 @@ pub fn read(p: &Path, most: u64) -> Result<Vec<u8>> {
 pub fn text(p: &Path, most: u64) -> Result<String> {
     String::from_utf8(read(p, most)?).map_err(|_| Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
 }
+/// The same in pages of its own, which go when it is let go (`sys::Pages`): a text that is large and needed for a moment.
+pub fn text_for_now(p: &Path, most: u64) -> Result<crate::sys::PageText> {
+    let (mut f, n) = open(p)?;
+    if n > most {
+        return Err(too_large(most));
+    }
+    let v = crate::sys::Pages::read(&mut f, n as usize, most as usize)?;
+    if v.len() as u64 > most {
+        return Err(too_large(most));
+    }
+    crate::sys::PageText::of(v).ok_or_else(|| Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
+}
 /// How a file begins: as many bytes, or the whole of it.
 pub fn head(p: &Path, n: usize) -> Result<Vec<u8>> {
     let mut v = vec![];
@@ -78,6 +90,28 @@ pub fn head(p: &Path, n: usize) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    /// A text in pages of its own is the text of the file: none, less than a page, exactly some pages, more; what is no text and what is too large is said
+    /// as by `text`; and what grew while it was read is read whole.
+    #[test]
+    fn a_text_for_now_is_the_text_of_the_file() {
+        let d = std::env::temp_dir().join(format!("pn-bounded-now-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("t");
+        for n in [0, 1, 16_383, 16_384, 16_385, 65_536, 1_000_003] {
+            let t: String = (0..n).map(|i| if i % 7 == 0 { 'a' } else { (b'b' + (i % 23) as u8) as char }).collect();
+            std::fs::write(&f, &t).unwrap();
+            assert!(*text_for_now(&f, 1 << 20).unwrap() == *t, "{n}");
+            // (told that there is less)
+            assert!(*crate::sys::Pages::read(&mut t.as_bytes(), n / 3, 1 << 20).unwrap() == *t.as_bytes(), "{n}");
+        }
+        let said = |e: Error| (e.kind(), e.to_string());
+        assert_eq!(text_for_now(&f, 1000).err().map(said), text(&f, 1000).err().map(said));
+        assert_eq!(crate::sys::Pages::read(&mut &[7u8; 100_000][..], 10, 1000).unwrap().len(), 1001, "one more than there may be, and no more");
+        std::fs::write(&f, [b'a', 0xff]).unwrap();
+        assert_eq!(text_for_now(&f, 1000).err().map(said), text(&f, 1000).err().map(said));
+        assert_eq!(text_for_now(&d, 1000).err().map(said), text(&d, 1000).err().map(said));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn what_is_no_file_is_said_at_once() {
         let d = std::env::temp_dir().join(format!("pn-bounded-{}", std::process::id()));

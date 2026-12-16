@@ -1326,6 +1326,8 @@ const ELSEWHERE: &[(&str, &str, &str)] = &[
     ("audio_process", "at", "where speech goes, also after the end of the timeline: voices_made.rs a_text_is_said_at_the_playhead_and_again"),
     ("chat", "id", "a conversation, the person's alone: b_chat.rs nobody_but_the_person_talks_to_the_assistant"),
     ("audio_process", "id", "a record of consent: voices_made.rs a_real_persons_voice_needs_their_word"),
+    ("capture", "clips", "pictures of a scan, which have to be there: film_scan.rs a_scan_is_held_by_its_holes_and_its_track_is_heard_under_it"),
+    ("capture", "track", "where the optical track of a scan lies, in shares of its width: no thing that is there or not"),
 ];
 /// Of commands that were made beside the sweep: not in it yet, with the branch that they are from. This list only gets shorter.
 const NOT_YET: &[(&str, &str, &str)] = &[

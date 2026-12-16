@@ -430,13 +430,14 @@ pub struct MediaItem {
     #[serde(skip_serializing_if = "dflt")] pub growing: bool,
     /// What an AI did to it that changes every clip of it (its colour, how it is read, its sound), by whom (`by_ai`).
     #[serde(skip_serializing_if = "dflt")] pub by_ai: crate::by_ai::ByAi,
-    /// What `decode` holds that versions before 8 do not know (the right eye, a fisheye, a DNG of 0.4) is written here, beside it: they write `decode` from what
+    /// What `decode` holds that versions before 8 do not know (the right eye, a fisheye, a DNG of 0.4, who develops a RAW movie) is written here, beside it: they write `decode` from what
     /// they know and leave it out where that is all as by default, but keep what they do not know beside it. Only while the item is written or read
     /// (`decode::beside`); it is always empty, and `decode` has it.
     #[doc(hidden)] #[serde(rename = "right_eye", skip_serializing_if = "Option::is_none")] pub eye_beside: Option<crate::around::RightEye>,
     #[doc(hidden)] #[serde(rename = "fisheye", skip_serializing_if = "dflt")] pub fisheye_beside: bool,
     #[doc(hidden)] #[serde(rename = "fisheye_fov", skip_serializing_if = "dflt")] pub fov_beside: u16,
     #[doc(hidden)] #[serde(rename = "curve_out", skip_serializing_if = "dflt")] pub curve_beside: bool,
+    #[doc(hidden)] #[serde(rename = "processor", skip_serializing_if = "dflt")] pub processor_beside: crate::decode::RawProcessor,
     /// `hdr` of its pipeline, beside it, as of a grade (`Grade::hdr_beside`): only while the item is written or read.
     #[doc(hidden)] #[serde(rename = "hdr", skip_serializing_if = "Option::is_none")] pub hdr_beside: Option<f32>,
     /// The HDR light of its shared versions (`grades`), by their names, beside them: versions before 8 name them by their place (`twin`). Only while
@@ -454,7 +455,7 @@ pub struct MediaItem {
 /// What this session found under the path is no difference between two states of the work: what was imported is compared.
 impl PartialEq for MediaItem {
     fn eq(&self, o: &MediaItem) -> bool {
-        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, seen, fields, good, limit, original, original_in, photo, grades, default_grade, mattes, grew, growing, by_ai, offline, proxy_gone, info: _, replaced: _, eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, hdr_beside: _, hdrs_beside: _, fisheye_set_aside: _ } = self;
+        let MediaItem { id, name, path, bin, label, flags, rating, notes, keywords, mark_in, mark_out, sound_in, sound_out, color_space_override, range_override, exposure, pipeline, channel_mode, channel_order, synced, proxy_path, decode, order, transcripts, measured, seen, fields, good, limit, original, original_in, photo, grades, default_grade, mattes, grew, growing, by_ai, offline, proxy_gone, info: _, replaced: _, eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, processor_beside: _, hdr_beside: _, hdrs_beside: _, fisheye_set_aside: _ } = self;
         self.imported() == o.imported()
             && *id == o.id
             && *name == o.name
@@ -762,6 +763,8 @@ pub struct Outline {
     #[serde(skip_serializing_if = "Option::is_none")] pub quad: Option<[[f32; 2]; 4]>,
     /// Of somebody in a set of photos: the media of those that they are in, and a place on them there. In the others they are not.
     #[serde(skip_serializing_if = "Vec::is_empty")] pub who: Vec<(Id, [f32; 2])>,
+    /// It comes of a list of everything that was found: what the list had at this place, as it was; not what a press there is (which looks closer).
+    #[serde(skip_serializing_if = "dflt")] pub listed: bool,
 }
 impl Outline {
     /// What it asks for in a photo. None: who is meant is not in it.
@@ -770,7 +773,7 @@ impl Outline {
             return Some(std::borrow::Cow::Borrowed(self));
         }
         let at = self.who.iter().find(|w| w.0 == media)?.1;
-        Some(std::borrow::Cow::Owned(Outline { of: self.of, at: Some(at), frame: self.frame, first: self.first, last: self.last, size: self.size, quad: self.quad, who: vec![] }))
+        Some(std::borrow::Cow::Owned(Outline { of: self.of, at: Some(at), frame: self.frame, first: self.first, last: self.last, size: self.size, quad: self.quad, who: vec![], listed: self.listed }))
     }
 }
 
@@ -781,6 +784,8 @@ pub enum StabModel {
     Translation, #[default] Similarity, Perspective,
     /// The turns that the camera recorded.
     Gyro,
+    /// The holes along the edges of scanned film: the film is held where it lay, shifts alone.
+    Perforations,
 }
 /// Time a sensor takes from its first to its last row.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -820,9 +825,9 @@ fn not_empty<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Opti
     Ok(v)
 }
 /// Earlier files hold the path of a cache file here: the settings in it are lost with it, so it reads as none.
-fn stabilize_or_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Stabilize>, D::Error> {
+fn stabilize_or_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Box<Stabilize>>, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
-    if v.is_object() { return Stabilize::deserialize(crate::watch::Watch::new(v)).map(Some).map_err(serde::de::Error::custom) }
+    if v.is_object() { return Stabilize::deserialize(crate::watch::Watch::new(v)).map(|s| Some(Box::new(s))).map_err(serde::de::Error::custom) }
     if !v.is_null() { crate::watch::strange(crate::watch::Why::Form); }
     Ok(None)
 }
@@ -1109,10 +1114,10 @@ pub struct Marker { pub id: Id, pub t: Time, #[serde(skip_serializing_if = "dflt
     #[serde(skip_serializing_if = "dflt")] pub keywords: Vec<String>,
     /// What is drawn on its picture.
     #[serde(skip_serializing_if = "dflt")] pub shapes: Vec<crate::records::Drawing>,
-    /// A chapter of the film begins here (markers of timelines only).
-    #[serde(skip_serializing_if = "dflt")] pub chapter: Option<Chapter>,
+    /// A chapter of the film begins here (markers of timelines only). (Every edit copies the markers of its timeline, and hardly any is a chapter or a cue.)
+    #[serde(skip_serializing_if = "dflt")] pub chapter: Option<Box<Chapter>>,
     /// A line to be spoken again (ADR) over the range of the marker: its name is the number of the cue, its note the line (markers of timelines only).
-    #[serde(skip_serializing_if = "dflt")] pub cue: Option<Cue>,
+    #[serde(skip_serializing_if = "dflt")] pub cue: Option<Box<Cue>>,
     /// The comment of the timeline that it stands for (`review op=to_markers`, `sync`): it follows its status and answers.
     #[serde(skip_serializing_if = "dflt")] pub comment: String,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others }
@@ -1185,7 +1190,7 @@ pub struct Take {
     #[serde(skip_serializing_if = "dflt")] pub reverse: bool,
     #[serde(skip_serializing_if = "dflt")] pub freeze: bool,
     #[serde(skip_serializing_if = "dflt")] pub remap: Vec<RemapPoint>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub stabilization: Option<Stabilize>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub stabilization: Option<Box<Stabilize>>,
     /// -1 rejected, 0 unrated, 1 to 5 stars.
     #[serde(skip_serializing_if = "dflt")] pub rating: i8,
     #[serde(skip_serializing_if = "dflt")] pub note: String,
@@ -1374,7 +1379,8 @@ pub struct Clip {
     #[serde(skip_serializing_if = "dflt")] pub gen_params: ParamSet,
     #[serde(skip_serializing_if = "dflt")] pub generator: String,
     /// None = not stabilised.
-    #[serde(deserialize_with = "stabilize_or_path", skip_serializing_if = "Option::is_none")] pub stabilization: Option<Stabilize>,
+    /// (Hardly any clip has one: it takes no more room than a pointer where there is none.)
+    #[serde(deserialize_with = "stabilize_or_path", skip_serializing_if = "Option::is_none")] pub stabilization: Option<Box<Stabilize>>,
     // audio
     #[serde(skip_serializing_if = "dflt")] pub audio: ParamSet,
     #[serde(skip_serializing_if = "dflt")] pub afx: Vec<Effect>,
@@ -1407,15 +1413,15 @@ pub struct Clip {
     #[serde(skip_serializing_if = "dflt")] pub words: Vec<crate::transcript::CaptionWord>,
     #[serde(skip_serializing_if = "Option::is_none")] pub others: Others,
     /// The HDR light of its grade in use and of its versions, by their names, beside them: versions before 8 name versions by their place
-    /// (`twin`). Only while the clip is written or read; it is always empty, and the grades have it.
-    #[doc(hidden)] #[serde(rename = "hdrs", skip_serializing_if = "Option::is_none")] pub hdrs_beside: Option<crate::twin::ClipLights>,
+    /// (`twin`). Only while the clip is written or read; it is always empty, and the grades have it (so it takes no more room than a pointer).
+    #[doc(hidden)] #[serde(rename = "hdrs", skip_serializing_if = "Option::is_none")] pub hdrs_beside: Option<Box<crate::twin::ClipLights>>,
 }
 /// The HDR light of its grades stands beside them too (`twin`).
 impl Serialize for Clip {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         match crate::twin::clip_out(self) {
             None => Clip::serialize(self, s),
-            l => Clip::serialize(&Clip { hdrs_beside: l, ..self.clone() }, s),
+            l => Clip::serialize(&Clip { hdrs_beside: l.map(Box::new), ..self.clone() }, s),
         }
     }
 }
@@ -1423,7 +1429,7 @@ impl<'de> Deserialize<'de> for Clip {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let mut c = Clip::deserialize(d)?;
         if let Some(l) = c.hdrs_beside.take() {
-            crate::twin::clip_back(&mut c, l)
+            crate::twin::clip_back(&mut c, *l)
         }
         Ok(c)
     }
@@ -1734,6 +1740,8 @@ impl<'de> Deserialize<'de> for Sequence {
 /// Timelines inside timelines, counted from the one that is played.
 pub const MAX_NESTING: usize = 9;
 impl Default for Sequence { fn default() -> Self { Sequence { id: 0, name: "Timeline 1".into(), rate: FrameRate::default(), width: 3840, height: 2160, sample_rate: 48000, start_tc: Time::ZERO, drop_frame: false, bin: 0, gapless: false, multicam: false, angle_sound: AngleSound::Locked, sound_angle: 0, auto: false, off: false, decompose: false, album: false, sphere: false, stereo: false, vr180: false, video: vec![], audio: vec![], subs: vec![], markers: vec![], comments: vec![], mark_in: None, mark_out: None, sound_in: None, sound_out: None, grade: None, fx: vec![], sizing: ParamSet::default(), master: ParamSet::default(), master_fx: vec![], master_muted: false, main_format: Default::default(), automation_follows: false, guides: vec![], markers_stay: false, position_lock: false, buses: vec![], vcas: vec![], linked: vec![], folders: vec![], script: String::new(), notes: String::new(), scaling: 0, pixels: None, output: String::new(), peak_nits: None, target: String::new(), trims: vec![], loudness: None, true_peak: None, by_ai: Default::default(), came: None, dolby: None, others: None, went: Default::default() } } }
+/// Frames of what is so long (`Sequence::frame_count`).
+pub(crate) fn frames_of(rate: FrameRate, d: Time) -> i64 { if d.0 <= 0 { 0 } else { rate.to_frame(d - Time(1)) + 1 } }
 impl Sequence {
     /// Effects of the picture that are no clip's: of its tracks, and of all of it.
     pub fn picture_fx(&self) -> impl Iterator<Item = &Effect> { self.video.iter().flat_map(|t| &t.fx).chain(&self.fx) }
@@ -1763,7 +1771,7 @@ impl Sequence {
             let _ = c.video.set_f(crate::schemas::clip_video(), "fit", self.scaling as f32);
         }
     }
-    pub fn frame_count(&self) -> i64 { let d = self.duration(); if d.0 <= 0 { 0 } else { self.rate.to_frame(d - Time(1)) + 1 } }
+    pub fn frame_count(&self) -> i64 { frames_of(self.rate, self.duration()) }
     pub fn list(&self, k: TrackKind) -> &Vec<TrackRef> { match k { TrackKind::Video => &self.video, TrackKind::Audio => &self.audio, TrackKind::Subtitle => &self.subs } }
     pub fn list_mut(&mut self, k: TrackKind) -> &mut Vec<TrackRef> { match k { TrackKind::Video => &mut self.video, TrackKind::Audio => &mut self.audio, TrackKind::Subtitle => &mut self.subs } }
     pub fn track(&self, id: Id) -> Option<&TrackRef> { self.tracks().find(|t| t.id == id) }
@@ -1977,7 +1985,8 @@ pub struct Project {
     pub color: ColorSettings,
     #[serde(skip_serializing_if = "dflt")] pub camera_rules: Vec<CameraRule>,
     pub media: crate::shared::Shared<BTreeMap<Id, Arc<MediaItem>>>,
-    pub sequences: BTreeMap<Id, SequenceRef>,
+    /// Timelines that are not open when a file is opened are read when they are first used (`timelines`).
+    pub sequences: crate::timelines::Timelines,
     #[serde(skip_serializing_if = "dflt")] pub comps: BTreeMap<Id, crate::comp::CompRef>,
     #[serde(skip_serializing_if = "dflt")] pub bins: Vec<Bin>,
     /// Fields of media of one's own: what they are called and what stands in them (`MediaItem::fields`).
@@ -2049,7 +2058,7 @@ impl Project {
     /// A new one, with nothing in it.
     pub fn for_new() -> Project { Project { color: ColorSettings::for_new(), ..Default::default() } }
 }
-impl Default for Project { fn default() -> Self { Project { format: "pounce".into(), version: FORMAT, minor: FORMAT_MINOR, uuid: String::new(), name: "Untitled".into(), path: String::new(), foreign: Default::default(), sealed: None, next_id: 1, lane: Default::default(), origins: Default::default(), default_rate: FrameRate::default(), default_w: 3840, default_h: 2160, default_chosen: false, default_sample_rate: 48000, default_scaling: 0, default_pixels: None, notes: String::new(), color: ColorSettings::default(), camera_rules: vec![], media: Default::default(), sequences: BTreeMap::new(), comps: BTreeMap::new(), media_fields: vec![], bins: vec![], active_sequence: 0, stills: vec![], groups: vec![], queue: vec![], draft: RenderJob::default(), lut_dirs: vec![], luts: vec![], targets: vec![], spaces: vec![], vars: BTreeMap::new(), raw: Default::default(), burn: BTreeMap::new(), folders: Folders::default(), snapshots: vec![], handoffs: vec![], story: Default::default(), scores: Default::default(), writing: Default::default(), networks: BTreeMap::new(), by_ai: Default::default(), consents: vec![], ui: serde_json::Value::Null } } }
+impl Default for Project { fn default() -> Self { Project { format: "pounce".into(), version: FORMAT, minor: FORMAT_MINOR, uuid: String::new(), name: "Untitled".into(), path: String::new(), foreign: Default::default(), sealed: None, next_id: 1, lane: Default::default(), origins: Default::default(), default_rate: FrameRate::default(), default_w: 3840, default_h: 2160, default_chosen: false, default_sample_rate: 48000, default_scaling: 0, default_pixels: None, notes: String::new(), color: ColorSettings::default(), camera_rules: vec![], media: Default::default(), sequences: Default::default(), comps: BTreeMap::new(), media_fields: vec![], bins: vec![], active_sequence: 0, stills: vec![], groups: vec![], queue: vec![], draft: RenderJob::default(), lut_dirs: vec![], luts: vec![], targets: vec![], spaces: vec![], vars: BTreeMap::new(), raw: Default::default(), burn: BTreeMap::new(), folders: Folders::default(), snapshots: vec![], handoffs: vec![], story: Default::default(), scores: Default::default(), writing: Default::default(), networks: BTreeMap::new(), by_ai: Default::default(), consents: vec![], ui: serde_json::Value::Null } } }
 impl Project {
     pub fn new_id(&mut self) -> Id {
         if self.lane.next < self.lane.end {

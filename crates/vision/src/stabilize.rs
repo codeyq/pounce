@@ -111,7 +111,34 @@ pub struct Stabilization {
     settings: Settings,
     /// Stabilized -> source at full strength without zoom, centered coordinates.
     pull: Arc<Vec<Mat3>>,
+    /// Per shot: what the crop of `max_zoom` did not hold of what was asked.
+    held: Arc<Vec<Held>>,
     zooms: Zooms,
+}
+/// What a shot was given up so that the crop of `max_zoom` holds its virtual camera in every frame. Where it does not hold all of it, the crop follows where
+/// the camera is more, smoothly; scale and roll are never cut back frame by frame (a share of them that changed from frame to frame would zoom and roll the
+/// picture by itself, slower than shake: it breathes), but by one share for the whole shot where they alone do not fit.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Held {
+    /// Least share of the shift that is kept, in the frame where it is least.
+    pub shifts: f64,
+    /// Share of the correction of scale and roll (of turns, for a recorded path) that is kept, the same in every frame of the shot.
+    pub turns: f64,
+}
+impl Default for Held {
+    fn default() -> Held {
+        Held { shifts: 1.0, turns: 1.0 }
+    }
+}
+impl Held {
+    pub fn nothing(&self) -> bool {
+        self.shifts >= 0.9995 && self.turns >= 0.9995
+    }
+    /// The least of two.
+    fn least(&self, o: &Held) -> Held {
+        Held { shifts: self.shifts.min(o.shifts), turns: self.turns.min(o.turns) }
+    }
 }
 /// Automatic zoom of every frame, per strength step; filled on first use.
 #[derive(Clone, Default)]
@@ -140,19 +167,22 @@ impl Stabilization {
         ensure!(gyro.as_ref().is_none_or(|g| [g.focal.len(), g.turns.len(), g.rows.len()] == [path.len(); 3]), "the recorded path has not as many frames as it says");
         let mut path = path;
         path.motion.iter_mut().for_each(|m| m.m = stored(&m.m));
-        let pull = solved(&path, gyro.as_ref(), &settings, rate)?;
+        let (pull, held) = solved(&path, gyro.as_ref(), &settings, rate)?;
         let gyro = gyro.map(Arc::new);
-        Ok(Stabilization { fingerprint, stream, rate, path: Arc::new(path), gyro, settings, pull: Arc::new(pull), zooms: Zooms::default() })
+        Ok(Stabilization { fingerprint, stream, rate, path: Arc::new(path), gyro, settings, pull: Arc::new(pull), held: Arc::new(held), zooms: Zooms::default() })
     }
     /// The same measurement with other settings; the camera is solved again only when it moves differently with them. The model can only be reduced,
     /// not raised above what was measured.
     pub fn with(&self, settings: Settings) -> Result<Stabilization> {
         settings.check()?;
-        let pull = match settings.moves_like(&self.settings) {
-            true => self.pull.clone(),
-            false => Arc::new(solved(&self.path, self.gyro.as_deref(), &settings, self.rate)?),
+        let (pull, held) = match settings.moves_like(&self.settings) {
+            true => (self.pull.clone(), self.held.clone()),
+            false => {
+                let (p, h) = solved(&self.path, self.gyro.as_deref(), &settings, self.rate)?;
+                (Arc::new(p), Arc::new(h))
+            }
         };
-        Ok(Stabilization { settings, pull, path: self.path.clone(), gyro: self.gyro.clone(), zooms: Zooms::default(), ..*self })
+        Ok(Stabilization { settings, pull, held, path: self.path.clone(), gyro: self.gyro.clone(), zooms: Zooms::default(), ..*self })
     }
     /// Works out what drawing at full strength needs.
     pub fn prepare(&self) {
@@ -178,6 +208,10 @@ impl Stabilization {
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+    /// What the crop of `max_zoom` did not hold, the least of every shot; None where it held everything.
+    pub fn held(&self) -> Option<Held> {
+        self.held.iter().fold(None::<Held>, |a, h| Some(a.map_or(*h, |a| a.least(h)))).filter(|h| !h.nothing())
     }
     /// True when the clip's frame has been analysed; other frames use the nearest one that has.
     pub fn covers(&self, frame: i64) -> bool {
@@ -280,6 +314,10 @@ impl Stabilization {
     pub fn auto_zoom(&self, frame: i64, strength: f64) -> f64 {
         self.zoom(self.index(frame), strength, 0.0)
     }
+    /// Zoom at which a frame shows no border, at this strength.
+    pub fn needed_at(&self, frame: i64, strength: f64) -> f64 {
+        self.needed(self.index(frame), strength)
+    }
     /// How much larger than it was shot the picture is at a frame, automatic zoom and full strength.
     pub fn enlargement(&self, frame: i64) -> f64 {
         let i = self.index(frame);
@@ -341,7 +379,11 @@ impl Stabilization {
         if let Some(g) = self.glass() {
             return self.needed_through(g, i, strength.clamp(0.0, 1.0));
         }
-        let b = blend(&self.pull[i], strength.clamp(0.0, 1.0));
+        self.needed_of(i, &self.pull[i], strength)
+    }
+    /// The same, were the crop of frame `i` moved by `pull`.
+    fn needed_of(&self, i: usize, pull: &Mat3, strength: f64) -> f64 {
+        let b = blend(pull, strength.clamp(0.0, 1.0));
         let readout = if self.rolling_shutter() { self.path.readout * strength.clamp(0.0, 1.0) } else { 0.0 };
         let ends = match (readout > 0.0, &self.gyro) {
             (true, Some(g)) => {
@@ -455,7 +497,7 @@ const EDGE: f64 = 0.0005;
 /// Frames that cannot cover the output (a measurement gone wrong) are not enlarged further.
 const MOST: f64 = 16.0;
 /// The virtual camera of every shot.
-fn solved(path: &CameraPath, gyro: Option<&Gyro>, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
+fn solved(path: &CameraPath, gyro: Option<&Gyro>, settings: &Settings, rate: FrameRate) -> Result<(Vec<Mat3>, Vec<Held>)> {
     settings.check()?;
     ensure!(
         (settings.model == Model::Gyro) == gyro.is_some(),
@@ -470,22 +512,72 @@ fn solved(path: &CameraPath, gyro: Option<&Gyro>, settings: &Settings, rate: Fra
     if let Some(g) = gyro {
         return solved_turns(path, g, settings, rate);
     }
-    let parts: Vec<Vec<Mat3>> =
+    let parts: Vec<(Vec<Mat3>, Held)> =
         path.shots().into_par_iter().map(|(a, b)| solve::solve_shot(path, gyro, a, b, settings, rate.fps())).collect::<Result<_>>()?;
-    Ok(parts.iter().flatten().map(stored).collect())
+    let mut all: Vec<Mat3> = parts.iter().flat_map(|p| &p.0).map(stored).collect();
+    let mut held: Vec<Held> = parts.iter().map(|p| p.1).collect();
+    within_zoom(path, settings, rate, &mut all, &mut held);
+    Ok((all, held))
+}
+/// Where the crop would have to be smaller than `max_zoom` allows (shake that is more than it holds, the rows that are straightened beside it), the picture is
+/// moved less there, and smoothly so: the crop is never larger than was asked for, but where the rows alone need more. What is moved less is where the
+/// crop is (it follows the camera more); scale, roll and perspective only by one share for the whole shot where they alone do not fit (`Held`).
+fn within_zoom(path: &CameraPath, settings: &Settings, rate: FrameRate, all: &mut [Mat3], held: &mut [Held]) {
+    let fps = rate.fps();
+    let it = Stabilization { fingerprint: 0, stream: 0, rate, path: Arc::new(path.clone()), gyro: None, settings: *settings, pull: Arc::new(vec![]), held: Arc::default(), zooms: Zooms::default() };
+    // a pull is where it takes the middle of the picture, after the rest of it
+    let parts = |m: &Mat3| -> (P2, Mat3) {
+        let t = apply(m, [0.0, 0.0]);
+        (t, compose(&translation([-t[0], -t[1]]), m))
+    };
+    let largest = |fits: &dyn Fn(f64) -> bool| -> f64 {
+        if fits(1.0) {
+            return 1.0;
+        }
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..12 {
+            let m = (lo + hi) * 0.5;
+            if fits(m) { lo = m } else { hi = m }
+        }
+        lo
+    };
+    for (n, (a, b)) in path.shots().into_iter().enumerate() {
+        let most = |i: usize| settings.max_zoom.max(it.needed_of(i, &Mat3::ID, 1.0) * 1.001);
+        let over: Vec<usize> = (a..b).into_par_iter().filter(|i| it.needed_of(*i, &all[*i], 1.0) > settings.max_zoom * 1.005 && it.needed_of(*i, &all[*i], 1.0) > most(*i)).collect();
+        if over.is_empty() {
+            continue;
+        }
+        let turns = over.par_iter().map(|i| largest(&|k| it.needed_of(*i, &blend(&parts(&all[*i]).1, k), 1.0) <= most(*i))).reduce(|| 1.0, f64::min);
+        let free: Vec<f64> = (a..b)
+            .into_par_iter()
+            .map(|i| {
+                let (t, rest) = parts(&all[i]);
+                let rest = blend(&rest, turns);
+                largest(&|k| it.needed_of(i, &compose(&translation([t[0] * k, t[1] * k]), &rest), 1.0) <= most(i))
+            })
+            .collect();
+        let k = lower_envelope(&free, (fps * 0.5).ceil().max(2.0) as usize);
+        for (i, k) in (a..b).zip(&k) {
+            let (t, rest) = parts(&all[i]);
+            all[i] = stored(&compose(&translation([t[0] * k, t[1] * k]), &blend(&rest, turns)));
+        }
+        held[n] = Held { shifts: held[n].shifts.min(k.iter().cloned().fold(1.0, f64::min)), turns: held[n].turns * turns };
+    }
 }
 /// The virtual camera of recorded turns. The solver knows shifts and rolls alone: what perspective, the lens and the rows take beside them is seen
 /// afterwards, the crop it plans with is made tighter until that fits, and what still does not turns less.
-fn solved_turns(path: &CameraPath, g: &Gyro, settings: &Settings, rate: FrameRate) -> Result<Vec<Mat3>> {
+fn solved_turns(path: &CameraPath, g: &Gyro, settings: &Settings, rate: FrameRate) -> Result<(Vec<Mat3>, Vec<Held>)> {
     let fps = rate.fps();
-    let base = Stabilization { fingerprint: 0, stream: 0, rate, path: Arc::new(path.clone()), gyro: Some(Arc::new(g.clone())), settings: *settings, pull: Arc::new(vec![]), zooms: Zooms::default() };
+    let base = Stabilization { fingerprint: 0, stream: 0, rate, path: Arc::new(path.clone()), gyro: Some(Arc::new(g.clone())), settings: *settings, pull: Arc::new(vec![]), held: Arc::default(), zooms: Zooms::default() };
     let mut all: Vec<Mat3> = vec![Mat3::ID; path.len()];
-    for (a, b) in path.shots() {
+    let mut held = vec![Held::default(); path.shots().len()];
+    for (n, (a, b)) in path.shots().into_iter().enumerate() {
         let mut tight = *settings;
         let mut need = vec![];
         for _ in 0..4 {
-            let part = solve::solve_shot(path, Some(g), a, b, &tight, fps)?;
+            let (part, h) = solve::solve_shot(path, Some(g), a, b, &tight, fps)?;
             all[a..b].iter_mut().zip(&part).for_each(|(o, m)| *o = stored(m));
+            held[n] = h;
             let now = Stabilization { pull: Arc::new(all.clone()), ..base.clone() };
             need = (a..b).into_par_iter().map(|i| now.needed(i, 1.0)).collect();
             let worst = need.iter().cloned().fold(1.0, f64::max);
@@ -498,41 +590,48 @@ fn solved_turns(path: &CameraPath, g: &Gyro, settings: &Settings, rate: FrameRat
         if need.iter().all(|z| *z <= settings.max_zoom * 1.01) {
             continue;
         }
+        // where the view turns, smoothly less there; the roll only by one share for the whole shot, where it alone does not fit (one that changed
+        // from frame to frame would roll the picture by itself, slower than shake)
+        let fits = |i: usize, w: [f64; 3]| -> f64 {
+            let f = g.focal[i] as f64;
+            let mut p = vec![Mat3::ID; i + 1];
+            p[i] = gyro::seen(&gyro::matrix(gyro::turn(w)), f, f);
+            Stabilization { pull: Arc::new(p), ..base.clone() }.needed(i, 1.0)
+        };
+        let largest = |ok: &dyn Fn(f64) -> bool| -> f64 {
+            if ok(1.0) {
+                return 1.0;
+            }
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..8 {
+                let m = (lo + hi) * 0.5;
+                if ok(m) { lo = m } else { hi = m }
+            }
+            lo
+        };
+        let axes: Vec<[f64; 3]> = (a..b).map(|i| gyro::axis_of(&gyro::unseen(&all[i], g.focal[i] as f64))).collect();
+        // (the rows alone may take more than that)
+        let most: Vec<f64> = (a..b).into_par_iter().map(|i| settings.max_zoom.max(fits(i, [0.0; 3]) * 1.001)).collect();
+        let roll = (a..b)
+            .into_par_iter()
+            .filter(|i| need[i - a] > settings.max_zoom)
+            .map(|i| largest(&|k| fits(i, [0.0, 0.0, axes[i - a][2] * k]) <= most[i - a]))
+            .reduce(|| 1.0, f64::min);
         let free: Vec<f64> = (a..b)
             .into_par_iter()
             .map(|i| {
-                if need[i - a] <= settings.max_zoom {
-                    return 1.0;
-                }
-                let f = g.focal[i] as f64;
-                let v = gyro::axis_of(&gyro::unseen(&all[i], f));
-                let mut one = Stabilization { pull: Arc::new(vec![Mat3::ID; i + 1]), ..base.clone() };
-                let mut fits = |k: f64| {
-                    let mut p = vec![Mat3::ID; i + 1];
-                    p[i] = gyro::seen(&gyro::matrix(gyro::turn(v.map(|x| x * k))), f, f);
-                    one.pull = Arc::new(p);
-                    one.needed(i, 1.0)
-                };
-                let (mut lo, mut hi) = (0.0, 1.0);
-                // (the rows alone may take more than that)
-                let most = settings.max_zoom.max(fits(0.0) * 1.001);
-                for _ in 0..8 {
-                    let m = (lo + hi) * 0.5;
-                    if fits(m) <= most { lo = m } else { hi = m }
-                }
-                lo
+                let v = axes[i - a];
+                largest(&|k| fits(i, [v[0] * k, v[1] * k, v[2] * roll]) <= most[i - a])
             })
             .collect();
         let part = lower_envelope(&free, (fps * 0.5).ceil().max(2.0) as usize);
-        for (i, k) in (a..b).zip(part) {
-            if k < 1.0 {
-                let f = g.focal[i] as f64;
-                let v = gyro::axis_of(&gyro::unseen(&all[i], f));
-                all[i] = gyro::seen(&gyro::matrix(gyro::turn(v.map(|x| x * k))), f, f);
-            }
+        for (i, k) in (a..b).zip(&part) {
+            let (v, f) = (axes[i - a], g.focal[i] as f64);
+            all[i] = gyro::seen(&gyro::matrix(gyro::turn([v[0] * k, v[1] * k, v[2] * roll])), f, f);
         }
+        held[n] = Held { shifts: held[n].shifts.min(part.iter().cloned().fold(1.0, f64::min)), turns: held[n].turns * roll };
     }
-    Ok(all.iter().map(stored).collect())
+    Ok((all.iter().map(stored).collect(), held))
 }
 /// With the digits a file holds, so that what was solved and what was read again are the same.
 fn stored(m: &Mat3) -> Mat3 {
@@ -549,7 +648,7 @@ fn blend(m: &Mat3, k: f64) -> Mat3 {
 // ------------------------------------------------------------------ file
 const MAGIC: &[u8; 8] = b"PNSTAB1\n";
 /// Counts up when the solver finds other cameras: what an older one found is solved again, the measurement stays.
-const SOLVER: u32 = 3;
+const SOLVER: u32 = 4;
 #[derive(Serialize, Deserialize)]
 struct Header {
     /// Hexadecimal: JSON numbers do not hold 64 bits.
@@ -567,6 +666,9 @@ struct Header {
     /// Behind the frames lie what each of them has of a recorded path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gyro: Option<Told>,
+    /// Per shot, where the crop did not hold what was asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<Held>,
 }
 #[derive(Serialize, Deserialize)]
 struct Told {
@@ -596,6 +698,7 @@ impl Stabilization {
             frames: self.path.len(),
             solver: SOLVER,
             gyro: self.gyro.as_ref().map(|g| Told { from: g.from.clone(), sync: g.sync, agrees: g.agrees, focal: g.focal_from, as_said: g.as_said, lens: g.lens, across: g.across }),
+            held: if self.held.iter().all(Held::nothing) { vec![] } else { self.held.to_vec() },
         };
         let json = serde_json::to_vec(&h).unwrap_or_default();
         let mut o = MAGIC.to_vec();
@@ -659,8 +762,10 @@ impl Stabilization {
             (v.iter().all(|v| v.is_finite()) && g.focal.iter().all(|f| *f > 1e-3)).then_some(g).context("the stabilization file has impossible values")
         });
         let gyro = gyro.transpose()?;
+        let shots = path.shots().len();
+        let mut held = if h.held.len() == shots { h.held } else { vec![Held::default(); shots] };
         if h.solver != SOLVER {
-            pull = solved(&path, gyro.as_ref(), &h.settings, h.rate)?
+            (pull, held) = solved(&path, gyro.as_ref(), &h.settings, h.rate)?
         }
         Ok(Stabilization {
             fingerprint: u64::from_str_radix(&h.fingerprint, 16).context("stabilization fingerprint")?,
@@ -670,6 +775,7 @@ impl Stabilization {
             gyro: gyro.map(Arc::new),
             settings: h.settings,
             pull: Arc::new(pull),
+            held: Arc::new(held),
             zooms: Zooms::default(),
         })
     }
@@ -733,6 +839,7 @@ pub fn make(src: &Arc<dyn VideoSource>, file: &Path, fingerprint: u64, stream: u
             let (p, g) = gyro::measure(src, &rec, &gyro::Given { focal, sync: s.sync.map(|ms| ms * 1e-3), readout }, ctl)?;
             (p, Some(g))
         }
+        pn_model::StabModel::Perforations => (crate::perforations::measure(src, s.first.max(0), s.last.min(last), ctl)?, None),
         _ => {
             let o = CameraOptions { model: s.measured.into(), readout, ..Default::default() };
             (crate::camera::analyze(src, s.first.max(0), s.last.min(last), &o, ctl)?, None)
@@ -787,6 +894,133 @@ mod tests {
             })
             .collect();
         CameraPath { first: 0, aspect: ASPECT, model, readout: 0.0, motion }
+    }
+    /// The crop is never larger than max_zoom asks, also where the rows that are straightened beside the smoothing need more than the solver planned with
+    /// (feedback of 0.18.0: "1.15 asked, 1.20 to 1.414 given"): the picture is moved less there.
+    #[test]
+    fn straightened_rows_do_not_enlarge_past_max_zoom() {
+        let mut bad = vec![];
+        // (shake, readout as a part of the frame): before, the crop grew to 1.19, 1.21, 1.24 and 1.28 here
+        for (amount, readout) in [(3.0, 0.3), (5.0, 0.3), (5.0, 0.6), (8.0, 0.5)] {
+            let g = hand(0.0, amount);
+            let mut p = path(&g, Model::Similarity);
+            p.readout = readout;
+            let set = Settings { max_zoom: 1.15, ..Default::default() };
+            let s = Stabilization::new(7, 0, FrameRate::new(30, 1), p.clone(), set).unwrap();
+            let most = (0..N as i64).map(|i| s.enlargement(i)).fold(0.0, f64::max);
+            let rows = Stabilization { pull: Arc::new(vec![Mat3::ID; N]), ..s.clone() };
+            let alone = (0..N).map(|i| rows.needed(i, 1.0)).fold(0.0, f64::max);
+            // (the camera's own going nearer and farther, which is kept, is two per cent at most; where the rows alone need more, they have it)
+            if most > 1.15f64.max(alone) * 1.025 {
+                bad.push(format!("shake {amount}, readout {readout}: enlarged {most:.3}, the rows alone {alone:.3}"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    /// Feedback of 0.18.0, a walk at 59.94 frames a second, smooth 1.5 s, max_zoom 1.15: "the picture breathes: zoom and roll pumping, slower than shake".
+    /// Where the crop cannot hold what is asked (shake larger than it, rows that are straightened beside it), the correction was cut back frame by frame by
+    /// a share that changed over half a second: the picture moved by itself as the share changed. Here the sway needs more than 1.15 holds; the zoom and
+    /// roll that the picture shows, in the band slower than shake, are no larger than with room to spare (only where the picture is may follow the camera
+    /// more), and what was given up is said.
+    #[test]
+    fn a_crop_that_runs_out_does_not_breathe() {
+        // a walk: sway of the body below a hertz, steps at two, a hand that rolls and nears a little with them
+        let fps = 60000.0 / 1001.0;
+        let (sx, sy, sr, sz) = (shake(31, 0.006, 0.016), shake(32, 0.006, 0.016), shake(33, 0.006, 0.016), shake(34, 0.006, 0.016));
+        let (x, y, r, z) = (shake(35, 0.025, 0.1), shake(36, 0.025, 0.1), shake(37, 0.025, 0.1), shake(38, 0.025, 0.1));
+        let walk = move |t: f64| {
+            let step = (t / fps * 1.9).fract();
+            let jolt = (-step * 9.0).exp() * (step * 26.0).sin();
+            Pose {
+                pos: [0.05 * sx(t) + 0.015 * x(t), 0.035 * sy(t) + 0.012 * y(t) + 0.02 * jolt],
+                scale: 1.0 + 0.004 * sz(t) + 0.002 * z(t),
+                rotation: 0.012 * sr(t) + 0.003 * r(t),
+                ..Default::default()
+            }
+            .matrix([0.0; 2])
+        };
+        let strong = hand(0.0, 5.0);
+        let gauss = Method::Gaussian { seconds: 1.5 };
+        let mut bad = vec![];
+        // (what, frames a second, the camera, how it is smoothed, readout as a part of the frame): the walk asks more of the smoothing than the crop holds;
+        // a cinematic path is planned in the crop, and the rows that are straightened beside it ask for more. The zoom and roll are compared with those of
+        // the same plan where nothing had to be given up: with room to spare, or (cinematic) without rows, which its plan does not know of
+        let cases: [(&str, f64, &dyn Fn(f64) -> Mat3, Method, f64); 5] = [
+            ("a walk, smooth 1.5 s", fps, &walk, gauss, 0.0),
+            ("a walk, smooth 1.5 s, rows", fps, &walk, gauss, 0.8),
+            ("strong shake, smooth 1.5 s, rows", 30.0, &strong, gauss, 0.3),
+            ("strong shake, cinematic, rows", 30.0, &strong, Method::Cinematic, 0.3),
+            ("strong shake, cinematic, late rows", 30.0, &strong, Method::Cinematic, 0.6),
+        ];
+        for (name, fps, f, method, readout) in cases {
+            let n = (8.0 * fps) as usize;
+            let motion: Vec<Motion> = (0..n)
+                .map(|i| {
+                    let m = if i == 0 { Mat3::ID } else { compose(&f(i as f64), &inverse(&f(i as f64 - 1.0))) };
+                    Motion { m, confidence: 1.0, cut: false, sigma: 0.0, depth: None }
+                })
+                .collect();
+            // the zoom and roll that the picture shows of the world, per frame
+            let shown = |s: &Stabilization| -> (Vec<f64>, Vec<f64>) {
+                (0..n)
+                    .map(|i| {
+                        let m = compose(&inverse(&f(i as f64)), &s.centered(i, 1.0, 1.0)).0;
+                        ((m[0] * m[4] - m[1] * m[3]).abs().sqrt().ln(), m[3].atan2(m[0]))
+                    })
+                    .unzip()
+            };
+            let smooth = |v: &[f64], sigma: f64| -> Vec<f64> {
+                let r = (sigma * 3.0) as i64;
+                (0..n as i64)
+                    .map(|i| {
+                        let w = |k: i64| (-0.5 * (k as f64 / sigma).powi(2)).exp();
+                        let at = |k: i64| v[(i + k).clamp(0, n as i64 - 1) as usize];
+                        (-r..=r).map(|k| w(k) * at(k)).sum::<f64>() / (-r..=r).map(w).sum::<f64>()
+                    })
+                    .collect()
+            };
+            // slower than shake (a tenth of a second), faster than a deliberate move (about a second)
+            let slow = |v: &[f64]| {
+                let (a, b) = (smooth(v, 0.1 * fps), smooth(v, 0.8 * fps));
+                let e = (1.6 * fps) as usize;
+                ((e..n - e).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>() / (n - 2 * e) as f64).sqrt()
+            };
+            let rate = if fps > 31.0 { FrameRate::new(60000, 1001) } else { FrameRate::new(30, 1) };
+            let of = |max_zoom: f64, readout: f64| {
+                let p = CameraPath { first: 0, aspect: ASPECT, model: Model::Similarity, readout, motion: motion.clone() };
+                Stabilization::new(7, 0, rate, p, Settings { method, max_zoom, ..Default::default() }).unwrap()
+            };
+            let tight = of(1.15, readout);
+            let free = if method == Method::Cinematic { of(1.15, 0.0) } else { of(3.0, readout) };
+            // per frame, how far the zoom and roll that the plan corrects are from what is corrected, besides one share for the whole shot
+            let share = tight.held().map_or(1.0, |h| h.turns);
+            let off = (0..n).fold([0.0f64; 2], |o, i| {
+                let rest = |m: &Mat3| {
+                    let t = apply(m, [0.0, 0.0]);
+                    compose(&translation([-t[0], -t[1]]), m).0
+                };
+                let (want, got) = (blend(&Mat3(rest(&free.pull[i])), share).0, rest(&tight.pull[i]));
+                let zoom = |m: &[f64; 9]| (m[0] * m[4] - m[1] * m[3]).abs().sqrt().ln();
+                [o[0].max((zoom(&got) - zoom(&want)).abs() * 100.0), o[1].max((got[3].atan2(got[0]) - want[3].atan2(want[0])).abs().to_degrees())]
+            });
+            let ((tz, tr), (fz, fr)) = (shown(&tight), shown(&free));
+            let (zoom, roll) = ((slow(&tz) * 100.0, slow(&fz) * 100.0), (slow(&tr).to_degrees(), slow(&fr).to_degrees()));
+            let most = (0..n as i64).map(|i| tight.enlargement(i)).fold(0.0, f64::max);
+            let say = format!(
+                "{name}: slow zoom {:.3} % (nothing given up {:.3} %), slow roll {:.4} deg (nothing given up {:.4} deg), enlarged {most:.3}, held {:?}; zoom and roll off the plan by {:.4} %, {:.4} deg at most",
+                zoom.0, zoom.1, roll.0, roll.1, tight.held(), off[0], off[1]
+            );
+            println!("{say}");
+            // the crop runs out (that it holds to what was asked is `straightened_rows_do_not_enlarge_past_max_zoom`)
+            if free.held().is_some() || tight.held().is_none() {
+                bad.push(format!("not what this test is about: {say}"));
+            }
+            // (a thousandth of a per cent and a thousandth of a degree are a twentieth of a pixel at the edge of 4K)
+            if off[0] > 0.001 || off[1] > 0.001 {
+                bad.push(format!("breathes: {say}"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
     /// World -> screen: an intended move plus hand shake, centered coordinates (heights).
     fn hand(pan: f64, amount: f64) -> impl Fn(f64) -> Mat3 + Clone {

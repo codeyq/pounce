@@ -23,7 +23,7 @@ pub(super) fn lies(seq: &SequenceRef, s: &Shot) -> Result<Lies> {
     let mut clip = Clip::clone(&s.clip);
     seq.spell_out(&mut clip);
     let now = clip.local_time(clip.start);
-    for k in ["rotation", "pitch", "yaw", "anchor", "distort"] {
+    for k in ["rotation", "pitch", "yaw", "anchor", "distort", "distort_edge"] {
         ensure!(!clip.video.animated(k) && clip.video.is_default(k), "the clip's {k} is changed: what it shows is not where its source says; reset it first")
     }
     // the picture before it is made larger

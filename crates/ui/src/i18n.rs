@@ -122,6 +122,11 @@ fn keyed<'a>(l: Lang, key: &str, en: &'a str, zh: &'a str) -> &'a str {
         l => words(l).by_key.get(key).copied().unwrap_or_else(|| in_lang(l, en, zh)),
     }
 }
+/// The words of a key in every language, in the order of `Lang::ALL`: what somebody may call a thing that the window names. None for a key without words.
+pub fn every(key: &str) -> Vec<&'static str> {
+    let t = table().read().unwrap_or_else(|e| e.into_inner());
+    t.get(key).map_or(vec![], |&(en, zh)| Lang::ALL.iter().map(|l| keyed(*l, key, en, zh)).collect())
+}
 /// The name of a command in the language that is shown, by its id: where one English is a thing here and a verb there ("Split").
 pub fn command<'a>(id: &str, en: &'a str, zh: &'a str) -> &'a str {
     keyed(lang(), id, en, zh)
@@ -437,6 +442,8 @@ const TOOLKIT: &[Entry] = &[
     ("ui.drag_to_link", "Drag to a parameter to follow it", "拖到另一参数以跟随"),
     ("ui.keep_ratio", "Keep ratio", "保持比例"),
     ("ui.is_default", "Already at its default", "已是默认值"),
+    ("ui.key_pointer", "Pointer by keys · arrows move it · Space holds · Return clicks (⌘ ⌥ ⇧ as with a pointer) · {menu} menu · Esc ends · typing keeps its keys", "键盘指针 · 方向键移动 · 空格按住 · 回车点按（⌘ ⌥ ⇧ 与指针相同）· {menu} 菜单 · Esc 结束 · 输入时按键归输入框"),
+    ("ui.no_pointer", "The pointer is not over the window", "指针不在窗口上"),
     ("ui.reject", "Rejected", "已弃用"),
     ("ui.value_stays", "It removes a photo or a mask: press that first", "移除的是照片或蒙版，请先点按它"),
     ("ui.no_drivers", "No keyframes, link or expression", "没有关键帧、链接或表达式"),
@@ -445,10 +452,11 @@ const TOOLKIT: &[Entry] = &[
     ("ui.kind_param", "Parameter", "参数"),
     (
         "ui.hint_value",
-        "Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type",
-        "拖动 · ⇧ 精细 · ⌘ 步进 · ⌥ 副本 · 双击输入",
+        "Drag · ⇧ careful · ⌘ stepped · ⌥ copy · click to type · double-click to reset",
+        "拖动 · ⇧ 精细 · ⌘ 步进 · ⌥ 副本 · 点按输入 · 双击重置",
     ),
     ("ui.hint_label", "Click to choose · ⌥-drag to copy the value · double-click to reset", "点按选中 · ⌥ 拖动拷贝数值 · 双击重置"),
+    ("ui.hint_part", "Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to reset", "拖动 · ⇧ 精细 · ⌘ 步进 · ⌥ 副本 · 双击重置"),
     ("ui.hint_row", "Click to choose · ⌥-drag to copy the value · double-click to type", "点按选中 · ⌥ 拖动拷贝数值 · 双击输入"),
     ("ui.reset_size", "Reset size", "重置大小"),
     ("ui.back", "Back", "返回"),

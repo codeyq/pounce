@@ -150,7 +150,8 @@ impl<'a> RangeStrip<'a> {
                 (Part::SoftHi, false) => 3,
             };
             c.part(ui, &o, comp);
-            c.take(ui, &o);
+            // (the body is both ends; the ends of a range of hues are its middle and width at once: all of it)
+            c.take_of(ui, &o, if self.hue { 0 } else if p == Part::Body { 3 } else { 1 << comp });
             if o.hovered {
                 hot = Some(p);
             }
@@ -285,7 +286,7 @@ impl<'a> RangeStrip<'a> {
             let prefix = if cols[i].w >= wide { name } else { "" };
             let cfg = NumCfg { def: d.def[i], font: N10, prefix, names: !v.addr.is_empty(), ..NumCfg::of(&nd, v) };
             let n: NumOut = ui.number(id, cols[i], v.v[i], &NumCfg { key: KeyState::None, ..cfg });
-            c.take_number(ui, &n.resp, id);
+            c.take_number(ui, &n, id, i);
             if prefix.is_empty() {
                 ui.tooltip(&n.resp, name, None, None);
             }
@@ -319,7 +320,7 @@ impl RangeStrip<'_> {
             let many = ParamVal { lo: v.lo * 100.0, hi: v.hi * 100.0, ..*v };
             let cfg = NumCfg { def: d.def[i] * 100.0, font: N10, prefix: name, pad: 4.0, ..NumCfg::of(&nd, &many) };
             let mut n: NumOut = ui.number(id, cols[k], v.v[i] * 100.0, &NumCfg { key: KeyState::None, ..cfg });
-            c.take_number(ui, &n.resp, id);
+            c.take_number(ui, &n, id, i);
             if name != full {
                 ui.tooltip(&n.resp, full, None, None);
             }

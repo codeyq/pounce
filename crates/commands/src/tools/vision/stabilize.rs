@@ -37,6 +37,11 @@ fn camera(a: &Args, mut s: Stabilize) -> Stabilize {
         Some("translation") => s.model = StabModel::Translation,
         Some("perspective") => s.model = StabModel::Perspective,
         Some("gyro") => s.model = StabModel::Gyro,
+        Some("perforations") => {
+            // the film is held where it lay, unless something else is asked
+            s.model = StabModel::Perforations;
+            (s.lock, s.smooth) = (true, 0.0)
+        }
         Some(_) => s.model = StabModel::Similarity,
         None => {}
     }
@@ -47,10 +52,23 @@ fn camera(a: &Args, mut s: Stabilize) -> Stabilize {
     s.rolling_shutter = a.str("rolling_shutter").map_or(s.rolling_shutter, |r| r != "off");
     s
 }
+/// Whether the footage is of a camera that DJI holds on a gimbal of three axes (Osmo Pocket, Ronin 4D, the drones Mini, Air, Mavic, Inspire, Phantom, Flip:
+/// DJI's specifications). The gimbal holds roll and tilt: what the picture shows of them is the parallax of walking past things near and far, and taken out
+/// it makes the picture breathe, so such a recording is steadied by its shift alone unless the person names another mode.
+fn on_gimbal(f: &Footage) -> bool {
+    let meta = &f.media.info.meta;
+    let m = |k: &str| meta.get(k).map_or(String::new(), |v| v.to_ascii_lowercase().replace([' ', '-', '_'], ""));
+    let dji = m("camera.make").contains("dji") || meta.keys().any(|k| k.starts_with("com.dji.") || k.starts_with("x.dji."));
+    let names = ["camera.model", "com.dji.camera.CameraModel", "x.dji.model_code", "x.dji.proto", "encoder"].map(m);
+    let is = |w: &&str| names.iter().any(|n| n.contains(*w));
+    dji && ["pocket", "pp04", "mini", "air", "mavic", "inspire", "phantom", "flip", "ronin", "zenmuse", "fc8482"].iter().any(is)
+        && !["action", "avata", "neo", "osmo360", "nano"].iter().any(is)
+}
 /// What a measurement of one kind can be used for.
 fn serves(measured: StabModel, model: StabModel) -> bool {
     match (measured, model) {
         (StabModel::Gyro, m) | (m, StabModel::Gyro) => m == StabModel::Gyro,
+        (StabModel::Perforations, m) | (m, StabModel::Perforations) => m == StabModel::Perforations,
         (m, StabModel::Perspective) => m == StabModel::Perspective,
         _ => true,
     }
@@ -60,8 +78,16 @@ fn readout(a: &Args, f: &Footage, model: StabModel) -> Result<StabReadout> {
     // the rows of a picture that was turned are columns of it now
     // (a recording that says how it turned says it for rows and columns alike)
     let upright = f.stream_info().rotation.rem_euclid(360) == 0 || model == StabModel::Gyro;
+    if model == StabModel::Perforations {
+        // (film has no rolling shutter)
+        ensure!(matches!(a.str("rolling_shutter"), None | Some("off" | "auto")), "rolling_shutter: film that is held by its holes has none");
+        return Ok(StabReadout::Off);
+    }
+    // a run of photos (a time-lapse) moves between its pictures, not while the rows of one are read: a readout measured of it is nothing but its jumps
+    let run = f.media.info.container == "image_sequence";
     Ok(match a.str("rolling_shutter") {
         Some("off") => StabReadout::Off,
+        None | Some("auto") if run => StabReadout::Off,
         None | Some("auto") if upright => StabReadout::Measure,
         None | Some("auto") => StabReadout::Off,
         Some(ms) => {
@@ -88,23 +114,47 @@ fn values(a: &Args, k: &mut Clip) -> Result<()> {
     }
     Ok(())
 }
+/// The clip with the strength and zoom that the arguments give it.
+fn with_values(a: &Args, k: &Clip) -> Result<Clip> {
+    let mut k = k.clone();
+    values(a, &mut k)?;
+    Ok(k)
+}
 /// The analysis that settings name, when it is in the cache.
 fn cached(f: &Footage, s: &Stabilize) -> Option<Arc<Stabilization>> {
     find(f.media.pictured(), f.stream, s).ok()
 }
-fn describe(id: Id, f: &Footage, set: &Stabilize, s: &Stabilization, used: (i64, i64)) -> Value {
+/// `k`: the clip, as it is now: a zoom that is set on it by hand is the one that is used.
+fn describe(k: &Clip, f: &Footage, set: &Stabilize, s: &Stabilization, used: (i64, i64)) -> Value {
     let (before, after) = s.shake();
     let conf: Vec<f32> = s.path.motion.iter().skip(1).map(|m| m.confidence).collect();
     let weak = conf.iter().filter(|c| **c < 0.2).count();
     let first = s.path.first;
-    let zoom = (used.0..=used.1).step_by(((used.1 - used.0) / 200 + 1) as usize).map(|i| s.enlargement(i)).fold(1.0, f64::max);
+    let some = || (used.0..=used.1).step_by(((used.1 - used.0) / 200 + 1) as usize);
+    let zoom = some().map(|i| s.enlargement(i)).fold(1.0, f64::max);
     let mut o = json!({
-        "clip": cid(id), "frames": f.span(first, first + s.path.len() as i64 - 1), "settings": set,
+        "clip": cid(k.id), "frames": f.span(first, first + s.path.len() as i64 - 1), "settings": set,
         "zoom": round(zoom, 3), "shake_px": {"before": round(before as f64, 2), "after": round(after as f64, 2)},
         "uncovered": (used.0..=used.1).filter(|i| !s.covers(*i)).count(), "weak_frames": weak,
     });
+    let cv = schemas::clip_video();
+    let (hand, strength) = (k.video.f(cv, schemas::cv::STAB_ZOOM, Time::ZERO) as f64, (k.video.f(cv, schemas::cv::STAB_STRENGTH, Time::ZERO) as f64 / 100.0).clamp(0.0, 1.0));
+    if hand > 0.0 || k.video.animated("stab_zoom") {
+        // (by hand: the border shows where it is less than the picture needs)
+        let short = some().filter(|i| s.covers(*i) && s.needed_at(*i, strength) > hand.max(1.0) * 1.0005).count();
+        (o["zoom"], o["zoom_auto"], o["zoom_by_hand"]) = (json!(round(hand, 3)), json!(round(zoom, 3)), json!(true));
+        o["border_seen_frames"] = json!(short);
+        if k.video.animated("stab_zoom") {
+            o["note"] = json!("stab_zoom is keyed: zoom is its value at the head of the clip")
+        }
+    }
     if s.rolling_shutter() {
         o["readout_ms"] = json!(round(s.path.readout / f.fps() * 1e3, 2))
+    }
+    // where the crop of max_zoom does not hold all of the correction: the least share of the shift that is kept (where the picture is follows the camera
+    // more there), and the share of zoom and roll, the same through a shot
+    if let Some(h) = s.held() {
+        o["held_by_crop"] = json!({"shift_kept": round(h.shifts, 3), "zoom_roll_kept": round(h.turns, 3)})
     }
     if let Some(g) = &s.gyro {
         let mm = |f: f64| round(f / s.path.aspect * 36.0, 2);
@@ -124,7 +174,7 @@ fn get(app: &App, seq: &SequenceRef, id: Id) -> Result<Value> {
     let s = Shot::open(app, seq, id)?;
     let Some(set) = &s.clip.stabilization else { return Ok(json!({"clip": cid(id), "stabilized": false})) };
     Ok(match cached(&s.f, set) {
-        Some(x) => describe(id, &s.f, set, &x, s.used()),
+        Some(x) => describe(&s.clip, &s.f, set, &x, s.used()),
         None => {
             json!({"clip": cid(id), "settings": set, "missing": true, "hint": "the measurement is not on this Mac: stabilize(op=analyze) makes it again with the same settings"})
         }
@@ -151,8 +201,13 @@ fn analyze(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Res
         let h = a.dur("handles", seq.rate)?.unwrap_or(Time::SECOND).max(Time::ZERO).secs();
         let h = (h * s.f.fps()).round() as i64;
         let again = a.bool("again") == Some(true);
-        let old = s.clip.stabilization.clone();
+        let old = s.clip.stabilization.as_deref().cloned();
         let mut new = camera(a, old.clone().unwrap_or_default());
+        // (what was chosen before stays; a mode that is named is taken)
+        let gimbal = old.is_none() && a.str("mode").is_none() && on_gimbal(&s.f);
+        if gimbal {
+            new.model = StabModel::Translation
+        }
         // what was measured is used again when it is enough
         let enough = old.is_some()
             && !again
@@ -180,7 +235,10 @@ fn analyze(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Res
             None => part.run(|ctl| make(&s.f.src, std::path::Path::new(&s.f.media.path), s.f.media.pictured(), s.f.stream, &new, ctl))?,
         };
         part.report(1.0);
-        let about = describe(*id, &s.f, &new, &x, used);
+        let mut about = describe(&with_values(a, &s.clip)?, &s.f, &new, &x, used);
+        if gimbal {
+            about["mode_because"] = json!("a camera on a gimbal holds its roll and tilt: what the picture shows of them is parallax, so only the shift is steadied (mode=similarity steadies size and angle too)")
+        }
         crate::partial::tell(&about);
         done.push((*id, new, about));
     }
@@ -190,7 +248,7 @@ fn set(app: &App, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
     let mut done: Vec<Done> = vec![];
     for id in clips {
         let s = Shot::open(app, seq, *id)?;
-        let old = s.clip.stabilization.clone().with_context(|| format!("clip:{id} is not stabilised yet; stabilize(op=analyze) first"))?;
+        let old = s.clip.stabilization.as_deref().cloned().with_context(|| format!("clip:{id} is not stabilised yet; stabilize(op=analyze) first"))?;
         if let Some(v) = a.str("rolling_shutter") {
             ensure!(
                 matches!(v, "off" | "auto"),
@@ -198,10 +256,16 @@ fn set(app: &App, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
             )
         }
         let new = camera(a, old.clone());
+        // (recorded turns and holes of film are measurements of their own)
+        let own = |m: StabModel| matches!(m, StabModel::Gyro | StabModel::Perforations).then_some(m);
         ensure!(
-            (new.model == StabModel::Gyro) == (new.measured == StabModel::Gyro),
+            own(new.model) == own(new.measured),
             "clip:{id} was measured {}; stabilize(op=analyze, mode={}) measures it",
-            if new.measured == StabModel::Gyro { "as its camera recorded it" } else { "in its picture" },
+            match new.measured {
+                StabModel::Gyro => "as its camera recorded it",
+                StabModel::Perforations => "by the holes of its film",
+                _ => "in its picture",
+            },
             serde_json::to_value(new.model).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
         );
         for k in ["focal", "sync"] {
@@ -215,7 +279,7 @@ fn set(app: &App, a: &Args, seq: &SequenceRef, clips: &[Id]) -> Result<Out> {
             }
             Err(e) => return Err(e),
         };
-        let about = describe(*id, &s.f, &new, &x, s.used());
+        let about = describe(&with_values(a, &s.clip)?, &s.f, &new, &x, s.used());
         done.push((*id, new, about));
     }
     commit(app, a, seq, "Stabilisation", done)
@@ -228,7 +292,7 @@ fn commit(app: &App, a: &Args, seq: &Sequence, label: &str, done: Vec<Done>) -> 
         let mut n = 0;
         for (id, set, _) in &done {
             let Some(k) = left.clip(p, seq, *id, bound::Same::Media) else { continue };
-            k.stabilization = Some(set.clone());
+            k.stabilization = Some(Box::new(set.clone()));
             values(a, k)?;
             n += 1;
         }

@@ -1,5 +1,5 @@
 //! The vocal remover: of a stereo song what is in the middle (the voice) goes, what is to one side (a guitar), below the crossover (the bass) or not the same on
-//! both sides (a room) stays; kept alone, only the voice is left.
+//! both sides (a room) stays; kept alone, only the voice is left, with what lies below the crossover (the window: "Below this nothing changes").
 mod common;
 use common::*;
 use pn_audio::fx::FxChain;
@@ -95,10 +95,16 @@ fn the_voice_kept_alone() {
         let d = db(at(&y, 0, hz), at(&x, 0, hz));
         assert!(d.abs() < 1.5, "the voice at {hz} Hz changed by {d:.1} dB");
     }
-    for (hz, ch) in [(330.0, 0), (990.0, 0), (82.0, 0)] {
+    for (hz, ch) in [(330.0, 0), (990.0, 0)] {
         let d = db(at(&y, ch, hz), at(&x, ch, hz));
         println!("{hz} Hz, channel {ch}: {d:.1} dB");
         assert!(d < -12.0, "{hz} Hz in channel {ch} is down by only {d:.1} dB");
+    }
+    // the bass below the crossover is as it was
+    for ch in [0, 1] {
+        let d = db(at(&y, ch, 82.0), at(&x, ch, 82.0));
+        println!("82 Hz, channel {ch}: {d:.1} dB");
+        assert!(d.abs() < 1.5, "the bass below the crossover in channel {ch} changed by {d:.1} dB");
     }
 }
 /// Without a voice the song goes through as it was (the room too, which is not the same on both sides).

@@ -121,7 +121,7 @@ impl<'a> BarGroup<'a> {
             let under = if (v.v[*comp] - def).abs() > 1e-5 { *col } else { t.line_firm };
             let cfg = NumCfg { def, font: N10, align: Align::Center, underline: Some(under), ..NumCfg::of(&nd, v) };
             let o = ui.number(id, cols[i], v.v[*comp], &NumCfg { key: KeyState::None, ..cfg });
-            c.take_number(ui, &o.resp, id);
+            c.take_number(ui, &o, id, *comp);
             let label = format!("{} {key}", d.name);
             let val = nd.fmt().number(o.v);
             ui.node(id, *key, cols[i], Role::Number, &label, |x| {
@@ -139,7 +139,7 @@ impl<'a> BarGroup<'a> {
         let id = ui.id_of(("bar", key));
         let o = ui.interact(b.inset2(-3.0, 0.0), id, Sense::CLICK | Sense::DRAG | Sense::VALUE);
         c.part(ui, &o, comp);
-        c.take(ui, &o);
+        c.take_of(ui, &o, 1 << comp);
         let x = v.v[comp];
         let mut out = NumOut { relative: true, ..NumOut::new(x, o) };
         let step = grammar::round_step(self.per_pt * 200.0);

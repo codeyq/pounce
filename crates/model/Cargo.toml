@@ -10,6 +10,7 @@ pn-base.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 arc-swap.workspace = true
+memchr.workspace = true
 parking_lot.workspace = true
 [dev-dependencies]
 proptest.workspace = true

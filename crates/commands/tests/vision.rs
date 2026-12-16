@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The tests of outline windows of one file, one after the other.
+static MASKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const DUNES: &str = "NIKON Z f/DSC_2101.MOV";
 const NEON: &str = "HD/CLIP0001.MP4";
 /// Where there is something to hold on to in the dunes.
@@ -269,6 +271,33 @@ fn stabilisation_is_measured_set_and_removed() {
     assert!(r.error("stabilize", json!({"op": "analyze", "clips": [clip], "max_zoom": 9})).contains("max_zoom"));
     assert!(r.error("stabilize", json!({"op": "analyze", "clips": [clip], "rolling_shutter": "fast"})).contains("rolling_shutter"));
 }
+/// What is measured of the same footage with the same settings is the same each time, however busy the Mac is: what was lost is made again as it was.
+#[test]
+fn measuring_again_gives_the_same() {
+    let Some(r) = rig(DUNES, 60, 50) else { return };
+    let clip = format!("clip:{}", r.clip);
+    r.call("stabilize", json!({"op": "analyze", "clips": [clip], "handles": "10f"}));
+    let set = r.clip().stabilization.clone().unwrap();
+    let place = pn_vision::stabilize::file(r.app.engine.doc.snapshot().media[&r.media].info.fingerprint, 0, &set);
+    let first = std::fs::read(&place).unwrap();
+    // (busy: other threads measure and draw meanwhile)
+    let busy = std::sync::atomic::AtomicBool::new(true);
+    std::thread::scope(|t| {
+        for _ in 0..6 {
+            t.spawn(|| while busy.load(std::sync::atomic::Ordering::Relaxed) { std::hint::black_box((0..200_000u64).map(|i| i.wrapping_mul(i)).sum::<u64>()); });
+        }
+        for i in 0..4 {
+            r.call("stabilize", json!({"op": "analyze", "clips": [clip], "handles": "10f", "again": true}));
+            let again = std::fs::read(&place).unwrap();
+            if again != first {
+                busy.store(false, std::sync::atomic::Ordering::Relaxed);
+                let at = first.iter().zip(&again).position(|(a, b)| a != b);
+                panic!("measured again ({i}): {} bytes, {} before; first difference at {at:?}", again.len(), first.len());
+            }
+        }
+        busy.store(false, std::sync::atomic::Ordering::Relaxed);
+    });
+}
 /// What a transition shows beside the cut is measured too, whatever the handles are, and measured again when it gets longer.
 #[test]
 fn stabilisation_reaches_as_far_as_transitions() {
@@ -372,6 +401,8 @@ fn reframing_keys_the_clip_for_its_timeline() {
 }
 #[test]
 fn outline_windows_are_made_lost_and_made_again() {
+    // (the masks of one file lie in one cache: the other test takes those of the file away)
+    let _masks = MASKS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(r) = rig(NEON, 10, 12) else { return };
     let clip = format!("clip:{}", r.clip);
     let o = r.call("mask", json!({"op": "object", "clip": clip, "subject": "people", "size": 320}));
@@ -534,6 +565,8 @@ fn a_place_in_the_picture_names_its_subject() {
 }
 #[test]
 fn the_outline_window_of_a_group_follows_every_clip() {
+    // (the masks of one file lie in one cache: the other test takes those of the file away)
+    let _masks = MASKS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(r) = rig(NEON, 88, 12) else { return };
     // a second piece of the same file; a third that is not in the group
     let seq = r.seq().id;

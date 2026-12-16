@@ -6,6 +6,7 @@ publish.workspace = true
 [dependencies]
 pn-base.workspace = true
 pn-mxf.workspace = true
+pn-sfnt.workspace = true
 [dev-dependencies]
 pn-j2k.workspace = true
 pn-demux.workspace = true

@@ -179,7 +179,12 @@ impl Grid {
             .depth(h.depth)
             .icon(h.icon)
             .note(h.note)
+            .object(!h.kind.is_empty())
             .show(ui);
+        // (the head of an object is the object: a double-click opens it, G-40; its arrow folds it)
+        if o.opened {
+            ui.post(crate::verbs::object::OpenAt(h.addr.to_string()))
+        }
         // (a line in it may be called as it is: the volume in Volume)
         if !inside && !h.addr.is_empty() && self.reveal.as_deref() == Some(h.addr) {
             ui.reveal(o.resp.rect);

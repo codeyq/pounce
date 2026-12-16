@@ -58,9 +58,18 @@ fn at(x: &[f32], hz: f64) -> f64 {
 }
 #[test]
 fn the_voices_sing_the_notes_of_the_key() {
-    // A3 in C major: a third above is C4 (three semitones), a fifth above E4; chromatic: C sharp 4
+    // A3 in C major: a third above is C4 (three semitones), a fifth above E4, a fifth below D3; chromatic: C sharp 4 above, F3 below (four semitones
+    // each way), and a fifth below D3 (seven)
     let x = tone(2.0, note(57.0));
-    for (scale, harmony, want, not) in [("major", "third_up", 60.0, 61.0), ("chromatic", "third_up", 61.0, 60.0), ("major", "fifth_up", 64.0, 63.0), ("major", "octave_down", 45.0, 44.0)] {
+    for (scale, harmony, want, not) in [
+        ("major", "third_up", 60.0, 61.0),
+        ("chromatic", "third_up", 61.0, 60.0),
+        ("chromatic", "third_down", 53.0, 54.0),
+        ("major", "fifth_up", 64.0, 63.0),
+        ("major", "fifth_down", 50.0, 49.0),
+        ("chromatic", "fifth_down", 50.0, 51.0),
+        ("major", "octave_down", 45.0, 44.0),
+    ] {
         let y = through(&fx("c", scale, harmony), &x);
         let (voice, harm, wrong) = (at(&y, note(57.0)), at(&y, note(want)), at(&y, note(not)));
         println!("{scale} {harmony}: voice {voice:.3}, harmony {harm:.3} at {:.1} Hz, {wrong:.3} at {:.1} Hz", note(want), note(not));

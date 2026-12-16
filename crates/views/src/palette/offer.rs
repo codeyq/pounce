@@ -2,7 +2,12 @@
 //! the rest is a value that it takes. "Nudge back" is not the setting "Nudge by" of "back".
 use super::*;
 use crate::params::choice_of;
+use pn_ui::core::value::parse_number;
 
+/// A number by itself, sums and all (G-43); not `+=5`, where what it is now is not known.
+pub(super) fn alone(v: &str, unit: &str) -> Option<f64> {
+    if v.contains("+=") || v.contains("-=") || v.contains("*=") || v.contains("/=") { None } else { parse_number(v, 0.0, unit) }
+}
 /// What a command takes behind its name.
 enum Takes {
     /// A number, a time, one of a few: the value as it is said, None for anything else.
@@ -13,7 +18,7 @@ enum Takes {
 fn takes(id: &str) -> Option<Takes> {
     use Takes::*;
     Some(match id {
-        "clip.speed" => Value(|_, v| v.trim_end_matches('%').trim().parse::<f64>().ok().map(|_| v.to_string())),
+        "clip.speed" => Value(|_, v| alone(v, "%").map(|_| v.to_string())),
         "go.timecode" => Value(|s, v| time_of(s, v).map(|_| v.to_string())),
         "go.timecodePlus" | "go.timecodeMinus" | "gap.insert" => {
             Value(|s, v| pn_commands::parse_dur(&json!(v), s.rate()).filter(|t| *t > Time::ZERO).map(|_| v.to_string()))
@@ -82,9 +87,9 @@ fn param(d: &ParamDef, v: &str) -> Option<String> {
         ParamType::Str => true,
         ParamType::Color => pn_model::params::parse_value(d, &json!(v.trim())).is_ok(),
         _ => {
-            let n = ["+=", "-=", "*="].iter().find_map(|p| n.strip_prefix(p)).unwrap_or(&n);
+            let n = ["+=", "-=", "*=", "/="].iter().find_map(|p| n.strip_prefix(p)).unwrap_or(&n);
             let each: Vec<&str> = n.split([',', ' ']).filter(|x| !x.is_empty()).collect();
-            !each.is_empty() && each.len() <= d.ty.comps().max(1) && each.iter().all(|x| x.parse::<f64>().is_ok())
+            !each.is_empty() && each.len() <= d.ty.comps().max(1) && each.iter().all(|x| parse_number(x, 0.0, d.unit).is_some())
         }
     }
     .then(|| v.to_string())
@@ -92,7 +97,7 @@ fn param(d: &ParamDef, v: &str) -> Option<String> {
 fn setting(d: &prefs::Def, v: &str) -> Option<String> {
     match d.kind {
         ParamKind::Choice if !d.choices.is_empty() => of_a_few(v, d.choices.iter().map(|c| (c.0, pick(c.1, c.2)))).or_else(|| d.parse(&json!(v)).ok().map(|_| v.to_string())),
-        ParamKind::Float | ParamKind::Int => v.trim().trim_end_matches(d.unit).trim().parse::<f64>().ok().map(|_| v.to_string()),
+        ParamKind::Float | ParamKind::Int => alone(v, d.unit).map(|_| v.to_string()),
         _ => d.parse(&json!(v)).ok().map(|_| v.to_string()),
     }
 }

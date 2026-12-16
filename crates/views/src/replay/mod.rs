@@ -102,8 +102,8 @@ pub const STRINGS: &[Entry] = &[
     ("replay.drag_corner", "Drag the handle at the corner to that of the dashed line", "拖右下角的点，拖到虚线的角上"),
     ("replay.how_draw", "Hold the button of the mouse down all the way", "按住鼠标不放，拖到箭头处再松手"),
     ("replay.how_crop", "Press Return when it fits", "裁好后按 Return"),
-    ("replay.how_dial", "Drag the dial below the wheel sideways, or double-click the first number below it and type", "左右拖色轮下面的转盘，或双击下面第一个数字输入"),
-    ("replay.how_wheel_numbers", "Double-click the numbers below the wheel and type; from the left: overall, red, green, blue", "双击色轮下面的数字逐个输入，从左到右是整体、红、绿、蓝"),
+    ("replay.how_dial", "Drag the dial below the wheel sideways, or click the first number below it and type", "左右拖色轮下面的转盘，或点按下面第一个数字输入"),
+    ("replay.how_wheel_numbers", "Click the numbers below the wheel and type; from the left: overall, red, green, blue", "点按色轮下面的数字逐个输入，从左到右是整体、红、绿、蓝"),
     ("replay.type_this", "Type this:", "输入下面的文字："),
     ("replay.effect", "Click the effect {name}", "点特效“{name}”"),
     ("replay.playhead", "Put the playhead at {time}", "把播放头放到 {time}"),
@@ -137,7 +137,7 @@ pub const STRINGS: &[Entry] = &[
     ("replay.key", "Shortcut", "快捷键"),
     ("replay.curve", "Pull {name} like this", "把“{name}”拉成这样"),
     ("replay.how_curve", "Click on the line to make a point, then drag it into the ring: {points}", "在线上点一下加个点，再拖进圆圈：{points}"),
-    ("replay.how_number", "Hold the number and drag sideways, or double-click it and type", "按住数字左右拖，或双击后输入"),
+    ("replay.how_number", "Hold the number and drag sideways, or click it and type", "按住数字左右拖，或点按后输入"),
     ("replay.how_edge", "Take hold of it just inside of its edge, below the name", "抓住片段边缘靠里一点、名字下面的地方"),
     ("replay.how_carry", "Take hold of it at its name, and let go in the lower part of the track", "抓住片段的名字拖，在轨道靠下的地方松手"),
     ("replay.how_new_track", "Let go above the top track: it gets a track of its own", "拖到最上面的轨道上方松手，会新建一条轨道"),
@@ -151,11 +151,13 @@ pub const STRINGS: &[Entry] = &[
     ("replay.how_onto_only", "A small window opens: leave only {what} ticked, then press Paste", "在弹出的小窗里只勾选{what}，再点“粘贴”"),
     ("replay.how_drop", "Let go when its beginning is in its place", "对准开头的位置再松手"),
     ("replay.how_ripple", "Take hold of the strip with the name, just inside of the edge", "抓住写着名字的那一条，在边缘靠里一点的地方"),
-    ("replay.how_wheel", "Hold the dot in the middle and drag, or double-click the numbers below and type", "按住中间的圆点拖动，或双击下面的数字输入"),
+    ("replay.how_wheel", "Hold the dot in the middle and drag, or click the numbers below and type", "按住中间的圆点拖动，或点按下面的数字输入"),
     ("replay.how_slider", "Hold the slider and drag", "按住滑块拖动"),
+    ("replay.how_slider_number", "Hold the slider and drag, or click the number beside it and type", "按住滑块拖动，或点按旁边的数字输入"),
     ("replay.how_colour", "Press the colour, and type it into the small window", "点色块，在弹出的小窗里输入"),
     ("replay.how_list", "Open it and choose from the list", "点开，从列表里选"),
     ("replay.how_fader", "Hold the fader and drag", "按住推子上下拖动"),
+    ("replay.how_fader_number", "Hold the fader and drag, or click the number beside it and type", "按住推子上下拖动，或点按旁边的数字输入"),
     ("replay.sum_mask", "A mask: {name}", "加了一个蒙版：{name}"),
     ("replay.sum_mask_of", "A mask for “{what}”: {name}", "给“{what}”加了一个蒙版：{name}"),
     ("replay.see_before", "Hold B to see it as it was before", "按住 B 键，看原来的画面"),
@@ -291,6 +293,9 @@ pub struct Replay {
     role: Option<Role>,
     /// Further numbers of the same value that are set now; what is lit is one of several in a row.
     more: Vec<Rect>,
+    /// What the control of a move is, as it was seen last, and whether the number of the same value stands beside it: an exact value is typed there (a
+    /// double-click on the control puts it back, G-31). The card says by it how it is done: a control that was out of sight when the card was made is said then.
+    control: Option<(usize, Role, bool)>,
     single: bool,
     /// The address of what is lit.
     at_addr: String,
@@ -334,7 +339,7 @@ impl Replay {
             phase: Phase::Set,
             t: 0.0,
             playing: false,
-            hold: None,
+            control: None,
             speed: 1,
             list: false,
             before: false,
@@ -352,6 +357,7 @@ impl Replay {
             runs: String::new(),
             role: None,
             more: vec![],
+            hold: None,
             single: false,
             at_addr: String::new(),
             seen: None,
@@ -1522,6 +1528,9 @@ impl Replay {
             (_, f) => f,
         };
         self.role = found.and_then(|f| f.1).map(|n| n.role);
+        if let Some(n) = found.and_then(|f| f.1) {
+            self.control = Some((self.m, n.role, plan::number_beside(ui.tree(), n).is_some()))
+        }
         self.at_addr = found.and_then(|f| f.1).map(|n| n.addr.clone()).unwrap_or_default();
         self.under = found.map(|(r, n)| plan::under(ui.tree(), r, n)).unwrap_or_default();
         // (an item of a menu that is closed again is still called by its name)
@@ -2081,7 +2090,7 @@ impl Replay {
             }
             w.place.clone_from(&self.under)
         }
-        let of = (self.m, format!("{}/{}/{}", self.name, self.runs, ui.item_in()));
+        let of = (self.m, format!("{}/{}/{}/{:?}", self.name, self.runs, ui.item_in(), self.control.filter(|h| h.0 == self.m)));
         if self.card_of != of || self.card.is_none() {
             self.card = Some(self.order(ui));
             self.card_of = of
@@ -2421,11 +2430,12 @@ impl Replay {
             }
         }
         if matches!(m.act, Act::Set(_) | Act::Develop(_) | Act::Pick { .. }) && c.how.is_empty() {
-            c.how = match self.role {
+            let (role, beside) = self.control.filter(|h| h.0 == self.m).map_or((None, false), |h| (Some(h.1), h.2));
+            c.how = match role {
                 Some(Role::Number) => tr("replay.how_number").text,
                 Some(Role::Wheel) => tr(self.by_wheel()).text,
-                Some(Role::Slider) => tr("replay.how_slider").text,
-                Some(Role::Fader) => tr("replay.how_fader").text,
+                Some(Role::Slider) => tr(if beside { "replay.how_slider_number" } else { "replay.how_slider" }).text,
+                Some(Role::Fader) => tr(if beside { "replay.how_fader_number" } else { "replay.how_fader" }).text,
                 Some(Role::Color) => tr("replay.how_colour").text,
                 _ if self.is_colour() => tr("replay.how_colour").text,
                 Some(Role::Dropdown) => tr("replay.how_list").text,

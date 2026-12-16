@@ -11,6 +11,8 @@ pub mod lazy;
 pub mod net;
 pub mod sqlite;
 pub mod tls;
+pub mod working;
+pub use working::{Working, working, working_now};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Qos {
@@ -348,7 +350,7 @@ pub fn local_time(unix: i64) -> String {
     unsafe { libc::localtime_r(&t, &mut tm) };
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
-/// Seconds that this Mac's clock is before that of UTC at a moment (of local time, to the hour that summer time jumps over).
+/// Seconds that this Mac's clock is before that of UTC at a moment (seconds since 1970 in UTC).
 pub fn zone_offset(unix: i64) -> i64 {
     // SAFETY: plain numbers, all of which localtime_r writes
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -356,6 +358,17 @@ pub fn zone_offset(unix: i64) -> i64 {
     // SAFETY: both pointers are valid for the call
     unsafe { libc::localtime_r(&t, &mut tm) };
     tm.tm_gmtoff
+}
+/// The same at a moment that this Mac's clock shows (seconds since 1970 of its wall clock, read as if they were of UTC): the offset that the clock had then,
+/// also within hours of a change of summer time. A moment that the clock jumps over has the offset after the jump; one that it shows twice, one of the two.
+pub fn zone_offset_at_local(local: i64) -> i64 {
+    offset_at_local(local, zone_offset)
+}
+/// (the offset of a moment of the wall clock is that of the moment of UTC that is so much earlier: the one that holds for itself)
+fn offset_at_local(local: i64, zone: impl Fn(i64) -> i64) -> i64 {
+    let first = zone(local);
+    let second = zone(local - first);
+    if second != first && zone(local - second) == second { second } else { first }
 }
 /// Physical memory in bytes.
 pub fn physical_memory() -> u64 {
@@ -644,6 +657,83 @@ pub fn evict(f: &std::fs::File) -> bool {
         ok
     }
 }
+/// Bytes in pages of their own, which the system has back as soon as they are let go: for what is large and needed for a moment. What the allocator is given
+/// back it may keep for the next one (11 MB of text, after a film was read of it, stayed in the memory of the program).
+pub struct Pages {
+    at: std::ptr::NonNull<u8>,
+    room: usize,
+    len: usize,
+}
+// SAFETY: the pages are this value's alone; they are written through `&mut` only.
+unsafe impl Send for Pages {}
+// SAFETY: as above.
+unsafe impl Sync for Pages {}
+impl Pages {
+    /// Room for at least `n` bytes; none is there yet.
+    fn with_room(n: usize) -> std::io::Result<Pages> {
+        let room = n.max(1).checked_next_multiple_of(1 << 14).ok_or(std::io::ErrorKind::OutOfMemory)?;
+        // SAFETY: new pages of nobody else, readable and writable, in no file.
+        let p = unsafe { libc::mmap(std::ptr::null_mut(), room, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
+        if p == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        let at = std::ptr::NonNull::new(p.cast()).ok_or(std::io::ErrorKind::OutOfMemory)?;
+        Ok(Pages { at, room, len: 0 })
+    }
+    /// All that `f` gives, at most `most` bytes and one; `n`: how much it probably is.
+    pub fn read(f: &mut impl std::io::Read, n: usize, most: usize) -> std::io::Result<Pages> {
+        let mut p = Pages::with_room(n.min(most).saturating_add(1))?;
+        while p.len <= most {
+            if p.len == p.room {
+                // (it grew meanwhile)
+                let mut q = Pages::with_room(p.room.saturating_mul(2))?;
+                q.all()[..p.len].copy_from_slice(&p);
+                q.len = p.len;
+                p = q
+            }
+            let (from, to) = (p.len, p.room.min(most.saturating_add(1)));
+            match f.read(&mut p.all()[from..to]) {
+                Ok(0) => break,
+                Ok(k) => p.len += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(p)
+    }
+    fn all(&mut self) -> &mut [u8] {
+        // SAFETY: `room` bytes of pages that are this value's alone, which the system gives filled with 0.
+        unsafe { std::slice::from_raw_parts_mut(self.at.as_ptr(), self.room) }
+    }
+}
+impl std::ops::Deref for Pages {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        // SAFETY: the first `len` of `room` bytes, which live as long as this value and are not written while it is borrowed.
+        unsafe { std::slice::from_raw_parts(self.at.as_ptr(), self.len) }
+    }
+}
+impl Drop for Pages {
+    fn drop(&mut self) {
+        // SAFETY: what `with_room` was given, once.
+        unsafe { libc::munmap(self.at.as_ptr().cast(), self.room) };
+    }
+}
+/// A text (UTF-8) in pages of its own.
+pub struct PageText(Pages);
+impl PageText {
+    /// None: it is no text.
+    pub fn of(p: Pages) -> Option<PageText> {
+        std::str::from_utf8(&p).is_ok().then_some(PageText(p))
+    }
+}
+impl std::ops::Deref for PageText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        // SAFETY: looked at in `of`, the only way to make one; nobody writes to the pages since.
+        unsafe { std::str::from_utf8_unchecked(&self.0) }
+    }
+}
 /// Nobody is there any more to read what is written into a pipe or a socket.
 pub fn nobody_reads(f: &impl std::os::fd::AsFd) -> bool {
     use std::os::fd::AsRawFd;
@@ -721,6 +811,21 @@ fn copy_bytes(from: &std::ffi::CStr, to: &std::ffi::CStr, on: &dyn Fn() -> bool)
         r
     };
     if x.stopped.get() { Err(std::io::ErrorKind::Interrupted.into()) } else { r }
+}
+/// What was written to a file goes to the drive, which may keep it in its cache for a while (fsync(2) of macOS; `File::sync_all` is F_FULLFSYNC, which
+/// asks the drive to flush all that it holds besides): a flush of the drive after it, by any file of the volume, makes it last.
+pub fn push(f: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: the descriptor of a file that is open while it is borrowed.
+        if unsafe { libc::fsync(f.as_raw_fd()) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
 }
 /// Gives a file its name only if nothing has that name yet; otherwise `AlreadyExists`, and both stay as they are. On every file system.
 pub fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -1157,6 +1262,23 @@ fn notified(name: &std::ffi::CStr) -> Option<u64> {
         ok.then_some(v)
     }
 }
+/// A display of this Mac shows something: it is awake as a person sees it (while it is awake in the dark, Power Nap, every display is dark). None: it has no
+/// display, or it does not say.
+pub fn display_lit() -> Option<bool> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+        fn CGDisplayIsAsleep(display: u32) -> i32;
+    }
+    let (mut all, mut n) = ([0u32; 32], 0u32);
+    // SAFETY: room for as many as are asked for, and the count is writable; a display that was named is asked about.
+    unsafe {
+        if CGGetOnlineDisplayList(all.len() as u32, all.as_mut_ptr(), &mut n) != 0 || n == 0 {
+            return None;
+        }
+        Some(all[..(n as usize).min(all.len())].iter().any(|d| CGDisplayIsAsleep(*d) == 0))
+    }
+}
 /// The machine runs on its battery.
 pub fn on_battery() -> bool {
     #[link(name = "IOKit", kind = "framework")]
@@ -1588,6 +1710,28 @@ mod sealing {
         assert_eq!(sha1_block(&x).to_vec(), hex("2070b3223dba372fde1c0ffc7b2e3b498b260614"));
         assert!(stretched("x", b"salt", 0).is_none());
         assert_ne!(unguessable::<16>(), unguessable::<16>());
+    }
+}
+#[cfg(test)]
+mod zones {
+    /// A clock of a zone one hour ahead of UTC that goes to two at 01:00 UTC (as in Europe in March) and back at 01:00 UTC of another day: what it shows on
+    /// either side of the change is read with the offset that it had then; the moment of UTC of that is so much earlier.
+    #[test]
+    fn a_clock_is_read_with_the_offset_that_it_had() {
+        const H: i64 = 3600;
+        let (spring, autumn) = (100 * 24 * H + H, 300 * 24 * H + H);
+        let zone = |u: i64| if (spring..autumn).contains(&u) { 2 * H } else { H };
+        let at = |local: i64| super::offset_at_local(local, zone);
+        // half an hour before the change: 01:30 on the clock is 00:30 UTC; half an hour after it: 03:30 is 01:30 UTC
+        assert_eq!((at(spring + H / 2), at(spring + 2 * H + H / 2)), (H, 2 * H));
+        // in autumn 01:30 on the clock is before it, at two hours; 03:30 after it, at one
+        assert_eq!((at(autumn + H / 2), at(autumn + 2 * H + H / 2)), (2 * H, H));
+        // far from a change, the offset of then; what the clock jumps over (02:30 in spring): after the jump
+        assert_eq!((at(10 * 24 * H), at(200 * 24 * H), at(spring + H + H / 2)), (H, 2 * H, 2 * H));
+        for local in (spring - 3 * H..spring + 4 * H).step_by(600).chain((autumn - 3 * H..autumn + 4 * H).step_by(600)) {
+            let z = at(local);
+            assert!(zone(local - z) == z || (spring + H..spring + 2 * H).contains(&local), "{local}: {z}");
+        }
     }
 }
 #[cfg(test)]

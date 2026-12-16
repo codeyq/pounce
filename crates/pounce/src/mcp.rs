@@ -34,7 +34,7 @@ pub fn server(app: &Arc<App>) -> Server {
     reg.refreshed();
     // who is subscribed is told when there is something
     let (told, weak) = (reg.clone(), Arc::downgrade(app));
-    let seen: Mutex<HashMap<pn_base::Id, pn_model::SequenceRef>> = Mutex::default();
+    let seen: Mutex<Told> = Mutex::default();
     let recipes = std::sync::atomic::AtomicUsize::new(0);
     // (one of the library, or a review, by whoever it is)
     let of = reg.clone();
@@ -45,21 +45,34 @@ pub fn server(app: &Arc<App>) -> Server {
         told.resource_updated("pounce://events");
         if let Some(app) = weak.upgrade().filter(|_| e.kind == "edits") {
             told.resource_updated("pounce://project");
-            let p = app.engine.doc.snapshot();
+            let (opened, p) = app.engine.doc.here();
             // (recipes of the project, of another project)
             let story = Arc::as_ptr(&p.story) as usize;
             if recipes.swap(story, std::sync::atomic::Ordering::AcqRel) != story {
                 told.refreshed();
             }
             let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
-            for (id, q) in &p.sequences {
-                if seen.insert(*id, q.clone()).is_none_or(|was| !Arc::ptr_eq(&was, q)) {
-                    told.resource_updated(format!("pounce://timeline/{id}"))
-                }
-            }
+            seen.others(&app.engine.doc, opened, &p).for_each(|id| told.resource_updated(format!("pounce://timeline/{id}")));
         }
     });
     srv
+}
+/// The timelines that subscribers were told of, as they were then, by the opening of their film (`Document::opened`): an id is of one film at a time, the last
+/// one that was told of. Those that are not read stay so.
+#[derive(Default)]
+struct Told(HashMap<u64, pn_model::timelines::Timelines>);
+impl Told {
+    /// Which of the film that is open are others than when they were told of last; they count as told.
+    fn others(&mut self, doc: &pn_model::Document, opened: u64, p: &pn_model::Project) -> std::vec::IntoIter<Id> {
+        // (a film that is closed comes back as another one)
+        self.0.retain(|o, _| *o == opened || doc.is_open(*o));
+        let mut mine = self.0.remove(&opened).unwrap_or_default();
+        let others: Vec<Id> = p.sequences.others(&mine).copied().collect();
+        mine.put_all(&p.sequences);
+        self.0.values_mut().for_each(|s| s.retain_ids(|i| !p.sequences.contains_key(i)));
+        self.0.insert(opened, mine);
+        others.into_iter()
+    }
 }
 /// The tools that tools/list leaves out are commands all the same.
 fn elsewhere(name: &str) -> Option<(bool, String)> {
@@ -366,7 +379,7 @@ fn resources(app: &Arc<App>, reg: &Registry) {
                     return Ok(vec![]);
                 }
                 let p = e.engine.doc.snapshot();
-                Ok(p.sequences.values().map(|s| Resource::new(format!("pounce://timeline/{}", s.id), s.name.to_string(), "application/json")).collect())
+                Ok(p.sequences.glances().map(|s| Resource::new(format!("pounce://timeline/{}", s.id), s.name, "application/json")).collect())
             }),
     );
 }
@@ -1061,6 +1074,92 @@ mod tests {
         }
         app.call(&Ctx::none(), "marker", json!({"op": "add", "at": 0})).unwrap();
         assert!(told().is_empty());
+    }
+    /// Who is subscribed is told of the same timelines as ever, though none is read for it: the same steps on a film that is read later and on one that is
+    /// read whole, where every timeline was compared as an object.
+    #[test]
+    fn subscribers_are_told_the_same_of_timelines_that_are_not_read() {
+        use crate::unread_running::{Dir, film};
+        let _home = Home::new();
+        let d = Dir::new("told");
+        // (each of the two has files of its own: the same films, with the same ids)
+        let files = ["a", "b"].map(|x| {
+            std::fs::create_dir_all(d.0.join(x)).unwrap();
+            (film(&d.0.join(x), "Film", 12), film(&d.0.join(x), "Other", 5))
+        });
+        type Said = Arc<Mutex<Vec<Vec<Id>>>>;
+        let made = |whole: bool| -> (Arc<App>, Said) {
+            let app = App::new(pn_engine::Engine::new());
+            let (said, weak) = (Said::default(), Arc::downgrade(&app));
+            let (out, told, seen) = (said.clone(), Mutex::new(Told::default()), Mutex::new(HashMap::<Id, pn_model::SequenceRef>::new()));
+            app.events.listen(move |e| {
+                let Some(app) = weak.upgrade().filter(|_| e.kind == "edits") else { return };
+                let (opened, p) = app.engine.doc.here();
+                let now = match whole {
+                    false => told.lock().unwrap().others(&app.engine.doc, opened, &p).collect(),
+                    // (as it was told before: what every timeline is, read)
+                    true => {
+                        let mut seen = seen.lock().unwrap();
+                        p.sequences.iter().filter(|(id, q)| seen.insert(**id, (*q).clone()).is_none_or(|was| !Arc::ptr_eq(&was, q))).map(|(id, _)| *id).collect()
+                    }
+                };
+                out.lock().unwrap().push(now)
+            });
+            (app, said)
+        };
+        let (later, whole) = (made(false), made(true));
+        let ids: Vec<Id> = pn_model::serialize::load_project(&files[0].0).unwrap().sequences.all_keys().copied().collect();
+        let tl = |i: usize| format!("timeline:{}", ids[i]);
+        let mut steps: Vec<(&str, Value)> = vec![
+            ("project", json!({"op": "open", "path": "Film.pounce"})),
+            ("marker", json!({"op": "add", "at": "1s", "name": "m"})),
+            ("marker", json!({"op": "add", "at": "1s", "name": "there", "timeline": tl(3)})),
+            ("timeline", json!({"op": "create", "name": "New", "rate": "25"})),
+            ("timeline", json!({"op": "delete", "timeline": tl(5)})),
+            ("history", json!({"op": "undo"})),
+            ("history", json!({"op": "undo"})),
+            ("history", json!({"op": "undo"})),
+            ("history", json!({"op": "redo"})),
+            ("timeline", json!({"op": "rename", "timeline": tl(7), "name": "Seven"})),
+            ("timeline", json!({"op": "activate", "timeline": tl(2)})),
+            ("project", json!({"op": "save"})),
+            // another one beside it, this one again, the other one closed
+            ("project", json!({"op": "open", "path": "Other.pounce", "beside": true})),
+            ("marker", json!({"op": "add", "at": "2s", "name": "o"})),
+            ("project", json!({"op": "activate", "id": "Film"})),
+            ("marker", json!({"op": "add", "at": "2s", "name": "p"})),
+            ("project", json!({"op": "activate", "id": "Other"})),
+            ("project", json!({"op": "save"})),
+            ("project", json!({"op": "activate", "id": "Film"})),
+            ("project", json!({"op": "close", "id": "Other"})),
+            ("project", json!({"op": "save"})),
+        ];
+        // (a snapshot has all of them)
+        steps.extend([
+            ("snapshot", json!({"op": "add", "name": "now"})),
+            ("marker", json!({"op": "add", "at": "2s", "name": "n"})),
+            ("snapshot", json!({"op": "restore", "id": "now"})),
+        ]);
+        // the same film opened again is another one
+        steps.extend([("project", json!({"op": "open", "path": "Film.pounce", "discard": true})), ("marker", json!({"op": "add", "at": "3s", "name": "q"}))]);
+        let mut read = vec![];
+        for (tool, a) in &steps {
+            for ((app, _), of) in [&later, &whole].into_iter().zip(["a", "b"]) {
+                let mut a = a.clone();
+                if let Some(f) = a["path"].as_str().map(|f| d.0.join(of).join(f)) {
+                    a["path"] = json!(f)
+                }
+                app.call(&Ctx { actor: "person", ..Ctx::none() }, tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}"));
+            }
+            read.push(later.0.project().sequences.unread());
+        }
+        let (a, b) = (later.1.lock().unwrap().clone(), whole.1.lock().unwrap().clone());
+        assert_eq!(a, b, "what was told of, change by change");
+        assert!(a.len() >= steps.len() - 6 && a[0].len() == 12 && a.iter().any(|v| v.is_empty() || v.len() == 1), "{a:?}");
+        let snap = steps.iter().position(|s| s.0 == "snapshot").unwrap();
+        assert!(read[1] == 11 && read[..snap].iter().all(|n| *n >= 4) && *read.last().unwrap() == 11, "they stayed unread: {read:?}");
+        later.0.engine.shutdown(false);
+        whole.0.engine.shutdown(false);
     }
     /// (mcp-permissions) The confirmation goes through the program, in both ways that the protocol has: the question names what would be replaced; only a
     /// yes does it, and once. A program that cannot show it, and a session that was not started so, are refused as ever.

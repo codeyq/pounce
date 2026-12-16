@@ -9,6 +9,7 @@ use pn_base::*;
 use pn_commands::Ctx;
 use pn_model::edit as ed;
 use pn_model::*;
+use pn_model::timelines::Glance;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::{CmdPhase, Key, Toast, ToastKind, Ui, tr};
 use serde_json::{Value, json};
@@ -136,15 +137,19 @@ fn pictures(s: &Session) -> Vec<ClipRef> {
     s.target_clips().into_iter().filter(|c| c.link == 0 || seen.insert(c.link)).collect()
 }
 /// The cameras that replays are made of: the multicam timeline that is open, that of the multicam clip under the hand or the playhead, or the only one.
-fn cameras(s: &Session) -> Option<SequenceRef> {
+/// At a glance: the only one is not read for it.
+fn cameras_seen(s: &Session) -> Option<Glance> {
     if let Some(q) = s.seq().filter(|q| q.multicam) {
-        return Some(q.clone());
+        return Some(Glance::of(q));
     }
-    if let Some(q) = target(s).and_then(|c| s.f.p.seq(c.sequence).cloned()).filter(|q| q.multicam) {
-        return Some(q);
+    if let Some(q) = target(s).and_then(|c| s.f.p.seq(c.sequence)).filter(|q| q.multicam) {
+        return Some(Glance::of(q));
     }
-    let mut all = s.f.p.sequences.values().filter(|q| q.multicam);
-    all.next().filter(|_| all.next().is_none()).cloned()
+    let mut all = s.f.p.sequences.glances().filter(|q| q.multicam);
+    all.next().filter(|_| all.next().is_none())
+}
+fn cameras(s: &Session) -> Option<SequenceRef> {
+    cameras_seen(s).and_then(|g| s.f.p.seq(g.id).cloned())
 }
 /// A moment is marked where the playhead is on the clock of the cameras (without one there: where their files have come to); or what is marked becomes replays.
 fn replay(s: &mut Session, ui: &mut Ui, build: bool) {
@@ -198,9 +203,9 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     for id in ["multicam.voice", "multicam.flatten", "multicam.resync"] {
         ui.cmds.enable(id, when(mc.is_some(), "cut.not_multicam"));
     }
-    let cams = cameras(s);
+    let cams = cameras_seen(s);
     ui.cmds.enable("multicam.markReplay", when(cams.is_some(), "mc.no_cameras"));
-    ui.cmds.enable("multicam.replays", cams.map_or(when(false, "mc.no_cameras"), |q| when(q.markers.iter().any(|m| !m.off), "mc.no_marks")));
+    ui.cmds.enable("multicam.replays", cams.map_or(when(false, "mc.no_cameras"), |q| when(q.marks > 0, "mc.no_marks")));
     ui.cmds.enable("multicam.follow", when(mc.is_some(), "cut.not_multicam"));
     ui.cmds.enable("multicam.ownGrade", when(mc.is_some(), "cut.not_multicam"));
     let inner = mc.as_ref().and_then(|c| s.f.p.seq(c.sequence)).cloned();

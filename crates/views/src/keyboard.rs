@@ -24,6 +24,7 @@ pub const STRINGS: &[Entry] = &[
     ("keys.change", "Change the shortcut", "更改快捷键"),
     ("keys.lost", "Shortcuts loaded · {names} lost theirs", "快捷键已载入 · {names} 失去了原有按键"),
     ("keys.gave", "{names} lost theirs", "{names} 失去了原有按键"),
+    ("keys.of_profile", "{what}, a key of the profile {profile}", "{what}，控制方案“{profile}”的按键"),
 ];
 /// State of the keyboard overview.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -65,15 +66,13 @@ pub fn apply_keys(ui: &mut Ui, p: &Prefs) {
         }
     }
 }
-/// Keys the system keeps for itself.
+/// Keys the system keeps for itself, or that the menu bar does first: they never come to the window (the same that no profile of controls has).
 pub fn reserved(s: &Shortcut) -> bool {
-    let c = |m: Mods, k: Key| s.mods == m && s.key == k;
-    c(Mods::CMD, Key::Char('q'))
-        || c(Mods::CMD, Key::Char('h'))
-        || c(Mods::CMD, Key::Tab)
-        || c(Mods::CMD, Key::Space)
-        || c(Mods::CTRL, Key::Space)
-        || c(Mods::CMD, Key::Char('m'))
+    pn_commands::control::keys::RESERVED.contains(&key_text(s).as_str())
+}
+/// The same, as the toolkit holds the keymap to them.
+pub fn never() -> Vec<Shortcut> {
+    pn_commands::control::keys::RESERVED.iter().filter_map(|k| Shortcut::parse(k)).collect()
 }
 /// Gives a command its keys and takes them from whoever had them; None: those it comes with. (The person saw who has them: `record`.)
 fn give(s: &Session, ui: &Ui, id: &str, keys: Option<Vec<Shortcut>>) {
@@ -404,16 +403,22 @@ pub fn overlay(k: &mut Keyboard, s: &mut Session, ui: &mut Ui) {
                 let b = rect(x + 1.0, y + 1.0, unit * u - 2.0, h - 2.0);
                 x += unit * u;
                 let Some(key) = Key::parse(name).filter(|_| !name.is_empty()) else { continue };
+                // what a profile of controls has the key for on this page, before the keymap (hw-hid)
+                let profile = ui.device_key(Shortcut { mods, key });
                 let cmd = ui.cmds.lookup(Shortcut { mods, key }).map(|d| (d.name(), d.id));
-                ui.draw.rrect(b, R3, if cmd.is_some() { t.bg_sel_dim } else { t.bg_header });
+                ui.draw.rrect(b, R3, if cmd.is_some() || profile.is_some() { t.bg_sel_dim } else { t.bg_header });
                 ui.draw.text_in(
                     rect(b.x + 4.0, b.y + 1.0, b.w - 8.0, 13.0),
                     &key.symbol(),
                     T10,
-                    if cmd.is_some() { t.text_2 } else { t.text_4 },
+                    if cmd.is_some() || profile.is_some() { t.text_2 } else { t.text_4 },
                     Align::Left,
                 );
-                if let Some((n, id)) = cmd {
+                if let Some(d) = profile {
+                    ui.draw.text_elided(rect(b.x + 4.0, b.y + 15.0, b.w - 8.0, 14.0), &d.does, T10, t.accent, Align::Left, Elide::End);
+                    let shown = trf("keys.of_profile", &[("what", &d.does), ("profile", &d.profile)]);
+                    ui.node(Id::new(("key", *name)), ("key", *name), b, Role::Text, &shown, |_| {});
+                } else if let Some((n, id)) = cmd {
                     ui.draw.text_elided(rect(b.x + 4.0, b.y + 15.0, b.w - 8.0, 14.0), n, T10, t.text_1, Align::Left, Elide::End);
                     let shown = n.to_string();
                     ui.node(Id::new(("key", *name)), ("key", *name), b, Role::Text, &shown, |nd| nd.command = id.into());
@@ -442,6 +447,31 @@ mod tests {
                 let s = Shortcut::parse(k).unwrap_or_else(|| panic!("{}: {k}", d.id));
                 assert_eq!(Shortcut::parse(&key_text(&s)), Some(s), "{k}");
                 assert!(!reserved(&s), "{}: {k} is reserved by macOS", d.id);
+            }
+        }
+        assert_eq!(never().len(), pn_commands::control::keys::RESERVED.len(), "a key that never comes cannot be read");
+        assert!(never().iter().all(reserved));
+    }
+    /// The keys of the menu bar's own items (Hide, Hide Others, Quit, Minimize) never come to the window: each is one of those that no profile has.
+    #[test]
+    fn the_keys_of_the_menu_bar_never_come_to_the_window() {
+        fn roles(m: &pn_ui::widgets::Menu, out: &mut Vec<pn_ui::widgets::MenuRole>) {
+            for i in &m.items {
+                out.extend(i.role);
+                if let Some(s) = &i.sub {
+                    roles(s, out)
+                }
+            }
+        }
+        let mut all = vec![];
+        for m in crate::menus::bar(&[]) {
+            roles(&m, &mut all)
+        }
+        assert!(all.contains(&pn_ui::widgets::MenuRole::HideOthers), "{all:?}");
+        for r in all {
+            if let Some(k) = r.key() {
+                assert!(pn_commands::control::keys::RESERVED.contains(&k), "{r:?}: {k} is done by the menu bar, and is no key that never comes to the window");
+                assert_eq!(Shortcut::parse(k).map(|s| key_text(&s)).as_deref(), Some(k), "written as the keymap writes it");
             }
         }
     }

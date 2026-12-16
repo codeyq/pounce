@@ -58,6 +58,10 @@ pub struct ParamDesc<'a> {
     pub animatable: bool,
     /// Never linked to another value: editors reach the edge of the row.
     pub plain: bool,
+    /// Its name stands beside it already (a row of a popover): it is told and spoken, not drawn again.
+    pub beside: bool,
+    /// It may have none (`ParamVal::mixed`, shown as a dash): emptied and settled, it is put back to that.
+    pub empties: bool,
     /// The first two components can keep their ratio.
     pub ratio: bool,
     pub multiline: bool,
@@ -95,6 +99,8 @@ impl<'a> ParamDesc<'a> {
             group: "",
             animatable: false,
             plain: false,
+            beside: false,
+            empties: false,
             ratio: false,
             multiline: false,
             def_text: "",
@@ -175,6 +181,12 @@ impl<'a> ParamDesc<'a> {
     }
     pub const fn comps(self, names: &'a [&'a str]) -> Self {
         ParamDesc { comp_names: names, ..self }
+    }
+    pub const fn beside(self) -> Self {
+        ParamDesc { beside: true, ..self }
+    }
+    pub const fn empties(self, on: bool) -> Self {
+        ParamDesc { empties: on, ..self }
     }
     pub const fn multiline(self) -> Self {
         ParamDesc { multiline: true, ..self }

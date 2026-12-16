@@ -37,8 +37,9 @@ const HELP: &str = "bench — performance measurement for Pounce
         FILTER: comma separated ids, prefixes (gpu.) or patterns (format.*.seek). --patient waits up to so long in
         total for calm moments (blocks nobody) and repeats disturbed benchmarks. --sites shows where the code allocates, --for keeps each
         benchmark running that long (tools/perf/prof). --expect refuses a binary that does not contain that commit or tree.
-  bench ab BIN_A BIN_B FILTER [--rounds N] [--speed S]
-        alternate two builds in the same minutes and compare them: the way to judge an optimization
+  bench ab BIN_A BIN_B [BIN_C ...] FILTER [--rounds N] [--speed S] [--save DIR]
+        alternate two builds (or more) in the same minutes and judge the last against each before it: the way to judge an optimization.
+        --save keeps the pooled rounds of each as DIR/1.json, DIR/2.json, ... in the order given
   bench compare A.json B.json [--all] [--force]
   bench check [FILE] [--verbose] [--require-all]
         compare with docs/perf/budgets.json; exit code 1 = violated, 2 = over but disturbed, 3 = results missing
@@ -57,7 +58,7 @@ struct Args {
 }
 impl Args {
     fn parse(a: impl Iterator<Item = String>) -> Args {
-        const VALUED: &[&str] = &["speed", "rounds", "soak", "out", "budgets", "for", "patient"];
+        const VALUED: &[&str] = &["speed", "rounds", "soak", "out", "budgets", "for", "patient", "save"];
         let mut r = Args { pos: vec![], flags: vec![] };
         let mut a = a.peekable();
         while let Some(x) = a.next() {
@@ -272,24 +273,43 @@ fn pool(runs: Vec<Results>) -> Result<Results> {
     Ok(out)
 }
 fn ab(a: &Args) -> Result<i32> {
-    let (Some(x), Some(y), Some(filter)) = (a.pos(1), a.pos(2), a.pos(3)) else { bail!("bench ab BIN_A BIN_B FILTER") };
+    ensure!(a.pos.len() >= 4, "bench ab BIN_A BIN_B [BIN_C ...] FILTER");
+    let (bins, filter) = (&a.pos[1..a.pos.len() - 1], &a.pos[a.pos.len() - 1]);
     let rounds = a.num("rounds", 5.0)? as usize;
     let mut args = vec!["run".to_string(), filter.to_string(), "--speed".into(), a.val("speed").unwrap_or("quick").into()];
     if let Some(s) = a.val("soak") {
         args.extend(["--soak".into(), s.into()])
     }
-    let (mut ra, mut rb) = (vec![], vec![]);
+    let mut runs: Vec<Vec<Results>> = bins.iter().map(|_| vec![]).collect();
     for k in 0..rounds {
-        // ABBA order cancels drift of temperature and load
-        let order = if k % 2 == 0 { [true, false] } else { [false, true] };
-        for first in order {
-            let (exe, out) = if first { (x, &mut ra) } else { (y, &mut rb) };
-            out.push(child(Path::new(exe), &args)?);
+        // ABBA order cancels drift of temperature and load; with more builds each begins in turn
+        let mut order: Vec<usize> = (0..bins.len()).collect();
+        order.rotate_left((k / 2) % bins.len());
+        if k % 2 == 1 {
+            order.reverse()
         }
-        eprintln!("pair {} of {rounds} done", k + 1);
+        for i in order {
+            runs[i].push(child(Path::new(&bins[i]), &args)?);
+        }
+        eprintln!("round {} of {rounds} done", k + 1);
     }
-    let (ra, rb) = (pool(ra)?, pool(rb)?);
-    Ok((compare::print(&ra, &rb, false, a.has("all"))? > 0) as i32)
+    let pooled = runs.into_iter().map(pool).collect::<Result<Vec<_>>>()?;
+    if let Some(dir) = a.val("save") {
+        std::fs::create_dir_all(dir)?;
+        for (i, r) in pooled.iter().enumerate() {
+            r.save(&Path::new(dir).join(format!("{}.json", i + 1)))?;
+        }
+    }
+    // the last is judged against each before it
+    let (last, before) = pooled.split_last().context("no builds")?;
+    let mut worse = 0;
+    for (i, b) in before.iter().enumerate() {
+        if bins.len() > 2 {
+            println!("\n{} against {}", bins[bins.len() - 1], bins[i]);
+        }
+        worse += compare::print(b, last, false, a.has("all"))?;
+    }
+    Ok((worse > 0) as i32)
 }
 fn cmp(a: &Args) -> Result<i32> {
     let (Some(x), Some(y)) = (a.pos(1), a.pos(2)) else { bail!("bench compare A.json B.json") };

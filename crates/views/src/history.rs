@@ -101,6 +101,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Develop", "调整照片"),
     ("Forget places", "清除拍摄地点"),
     ("Pulse to the beat", "卡点放大"),
+    ("Sound of the film", "胶片的声音"),
     ("Set places", "设定拍摄地点"),
     ("Shake to the beat", "卡点抖动"),
     ("Tag photos", "标记照片"),

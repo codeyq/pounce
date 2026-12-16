@@ -181,6 +181,12 @@ pub(crate) const REFUSED: &[Line] = &[
     ("it stays closed until the person at this Mac has said yes to it (Settings > Control surfaces)", "Not used", "未使用"),
     ("{} {} for the person at this Mac to change, with their own hand (Settings): a {} cannot. Nothing was changed", "{0}: change it in Settings", "{0}：请在“设置”中更改"),
     ("a control cannot run '{}'", "A control cannot run {0}", "控制无法运行 {0}"),
+    // keys as controls
+    ("'{}' is no key: write it like f13, ctrl+alt+1 or shift+cmd+k", "{0} is no key", "{0} 不是按键"),
+    ("{} belongs to the system: it never comes to the window", "{0} belongs to the system", "{0} 由系统使用"),
+    ("{} never comes to the window: macOS gives a window function keys up to F{}", "{0} never comes to the window: macOS gives keys up to F{1}", "{0} 不会传到窗口：macOS 只传 F{1} 及以下的功能键"),
+    ("Esc goes one level up, always: it is no control", "Esc always goes one level up: it cannot be a control", "Esc 总是返回上一级，不能用作控制"),
+    ("{} is the shortcut of {} ({}, {}): only the person puts something else on a key that has a command. Keys without one are had (prefs op=keymap_get says which keys the commands have). Nothing was changed", "{0} is the shortcut of {1}: only you can put something else on it", "{0} 是“{3}”的快捷键：只有你能把它改作他用"),
     ("these are no controls of Pounce", "The file of the controls cannot be read", "无法读取控制文件"),
     ("they were made by a newer Pounce", "The controls were made by a newer Pounce", "控制由较新版本的 Pounce 创建"),
     ("more than {} controls", "There may be up to {0} controls", "最多可有 {0} 个控制"),

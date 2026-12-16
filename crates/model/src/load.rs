@@ -1598,11 +1598,11 @@ impl<'n> Load<'n> {
                     .n
                     .fix("clip.stabilise", || format!("{}: settings of its stabilisation were impossible, they are the usual ones", me()))
             {
-                c.stabilization = Some(Stabilize {
+                c.stabilization = Some(Box::new(Stabilize {
                     first: x.first.clamp(0, COUNT),
                     last: x.last.clamp(x.first.clamp(0, COUNT), COUNT),
                     ..Default::default()
-                });
+                }));
             }
         }
     }
@@ -1904,7 +1904,8 @@ impl<'n> Load<'n> {
     fn references(&mut self, p: &mut Project) {
         let mut media: BTreeMap<Id, (Id, String, usize)> = BTreeMap::new();
         let mut lines: BTreeMap<Id, (Id, Sequence, usize)> = BTreeMap::new();
-        let there: HashSet<Id> = p.sequences.keys().copied().collect();
+        // (of all of them: while a file is opened, those that are read later are passed over, and are there all the same: `timelines::opening`)
+        let there: HashSet<Id> = p.sequences.all_keys().copied().collect();
         for s in p.sequences.values_mut() {
             let lacks =
                 |c: &Clip| c.kind == ClipKind::Media && !p.media.contains_key(&c.media) || c.is_nested() && !there.contains(&c.sequence);
@@ -2502,23 +2503,35 @@ pub(crate) fn colour_notes(p: &Project) -> Vec<String> {
 }
 /// Timelines inside each other deeper than anything shows: said at every opening, nothing is changed.
 pub(crate) fn depth_note(p: &Project) -> Option<String> {
+    // (one that deep has as many above it that show another; of those that are not read, their text says whether they can)
+    let can = p.sequences.loaded().count() + p.sequences.unread_texts().iter().filter(|t| t.contains("\"sequence\": ") || t.contains("\"comp\": ")).count();
+    if can <= MAX_NESTING {
+        return None;
+    }
     let depth = depths(p);
     let deep: Vec<String> =
-        p.sequences.values().filter(|s| depth.get(&s.id).is_some_and(|d| *d > MAX_NESTING)).take(SHOW).map(|s| short(&s.name)).collect();
+        p.sequences.all_keys().filter(|s| depth.get(s).is_some_and(|d| *d > MAX_NESTING)).take(SHOW).filter_map(|s| p.sequences.glance(s)).map(|s| short(&s.name)).collect();
     (!deep.is_empty())
         .then(|| format!("timelines lie inside each other more than {MAX_NESTING} deep, the innermost are not shown: {}", deep.join(", ")))
 }
-/// How many timelines lie in each other below each one; none contains itself.
+/// How many timelines lie in each other below each one; none contains itself. Of those that are not read, what their text says: none is read for it.
 fn depths(p: &Project) -> HashMap<Id, usize> {
+    let unread: HashMap<Id, Vec<Id>> = p.sequences.unread_lights().map(|(k, l)| (*k, l.clips.iter().flat_map(|u| crate::comp::timelines_of_use(p, u)).collect())).collect();
     let mut depth: HashMap<Id, usize> = HashMap::default();
-    for root in p.sequences.keys() {
+    for root in p.sequences.all_keys() {
         let mut stack = vec![(*root, false)];
         while let Some((id, done)) = stack.pop() {
             if depth.contains_key(&id) {
                 continue;
             }
-            let Some(s) = p.sequences.get(&id) else { continue };
-            let inner = || s.tracks().flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(p, c));
+            let shown: Vec<Id> = match unread.get(&id) {
+                Some(v) => v.clone(),
+                None => {
+                    let Some(s) = p.sequences.get(&id) else { continue };
+                    s.tracks().flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(p, c)).collect()
+                }
+            };
+            let inner = || shown.iter().copied();
             if done {
                 let d = inner().filter_map(|x| depth.get(&x)).map(|d| d + 1).max().unwrap_or(0);
                 depth.insert(id, d);
@@ -2529,4 +2542,37 @@ fn depths(p: &Project) -> HashMap<Id, usize> {
         }
     }
     depth
+}
+/// A timeline of a file that is read when it is first used (`timelines`), as the rest of its file was: what opening does to every timeline (its places
+/// as they are here, what hands did to it, what its tracks share) is done to it now. This version wrote it, so that nothing in it is put right; what
+/// would not survive being written is said in the log (a file of the same version from a build with other fields: none is read later, `older::fields`).
+pub(crate) fn later(text: &str, how: &crate::timelines::How) -> SequenceRef {
+    let mut s = later_as_written(text, how);
+    how.places.timeline(&mut s);
+    crate::went::begin_one(&mut s);
+    if let Some(x) = Arc::get_mut(&mut s) {
+        crate::tight::timeline(x)
+    }
+    s
+}
+/// The same as its text has it: what it names is not settled where its file is now (`places::Settling`).
+pub(crate) fn later_as_written(text: &str, how: &crate::timelines::How) -> SequenceRef {
+    let read = || {
+        let mut d = serde_json::Deserializer::from_str(text);
+        // (as a timeline of a file is read whole: with what it says of what hands did, `went::from_file`. `Sequence::deserialize` alone is the reading of its
+        // fields, without that)
+        crate::watch::watching(|| <Sequence as serde::Deserialize>::deserialize(crate::watch::Watch::new(&mut d)))
+    };
+    let (s, strange) = crate::twin::read(how.known, read);
+    let s = match s {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            logw!("project", "a timeline of the file could not be read when it was first used: {e}");
+            Arc::new(Sequence::default())
+        }
+    };
+    if strange {
+        logw!("project", "timeline {} '{}' was read later and has what this version does not keep", s.id, s.name);
+    }
+    s
 }

@@ -50,7 +50,10 @@ impl Pool {
         loop {
             if let Some(w) = st.q.pop_front() {
                 drop(st);
+                // (served on a thread of its own: macOS does not nap the process while a request is served, whatever the window does)
+                let working = pn_base::sys::working();
                 let _ = catch_unwind(AssertUnwindSafe(w));
+                drop(working);
                 st = self.st.lock();
                 continue;
             }
@@ -176,5 +179,14 @@ mod tests {
         assert!(v.iter().position(|x| *x == 10).unwrap() >= 10);
         v.retain(|x| *x != 10);
         assert!(v.is_sorted());
+    }
+    /// A request is served while the process holds its activity: macOS does not nap it then, whatever the window does (b-nap).
+    #[test]
+    fn a_request_is_served_unnapped() {
+        let pool = Pool::new(2);
+        let (tx, rx) = std::sync::mpsc::channel();
+        pool.spawn(Box::new(move || _ = tx.send(pn_base::sys::working_now())));
+        let (n, told) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(n >= 1 && told, "a request was served without the activity of the process");
     }
 }

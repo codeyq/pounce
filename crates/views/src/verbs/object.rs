@@ -137,12 +137,15 @@ struct Chosen {
 }
 /// Open the marker's popover from elsewhere (double click).
 pub struct OpenMarker(pub Id);
+/// Open the object of this address from where there is no session (the head of a section in the Inspector).
+pub struct OpenAt(pub String);
 
 // ------------------------------------------------------------------ popovers
 enum Pop {
     /// A text of an object, committed with Return.
     Text { objs: Vec<Obj>, key: &'static str, text: String, title: &'static str },
-    Marker { id: Id, name: String, note: String, words: String, frames: i64, who: String },
+    /// `to_note`: it was opened (a double-click, `⌘↩`): the keyboard is in its note (GT-1); else it is named (Return, G-27).
+    Marker { id: Id, name: String, note: String, words: String, frames: i64, who: String, to_note: bool },
     Time { o: Obj, frame: i64 },
     Onto(Chosen),
     /// Four points that do not agree: `place` waits for what is left out.
@@ -212,7 +215,7 @@ fn pops(s: &mut Session, ui: &mut Ui) {
         let o = PopupOpts::new(st.anchor, w).side(Side::Below);
         ui.popup(id, &o, |ui| match p {
             Pop::Text { objs, key, text, title } => close = text_pop(s, ui, objs, key, text, title, fresh),
-            Pop::Marker { id, name, note, words, frames, who } => marker_pop(s, ui, *id, (name, note, words, frames, who), fresh),
+            Pop::Marker { id, name, note, words, frames, who, to_note } => marker_pop(s, ui, *id, (name, note, words, frames, who), fresh, *to_note),
             Pop::Time { o, frame } => close = time_pop(s, ui, o, frame, fresh),
             Pop::Onto(c) => close = onto_pop(s, ui, c),
             Pop::Four { cmd, args, source, range } => close = four_pop(s, ui, cmd, args, *source, *range),
@@ -312,10 +315,11 @@ fn text_pop(s: &mut Session, ui: &mut Ui, objs: &[Obj], key: &'static str, text:
     }
     false
 }
-fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames, who): (&mut String, &mut String, &mut String, &mut i64, &mut String), fresh: bool) {
+#[allow(clippy::too_many_arguments)]
+fn marker_pop(s: &mut Session, ui: &mut Ui, id: Id, (name, note, words, frames, who): (&mut String, &mut String, &mut String, &mut i64, &mut String), fresh: bool, to_note: bool) {
     let o = Obj::Marker(id);
     let Some(m) = s.seq().and_then(|q| crate::marks::find(q, id)) else { return };
-    let nid = ui.id_of("name");
+    let nid = ui.id_of(if to_note { "note" } else { "name" });
     if fresh {
         ui.set_focus(nid, false);
     }
@@ -657,8 +661,14 @@ fn avail(s: &Session, v: &[Obj], id: &str) -> Result<(), &'static str> {
     }
 }
 pub fn update(s: &mut Session, ui: &mut Ui) {
+    // a double-click opens it: its note (GT-1), never its name (G-18)
     for m in ui.drain::<OpenMarker>() {
-        open_marker(s, ui, m.0);
+        open_marker(s, ui, m.0, true);
+    }
+    for m in ui.drain::<OpenAt>() {
+        if let Some(o) = s.object_at(&m.0).map(|o| s.settle(o)) {
+            open_object(s, ui, &o)
+        }
     }
     pops(s, ui);
     let v = s.subjects();
@@ -827,7 +837,17 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         return true;
     }
     if matches!(kind, Some(Kind::Node | Kind::Window | Kind::Point | Kind::Version | Kind::Still)) {
-        return grade::object(s, ui, id, &v);
+        let done = grade::object(s, ui, id, &v);
+        // (where no graph and no list is shown that opens it: from the Inspector)
+        if !done && id == "object.open" && matches!(v[0], Obj::Node(_, 1..) | Obj::Window(..)) {
+            open_object(s, ui, &v[0]);
+            return true;
+        }
+        return done;
+    }
+    if let (Some(o @ Obj::CompNode(..)), "object.open") = (v.first(), id) {
+        open_object(s, ui, o);
+        return true;
     }
     if matches!(id, "object.paste" | "object.pasteInsert") && s.app.clipboard_kind().as_deref() == Some("gap") && kind.is_none_or(mine) {
         super::gap::paste(s, ui);
@@ -878,21 +898,9 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             open(ui, Pop::Text { objs: v, key: "note", text: text.unwrap_or_default(), title });
         }
         "object.edit" => edit(s, ui, &v),
-        "object.open" => match &v[0] {
-            Obj::Marker(i) => open_marker(s, ui, *i),
-            Obj::Clip(i) => match clip(s, *i) {
-                Some(c) if c.is_nested() => drop(s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{}", c.sequence)}))),
-                Some(c) if c.kind == ClipKind::Title => crate::viewer::text::edit(ui, s, *i, None),
-                // a photo is looked at by itself
-                _ if s.photo_of(*i).is_some() => {
-                    s.viewer.tiles = Default::default();
-                    crate::photo_grid::come_to(s, *i)
-                }
-                _ => ui.run("go.source"),
-            },
-            Obj::Transition(i, e) => ui.choose_subject(&format!("transition:{i}.{}.duration", e.id())),
-            _ => edit(s, ui, &v),
-        },
+        // (tracks that are chosen together are opened together)
+        "object.open" if kind == Kind::Track => open_lanes(s, ui, v.iter().filter_map(|o| if let Obj::Track(i) = o { Some(*i) } else { None }).collect()),
+        "object.open" => open_object(s, ui, &v[0]),
         _ => {
             let label = step(s, ui, id, &v);
             match kind {
@@ -908,6 +916,75 @@ fn run_verb(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     ui.repaint();
     true
+}
+/// A track opens: its lanes (GT-1), as by a double-click on its header or its strip; its name is Enter's (G-27).
+fn open_lanes(s: &mut Session, ui: &mut Ui, tracks: Vec<Id>) {
+    // (lanes are in the timeline: where none is shown they would be opened unseen)
+    let timeline = crate::layout::PanelId::Timeline;
+    if !crate::layout::shown(ui, s.page, timeline) {
+        match crate::layout::reason(s.page, timeline) {
+            None => crate::layout::show(ui, s.page, timeline),
+            Some(_) => super::view::go_page(s, ui, crate::session::Page::Edit),
+        }
+    }
+    ui.post(crate::timeline::OpenLanes(tracks))
+}
+/// Opens an object, one level deeper (G-18, GT-1), wherever it is double-clicked and by `⌘↩` (I-2, G-40): a clip is opened as the same thing in the timeline,
+/// in the Shots and in a list of them, an effect as a card, in a strip and in the Inspector. It opens here and now and runs no `object.open`: the list that
+/// had the double-click takes that command itself, and would hand it to itself in every pass.
+pub fn open_object(s: &mut Session, ui: &mut Ui, o: &Obj) {
+    match o {
+        Obj::Marker(i) => open_marker(s, ui, *i, true),
+        Obj::Clip(i) => open_clip(s, ui, *i),
+        Obj::Transition(i, e) => ui.choose_subject(&format!("transition:{i}.{}.duration", e.id())),
+        Obj::Track(i) => open_lanes(s, ui, vec![*i]),
+        // a node its first parameter, one that holds nodes these (the graph shows them)
+        Obj::Node(k, n) => {
+            if s.node(*k, *n).is_some_and(|x| x.kind == NodeType::Compound) && crate::layout::shown(ui, s.page, crate::layout::PanelId::Nodes) {
+                return ui.post(crate::nodes::OpenNode(*k, *n));
+            }
+            let first = s.node(*k, *n).map(|n| n.schema()).unwrap_or(pn_model::schemas::node()).defs.first();
+            if let Some(d) = first {
+                s.set_sub(Obj::Param(format!("{}.{}", s.node_addr(*k, *n), d.id).into()));
+            }
+        }
+        Obj::CompNode(c, n) => {
+            if let Some(d) = s.comp_node(*c, *n).and_then(|x| x.schema()).and_then(|x| x.defs.first()) {
+                s.set_sub(Obj::Param(format!("comp:{c}/{n}.{}", d.id).into()));
+            }
+        }
+        // a window is worked on: its points stand in the picture
+        Obj::Window(..) => s.set_sub(o.clone()),
+        _ => edit(s, ui, std::slice::from_ref(o)),
+    }
+    ui.relayout();
+}
+/// What a clip contains (GT-1): its source, its timeline, its text; what has none of these, its first parameter.
+fn open_clip(s: &mut Session, ui: &mut Ui, id: Id) {
+    let Some(c) = clip(s, id) else { return };
+    // a photo is looked at by itself
+    if s.photo_of(id).is_some() {
+        s.viewer.tiles = Default::default();
+        return crate::photo_grid::come_to(s, id);
+    }
+    let opacity = |ui: &mut Ui| ui.choose_subject(&format!("clip:{id}.{}", schemas::clip_video().defs[cv::OPACITY].id));
+    match c.kind {
+        ClipKind::Compound | ClipKind::Multicam => drop(s.run(ui, "timeline", json!({"op": "activate", "timeline": format!("timeline:{}", c.sequence)}))),
+        ClipKind::Title => crate::viewer::text::edit(ui, s, id, None),
+        ClipKind::Generator => match schemas::generator(&c.generator).and_then(|x| x.defs.first()) {
+            Some(d) => ui.choose_subject(&format!("generator:{id}.{}", d.id)),
+            None => opacity(ui),
+        },
+        ClipKind::Adjustment => opacity(ui),
+        ClipKind::Comp => {
+            // its graph: the output node is the subject
+            if let Some((g, n)) = s.f.p.comp(c.comp).map(|g| (g.id, g.output)) {
+                s.set_sub(if n != 0 { Obj::CompNode(g, n) } else { Obj::Clip(id) });
+            }
+            ui.run("page.color");
+        }
+        ClipKind::Media => ui.run("go.source"),
+    }
 }
 /// The name of an object, in a field of its own.
 pub fn rename(s: &mut Session, ui: &mut Ui, o: &Obj) {
@@ -931,7 +1008,7 @@ fn edit(s: &mut Session, ui: &mut Ui, v: &[Obj]) {
                 ui.choose_subject(&format!("fx:{f}.{p}"));
             }
         }
-        Obj::Marker(i) => open_marker(s, ui, *i),
+        Obj::Marker(i) => open_marker(s, ui, *i, false),
         Obj::Gap(..) => {
             if let Some((a, b)) = s.extent(&v[0]) {
                 open(ui, Pop::Time { o: v[0].clone(), frame: q.rate.to_frame_round(b - a) });
@@ -947,10 +1024,10 @@ fn edit(s: &mut Session, ui: &mut Ui, v: &[Obj]) {
         }
     }
 }
-fn open_marker(s: &Session, ui: &mut Ui, id: Id) {
+fn open_marker(s: &Session, ui: &mut Ui, id: Id, to_note: bool) {
     if let Some(m) = s.seq().and_then(|q| crate::marks::find(q, id)) {
         let who = m.cue.as_ref().map_or(String::new(), |c| c.character.clone());
-        open(ui, Pop::Marker { id, name: m.name.clone(), note: m.note.clone(), words: m.keywords.join(", "), frames: s.rate().to_frame_round(m.dur), who });
+        open(ui, Pop::Marker { id, name: m.name.clone(), note: m.note.clone(), words: m.keywords.join(", "), frames: s.rate().to_frame_round(m.dur), who, to_note });
     }
 }
 /// Attributes of the target clips are taken away: which, is chosen; each choice is seen at once.
@@ -985,7 +1062,7 @@ fn add_marker(s: &mut Session, ui: &mut Ui) {
     if let Some(m) = q.markers.iter().find(|m| q.rate.snap_down(m.t) == t) {
         s.sel.replace(Obj::Marker(m.id));
         s.held = true;
-        open_marker(s, ui, m.id);
+        open_marker(s, ui, m.id, false);
         return;
     }
     if let Some(i) = s.run(ui, "marker", json!({"op": "add", "at": fr(&q, t), "label": label})).and_then(|o| o.json["id"].as_u64()) {
@@ -1005,7 +1082,7 @@ fn no_chapter(s: &Session, id: &str) -> Option<&'static str> {
     let list = chapter_marks(s);
     Some(match id {
         _ if s.seq().is_none() => tr("reason.no_timeline").text,
-        "chapter.copy" if s.seq().is_some_and(|q| pn_model::edit::chapters(q, Time::ZERO, Time(i64::MAX)).is_empty()) => tr("obj.no_chapters").text,
+        "chapter.copy" if s.seq().is_some_and(|q| !pn_model::edit::has_chapters(q, Time::ZERO, Time(i64::MAX))) => tr("obj.no_chapters").text,
         "chapter.copy" => return None,
         _ if list.is_empty() && !s.ids(Kind::Marker).is_empty() => tr("obj.no_clip_chapter").text,
         _ if list.is_empty() => tr("obj.no_marker_chosen").text,
@@ -1074,7 +1151,7 @@ fn add_clip_marker(s: &mut Session, ui: &mut Ui) {
     if let Some(m) = c.markers.iter().find(|m| q.rate.snap_down(pn_model::edit::at(&c, m)) == t) {
         s.sel.replace(Obj::Marker(m.id));
         s.held = true;
-        open_marker(s, ui, m.id);
+        open_marker(s, ui, m.id, false);
         return;
     }
     let label = format!("{} · {}", ui.cmds.label("marker.addClip"), crate::objects::clip_name(&c));

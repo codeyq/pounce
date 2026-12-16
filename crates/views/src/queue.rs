@@ -184,8 +184,9 @@ pub struct State {
     checks: std::sync::Arc<std::sync::Mutex<HashMap<Id, (usize, Vec<Finding>)>>>,
     quick: HashMap<Id, (usize, f64, Vec<Finding>)>,
     folder: Option<(Id, Ticket<Vec<PathBuf>>)>,
-    /// Jobs that write what another one writes.
+    /// Jobs that write what another one writes, and the jobs whose render was cancelled when that was found (they write nothing).
     clash: HashMap<Id, Id>,
+    clash_of: Vec<Id>,
     /// States for tests and pictures, in place of the exporter's.
     #[doc(hidden)]
     pub inject: HashMap<Id, JobStatus>,
@@ -220,7 +221,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     if s.jobs.of != of {
         s.jobs.of = of;
         s.jobs.draft = pn_commands::tools::job_draft(&s.f.p, s.seq().map(|q| &**q));
-        s.jobs.clash = jobs::clashes(&s.f.p);
+        s.jobs.clash_of = vec![Id::MAX];
         let ids: HashSet<Id> = s.f.p.queue.iter().map(|j| j.id).collect();
         s.sel.retain(|o| !matches!(o, Obj::Job(i) if *i != 0 && !ids.contains(i)));
         s.jobs.seen.retain(|i| ids.contains(i));
@@ -246,6 +247,13 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         }
     }
     s.jobs.status = status;
+    // (one whose render was cancelled or failed writes nothing until it is started again)
+    let mut stopped: Vec<Id> = s.jobs.status.iter().filter(|x| x.1.stopped()).map(|x| *x.0).collect();
+    stopped.sort_unstable();
+    if s.jobs.clash_of != stopped {
+        s.jobs.clash = jobs::clashes(&s.f.p, &|id| stopped.binary_search(&id).is_ok());
+        s.jobs.clash_of = stopped;
+    }
     // transitions: a task in the bottom bar while rendering, words at the end
     let mut running: Option<f32> = None;
     for st in &all {
@@ -425,7 +433,7 @@ pub fn findings(s: &mut Session, ui: &Ui, id: Id) -> Vec<Finding> {
     let p = s.f.p.clone();
     let q = s.jobs.quick.entry(id).or_insert((0, f64::MIN, vec![]));
     if q.0 != of && now - q.1 > 0.5 || now - q.1 > 10.0 {
-        *q = (of, now, jobs::quick_check(&p, &j));
+        *q = (of, now, jobs::quick_check(&p, &j, &|id| s.jobs.status.get(&id).is_some_and(|x| x.stopped())));
     }
     let mut v = q.2.clone();
     if let Some((at, d)) = s.jobs.checks.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
@@ -801,8 +809,30 @@ pub fn log_said(l: &Line) -> String {
         pn_engine::export::UNBEGUN => tr("queue.log.unbegun").text.into(),
         t if matches!(l.what, What::Warning) => warning_said(t),
         t if matches!(l.what, What::Failed) => crate::said::told(t),
-        t => crate::said::find(LOG, t, str::to_string).unwrap_or_else(|| t.into()),
+        pn_engine::export::ASLEEP => crate::said::line(pn_engine::export::ASLEEP, "The Mac goes to sleep", "Mac 即将睡眠"),
+        t => crate::said::find(SLEPT, t, woke).or_else(|| crate::said::find(LOG, t, str::to_string)).unwrap_or_else(|| t.into()),
     }
+}
+/// How long a job stood still for the Mac's sleep, and what showed that the Mac was awake (`pn_engine::export::Exporter::wake`).
+const SLEPT: &[crate::said::Line] = &[(
+    "stood still {} for the Mac's sleep; goes on because {}",
+    "Stood still {0} for the Mac's sleep; goes on because {1}",
+    "因 Mac 睡眠停了 {0}；继续，因为{1}",
+)];
+/// What showed that the Mac is awake (`pn_engine::asleep`, and who called `Engine::alive`, `sign_of_life`, `resumed`), in the window's words.
+const WOKE: &[crate::said::Line] = &[
+    ("the system says so", "the system says so", "系统说它已醒来"),
+    ("it did not go to sleep", "it did not go to sleep", "它没有睡眠"),
+    ("it slept, and a display is lit", "it slept, and a display is lit", "它睡眠过，且有显示器亮着"),
+    ("it has run for five minutes since it slept", "it has run for five minutes since it slept", "它睡眠后已运行五分钟"),
+    ("a program asked", "a program asked", "有程序发来请求"),
+    ("the window was used", "the window was used", "有人使用了窗口"),
+    ("a render was resumed", "a render was resumed", "有渲染被继续"),
+    ("a render was cancelled", "a render was cancelled", "有渲染被取消"),
+    ("background work was resumed or cancelled", "background work was resumed or cancelled", "后台工作被继续或取消"),
+];
+fn woke(x: &str) -> String {
+    WOKE.iter().find(|w| w.0 == x).map_or_else(|| x.to_string(), |w| crate::said::line(w.0, w.1, w.2))
 }
 /// Lines of the log of a job that the engine writes (`pn_engine::export`: what was done, how far it came, what it waits for), in the window's words.
 const LOG: &[crate::said::Line] = &[
@@ -1907,7 +1937,7 @@ fn draft(ui: &mut Ui, s: &mut Session, c: Rect) {
         let of = stamp(&s.f.p);
         if s.jobs.free.0 != of {
             let mut k = j.clone();
-            let changed = jobs::make_unique(&s.f.p, &mut k);
+            let changed = jobs::make_unique(&s.f.p, &mut k, &|id| s.jobs.status.get(&id).is_some_and(|x| x.stopped()));
             s.jobs.free = (of, changed.then(|| (jobs::sequence(&s.f.p, &k).map(|q| pn_base::file_name(&jobs::output_path(&k, &s.f.p, q).to_string_lossy()).to_string()).unwrap_or_default(), k.renamed)));
         }
         if let Some((name, was)) = &s.jobs.free.1 {
@@ -1937,7 +1967,8 @@ fn free_space(s: &Session, _now: f64, j: &RenderJob) -> Option<u64> {
 fn look(t: &Theme, j: &RenderJob, st: Option<&JobStatus>) -> (&'static str, String, Color) {
     match st {
         Some(x) if x.state == JobState::Running && x.paused => ("pause", tr("queue.paused").to_string(), t.text_2),
-        Some(x) if x.state == JobState::Running && x.held.is_some() => ("clock", x.held.map_or("", crate::kept::why).to_string(), t.text_2),
+        // (what waits in the queue while the Mac sleeps says so too)
+        Some(x) if x.live() && x.held.is_some() => ("clock", x.held.map_or("", crate::kept::why).to_string(), t.text_2),
         Some(x) if x.state == JobState::Running => ("", match x.stage { Stage::Loudness => tr("queue.measuring"), Stage::Checking => tr("queue.checking"), _ => tr("queue.rendering") }.to_string(), t.text_1),
         Some(x) if x.done_with_damage() => ("warning", format!("{}  {}  ·  {}", tr("queue.done_damaged"), clock(x.elapsed), size(x.size)), t.warn),
         Some(x) if x.state == JobState::Done => ("check", format!("{}  {}  ·  {}", tr("queue.done"), clock(x.elapsed), size(x.size)), t.ok),

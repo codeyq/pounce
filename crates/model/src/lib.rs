@@ -95,6 +95,7 @@ pub mod sync;
 pub mod through;
 pub mod crossfade;
 mod tight;
+pub mod timelines;
 pub mod transcript;
 pub mod mattes;
 pub mod shapes;

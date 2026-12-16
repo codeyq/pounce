@@ -162,9 +162,8 @@ pub fn pipeline_text(s: &Session) -> Option<PipeText> {
     Some(PipeText { full, short: out, auto, unsure })
 }
 /// The frame as it is stored, and the shape of its pixels where they are not square: "1440 × 1080 · 4:3".
-pub fn frame_text(q: &pn_model::Sequence) -> String {
-    let (w, h) = q.stored();
-    let aspect = q.pixels.map_or(String::new(), |p| format!(" · {}", p.name()));
+pub fn frame_text((w, h): (u32, u32), pixels: Option<pn_model::pixels::Pixels>) -> String {
+    let aspect = pixels.map_or(String::new(), |p| format!(" · {}", p.name()));
     format!("{w} × {h}{aspect}")
 }
 pub fn rate_text(q: &pn_model::Sequence) -> String {
@@ -493,6 +492,10 @@ impl Bars {
         if resp.right_clicked && !on {
             s.click(o.clone(), None);
         }
+        // (the menu is made only while it is open: the timeline's has some 350 allocations and asks what each command can do)
+        if !resp.right_clicked && !ui.popup_open(resp.id.child("menu")) {
+            return;
+        }
         let extra = match o {
             Obj::Project => {
                 Menu::new()
@@ -565,14 +568,15 @@ impl Bars {
         let gone = p.trashed_bins();
         // (the Photo page opens albums alone)
         let photo = s.page == crate::session::Page::Photo;
-        let mut v: Vec<_> = p.sequences.values().filter(|q| !gone.contains(&q.bin) && (q.album || !photo) && fuzzy(&self.find, &q.name).is_some()).cloned().collect();
+        // (at a glance: timelines that are not read stay so)
+        let mut v: Vec<_> = p.sequences.glances().filter(|q| !gone.contains(&q.bin) && (q.album || !photo) && fuzzy(&self.find, &q.name).is_some()).collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         if v.is_empty() {
             let r = ui.alloc_fill(32.0);
             ui.draw.text_in(
                 r,
                 tr(match () {
-                    _ if photo && !p.sequences.values().any(|q| q.album) => "photo.no_album",
+                    _ if photo && !p.sequences.glances().any(|q| q.album) => "photo.no_album",
                     _ if p.sequences.is_empty() => "bar.no_timeline",
                     _ => "ui.no_results",
                 })
@@ -598,7 +602,8 @@ impl Bars {
             ui.draw.icon(ic, if on { "check" } else if q.album { "gallery" } else { "timeline" }, 12.0, if on { t.accent } else { t.text_3 });
             c.cut_l(4.0);
             // (an album has photos, no length)
-            let len = if q.album { q.video.iter().map(|t| t.clips.len()).sum::<usize>().to_string() } else { q.rate.timecode(q.frame_count(), q.drop_frame) };
+            let frames = if q.duration.0 <= 0 { 0 } else { q.rate.to_frame(q.duration - pn_base::Time(1)) + 1 };
+            let len = if q.album { q.pictures.to_string() } else { q.rate.timecode(frames, q.drop_frame) };
             let lw = ui.draw.text.width(&len, N10).ceil();
             let lr = c.cut_r(lw);
             ui.draw.text_in(lr, &len, N10, t.text_3, Align::Right);
@@ -1522,7 +1527,7 @@ pub fn info(s: &mut Session, ui: &mut Ui, r: Rect) {
     for (text, font, c) in [
         (tc, N13, t.text_1),
         (short_space(&s.f.p.color_shown().output), T11, t.text_2),
-        (frame_text(&q), N11, t.text_2),
+        (frame_text(q.stored(), q.pixels), N11, t.text_2),
         (rate_text(&q), N11, t.text_2),
     ] {
         let w = ui.draw.text.width(&text, font).ceil();

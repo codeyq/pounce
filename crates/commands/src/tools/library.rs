@@ -177,7 +177,7 @@ pub(super) fn lens_schema() -> &'static ParamSchema {
     static DEFS: std::sync::LazyLock<Vec<ParamDef>> = std::sync::LazyLock::new(|| {
         let of = |s: &'static ParamSchema, id: &str| s.def(id).cloned();
         let fringe = schemas::video_fx("chromatic_correction");
-        let mut v: Vec<ParamDef> = of(schemas::clip_video(), "distort").into_iter().collect();
+        let mut v: Vec<ParamDef> = ["distort", "distort_edge"].into_iter().filter_map(|k| of(schemas::clip_video(), k)).collect();
         v.extend(fringe.into_iter().flat_map(|s| ["red", "blue", "purple", "green", "radius"].into_iter().filter_map(move |k| of(s, k))));
         let text = |id: &'static str, en: &'static str, zh: &'static str| ParamDef { id, en, zh, ty: ParamType::Str, ..v[0].clone() };
         v.extend([text("camera", "Camera", "摄影机"), text("lens", "Lens", "镜头"), text("focal_length", "Focal length", "焦距")].map(|d| ParamDef { def: [0.0; 4], ..d }));
@@ -822,7 +822,8 @@ mod tests {
         let t = Track { id: p.new_id(), clips: vec![Arc::new(Clip { id: clip, dur: Time::SECOND, fx: vec![e], ..Default::default() })], ..Default::default() };
         p.active_sequence = p.add_sequence(Sequence { video: vec![Arc::new(t)], ..Default::default() });
         let app = App::new(Engine::with(Document::new(p)));
-        let name = format!("Dream {}", std::process::id());
+        // (its end is marked: "Dream 324" would find what a run of process 32481 left, when that was ended in the middle)
+        let name = format!("Dream {}.", std::process::id());
         let o = call(&app, json!({"op": "save", "from": format!("fx:{fx}"), "name": name})).unwrap();
         let key = o["key"].as_str().unwrap().to_string();
         let id = schemas::video_fx("gaussian_blur").unwrap().defs[0].id;

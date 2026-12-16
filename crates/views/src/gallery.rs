@@ -106,7 +106,9 @@ pub fn version_name(name: &str, index: usize) -> String {
 }
 /// Timeline, track and number of the clip a still came from.
 fn place(s: &Session, clip: Id) -> String {
-    for (i, q) in s.f.p.sequences.values().enumerate() {
+    // (of timelines that are not read, only one whose text has the clip is read for it)
+    let near: Vec<Id> = s.f.p.sequences.having_id(clip).map(|q| q.id).collect();
+    for (i, q) in s.f.p.sequences.all_keys().enumerate().filter(|x| near.contains(x.1)).filter_map(|(i, k)| Some((i, s.f.p.sequences.get(k)?))) {
         for (k, t) in q.video.iter().enumerate() {
             if let Some(n) = t.index_of(clip) {
                 return format!("{}.{:02}.{}", i + 1, k + 1, n + 1);

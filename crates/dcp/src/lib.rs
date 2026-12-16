@@ -166,7 +166,11 @@ pub fn utc(t: i64) -> (u16, u8, u8, u8, u8, u8) {
 }
 /// Now, in UTC.
 pub fn now() -> (u16, u8, u8, u8, u8, u8) {
-    utc(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))
+    utc(unix_now())
+}
+/// Now, in seconds since 1970.
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 #[cfg(test)]
 mod tests;

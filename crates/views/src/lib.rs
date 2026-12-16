@@ -134,6 +134,7 @@ pub mod nodes;
 pub mod notes;
 pub mod not_taken;
 pub(crate) mod number;
+pub mod number_field;
 pub mod objects;
 pub mod overview;
 pub mod params;

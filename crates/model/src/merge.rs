@@ -299,8 +299,12 @@ pub fn redirect_media(p: &mut Project, to: &BTreeMap<Id, Id>) {
     for m in p.media.values_mut() {
         changed(m, |m| map_item(m, &up));
     }
-    for s in p.sequences.values_mut() {
-        changed(s, |s| s.tracks_mut().for_each(|t| changed(t, |t| t.clips.iter_mut().for_each(|c| map_clip(c, &up)))));
+    // (of timelines that are not read, those whose text has one of their numbers)
+    let named: Vec<Id> = p.sequences.having_ids(to.keys().copied().collect()).map(|s| s.id).collect();
+    for k in &named {
+        if let Some(s) = p.sequences.get_mut(k) {
+            changed(s, |s| s.tracks_mut().for_each(|t| changed(t, |t| t.clips.iter_mut().for_each(|c| map_clip(c, &up)))));
+        }
     }
     p.comps.values_mut().for_each(|c| loaders(c, &up));
     changed(&mut p.story, |s| s.variants.values_mut().flat_map(|v| v.made.values_mut()).for_each(|c| map_clip(c, &up)));
@@ -440,7 +444,7 @@ pub fn absorb(p: &mut Project, mut other: Project, name: &str) -> Absorbed {
             p.media_fields.push(f)
         }
     }
-    let shown: std::collections::HashSet<Id> = p.sequences.values().filter(|q| q.album).flat_map(|q| &q.video).flat_map(|t| &t.clips).map(|c| c.media).collect();
+    let shown: std::collections::HashSet<Id> = p.sequences.albums().flat_map(|q| &q.video).flat_map(|t| &t.clips).map(|c| c.media).collect();
     let mut heard = 0;
     for m in other.media.into_inner().into_values() {
         let is = same.get(&m.id).copied();

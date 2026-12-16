@@ -493,7 +493,11 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "cancel" => {
             let id = one(a)?;
-            ensure!(ex.cancel(id), "job:{id} is not being rendered and does not wait to be");
+            let hit = ex.cancel(id);
+            // (whoever cancels is there, a hand as any other: what comes after it in the queue goes on once the clocks have seen a sleep, or no sleep came;
+            // never into the sleep that comes seconds after the notice. The one cancelled ends at once, asleep or not)
+            app.engine.sign_of_life("a render was cancelled");
+            ensure!(hit, "job:{id} is not being rendered and does not wait to be");
             return Ok(json!({"cancelling": addr(id)}).into());
         }
         "pause" | "resume" => {
@@ -623,7 +627,7 @@ fn render(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 j.id = p.new_id();
                 let n = j.id;
                 made.0 = n;
-                jobs::make_unique(p, &mut j);
+                jobs::make_unique(p, &mut j, &stopped(app));
                 let mut o = json!({"job": addr(n), "index": at});
                 if let Some(s) = jobs::sequence(p, &j).filter(|_| j.photos.is_none()) {
                     o["range"] = range_json(&j, s, None);
@@ -822,7 +826,7 @@ fn validate(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     // what this range uses, also inside of compounds
     let off: Vec<Value> = jobs::gone(&p, &seq, &s, span).iter().map(|g| gone_json(&seq, g)).collect();
     // (these do not stop it, as they do not stop add)
-    not_meant(&p, &j);
+    not_meant(app, &p, &j);
     Ok(json!({"ok": off.is_empty(), "offline_media": off, "settings": s, "timeline": format!("timeline:{}", seq.id), "delivery": delivery(&j, &seq), "path": path, "frames": n, "from": time_json(&seq, seq.rate.from_frame(r.0)), "to": time_json(&seq, seq.rate.from_frame(r.1)), "estimated_bytes": s.estimate(&seq, secs)}).into())
 }
 /// A media item that cannot be read, why, where it is first used and what it is inside of.
@@ -867,13 +871,13 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
     }
     let go = a.bool("start").unwrap_or(true) && a.bool("dry_run") != Some(true);
     if go {
-        sound(a, &p, &j)?;
+        sound(app, a, &p, &j)?;
     }
     // a running job must find its place free; a waiting one is asked again when it starts
     // a name that nobody asked for gets a number when it is taken; a path that was asked for is an answer or an error
     // (asked before it has a number: who has made it is written down after the call)
     let over = agreed(app, a, &j).0;
-    let numbered = path.is_none() && !over && jobs::make_unique(&p, &mut j);
+    let numbered = path.is_none() && !over && jobs::make_unique(&p, &mut j, &stopped(app));
     let out = jobs::output_path(&j, &p, &seq);
     let out = if go || path.is_some() { writable(app, a, out, &j, &seq)? } else { out };
     if out != jobs::output_path(&j, &p, &seq) {
@@ -911,11 +915,11 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
         let secs = (seq.rate.from_frame(y) - seq.rate.from_frame(x)).secs();
         info["cost"]["render"] = json!({"frames": y - x, "seconds_of_film": (secs * 1e3).round() / 1e3, "bytes": ExportSettings::from_params(&j.params).unwrap_or_default().estimate(&seq, secs)})
     }
-    not_meant(&app.project(), &j);
+    not_meant(app, &app.project(), &j);
     let renamed = numbered.then(|| format!("{} exists already", j.renamed));
     if !go {
         // what will keep it from being right is said now, not when it starts
-        for f in jobs::quick_check(&app.project(), &j).into_iter().filter(|f| f.level == jobs::Level::Error) {
+        for f in jobs::quick_check(&app.project(), &j, &stopped(app)).into_iter().filter(|f| f.level == jobs::Level::Error) {
             value::warn(f.message)
         }
     }
@@ -923,22 +927,26 @@ pub(super) fn add(app: &App, a: &Args) -> Result<Out> {
 }
 /// What is written would not be what was meant, and nothing stops it: LUTs that the range is shown without, media whose file is another recording
 /// now, a file that another job writes too, sound that is not heard by its speed, a setting that another one leaves without effect. (A person sees the check beside the job.)
-fn not_meant(p: &Project, j: &RenderJob) {
+fn not_meant(app: &App, p: &Project, j: &RenderJob) {
     if pn_model::actor() == "person" {
         return;
     }
-    for f in jobs::quick_check(p, j) {
+    for f in jobs::quick_check(p, j, &stopped(app)) {
         if matches!(f.kind, "lut" | "replaced" | "same" | "speed" | "best_quality") {
             value::warn(f.message)
         }
     }
 }
+/// Jobs of the queue whose render was cancelled or failed: they write nothing until they are started again (`jobs::Stopped`).
+fn stopped(app: &App) -> impl Fn(Id) -> bool + '_ {
+    move |id| app.engine.exporter.stopped(id)
+}
 /// What a check calls an error stops a render before it starts.
-fn sound(a: &Args, p: &Project, j: &RenderJob) -> Result<()> {
+fn sound(app: &App, a: &Args, p: &Project, j: &RenderJob) -> Result<()> {
     if a.bool("force") == Some(true) {
         return Ok(());
     }
-    let bad: Vec<String> = jobs::quick_check(p, j).into_iter().filter(|f| f.level == jobs::Level::Error).map(|f| f.message).collect();
+    let bad: Vec<String> = jobs::quick_check(p, j, &stopped(app)).into_iter().filter(|f| f.level == jobs::Level::Error).map(|f| f.message).collect();
     ensure!(bad.is_empty(), "{}", bad.join("; "));
     Ok(())
 }
@@ -987,7 +995,7 @@ fn start(app: &App, a: &Args) -> Result<Out> {
                 return Ok((PathBuf::from(j.params.text("location")), vec![]));
             }
             let s = jobs::sequence(&p, j).context("its timeline is gone; choose another one")?;
-            sound(a, &p, j)?;
+            sound(app, a, &p, j)?;
             if Collision::of(j) == Collision::Skip {
                 if let Some(there) = jobs::existing(j, &p, s) {
                     bail!("{} exists and is skipped", there.display())
@@ -995,7 +1003,7 @@ fn start(app: &App, a: &Args) -> Result<Out> {
             }
             let out = writable(app, a, jobs::output_path(j, &p, s), j, s)?;
             let gone = begin(app, agreed(app, a, j).0, id, &out, j, s)?;
-            not_meant(&p, j);
+            not_meant(app, &p, j);
             Ok((out, gone))
         })();
         match r {
@@ -1055,7 +1063,7 @@ fn check(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
     // (the encoder is asked now: what it says is in what follows)
     let asked = jobs::sequence(&p, &j).zip(ExportSettings::from_params(&j.params).ok()).and_then(|(s, set)| jobs::passes(s, &set, true));
-    let mut v = jobs::quick_check(&p, &j);
+    let mut v = jobs::quick_check(&p, &j, &stopped(app));
     v.extend(asked.filter(|f| f.level == jobs::Level::Info));
     // (not for pictures without sound)
     if let Some((s, (x, y))) = jobs::sequence(&p, &j).and_then(|s| Some((s, jobs::range(&j, s).ok()?))) {

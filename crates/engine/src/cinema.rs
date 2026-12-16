@@ -26,12 +26,17 @@ fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>> {
     }
     keychain::get(service, account).map_err(|e| anyhow!("{e}"))
 }
-/// Who signs the packages and messages of this Mac: made once, with nobody's name.
+/// Who signs the packages and messages of this Mac: made once, with nobody's name; made again where the one that was kept is one that no cinema takes now
+/// (over, or with names that Pounce once wrote otherwise than cinemas read them). What it signed before stays signed: every document has its chain in it.
 fn signer() -> Result<Signer> {
     if let Some(b) = get(SIGNER, "signer")? {
         let v: Value = serde_json::from_slice(&b)?;
         let key = base64_decode(v["key"].as_str().unwrap_or(""))?;
-        return Ok(Signer::of(v["chain"].as_str().unwrap_or("").as_bytes(), sys::keys::to_pem(&key, "RSA PRIVATE KEY").as_bytes())?);
+        let s = Signer::of(v["chain"].as_str().unwrap_or("").as_bytes(), sys::keys::to_pem(&key, "RSA PRIVATE KEY").as_bytes())?;
+        // (a day ahead: it signs what is rendered now)
+        if s.problem(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) + 86400).is_none() && s.names_printable() {
+            return Ok(s);
+        }
     }
     let s = Signer::make()?;
     let (chain, key) = s.secret();
@@ -44,7 +49,7 @@ fn keep(cpl: CinemaId, title: &str, keys: &[ContentKey]) -> Result<()> {
 }
 /// What an encrypted package is written with. None: it is not to be.
 pub(crate) fn vault(on: bool) -> Result<Option<Arc<Vault>>> {
-    Ok(if on { Some(Arc::new(Vault { signer: signer().context("who signs the package cannot be had from the keychain")?, keep: Box::new(keep) })) } else { None })
+    Ok(if on { Some(Arc::new(Vault { signer: signer().context("who signs the package cannot be had from the keychain")?, keep: Box::new(keep), keys_of: Box::new(keys) })) } else { None })
 }
 /// The playlists of a package: (id, title, whether it is encrypted).
 pub fn playlists(package: &Path) -> Result<Vec<(CinemaId, String, bool)>> {

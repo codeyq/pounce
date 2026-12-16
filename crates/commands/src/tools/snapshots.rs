@@ -189,18 +189,56 @@ fn brought_back(bytes: &[u8]) -> Option<[Value; 4]> {
 }
 /// Keeps a timeline as it is now, when it is another one than the newest copy that is there. The newest 40 stay.
 pub(crate) fn keep(p: &Project, id: Id) -> Result<Option<std::path::PathBuf>> {
-    let s = p.seq(id).with_context(|| format!("no timeline:{id}"))?;
     // (what was kept before it had a place, or under another one, comes along first)
     crate::versions::settle(p);
+    let Some(c) = copy(p, id)? else { return Ok(None) };
+    write_atomic(&c.f, c.bytes.as_bytes())?;
+    Ok(Some(c.made()))
+}
+/// A copy of a timeline that is to be written: where, what, and the copies that are there.
+struct Copy {
+    f: std::path::PathBuf,
+    at: u64,
+    bytes: String,
+    have: Vec<(u64, std::path::PathBuf)>,
+}
+impl Copy {
+    /// It is written: the newest 40 stay.
+    fn made(mut self) -> std::path::PathBuf {
+        self.have.insert(0, (self.at, self.f.clone()));
+        for (_, old) in self.have.iter().skip(40) {
+            let _ = std::fs::remove_file(old);
+        }
+        self.f
+    }
+}
+/// The copy of a timeline as it is now, to be written; None: the newest copy that is there is the same. What was kept before it had a place has come
+/// along (`versions::settle`).
+fn copy(p: &Project, id: Id) -> Result<Option<Copy>> {
+    let name = p.sequences.glance(&id).map(|g| g.name).with_context(|| format!("no timeline:{id}"))?;
     let d = folder_of(p, id);
     std::fs::create_dir_all(&d)?;
-    // what it needs to stand alone: itself, what is nested in it, the media
-    let q = pn_engine::carry::package::only(p, &[id], true);
+    // what it needs to stand alone: itself, what is nested in it, the media. Of timelines that are not read (`timelines`), that is found of them read
+    // apart, and they stay unread in the film; the copy has them as their text, which is what they are written read
+    let apart;
+    let of = match p.sequences.unread() {
+        0 => p,
+        _ => {
+            apart = Project { sequences: p.sequences.detached(), ..p.clone() };
+            &apart
+        }
+    };
+    let mut q = pn_engine::carry::package::only(of, &[id], true);
+    if !std::ptr::eq(of, p) {
+        let keep: Vec<Id> = q.sequences.all_keys().copied().collect();
+        q.sequences = p.sequences.clone();
+        q.sequences.retain_ids(|k| keep.contains(k));
+    }
     let mut q = Project { queue: vec![], snapshots: vec![], handoffs: vec![], ui: Value::Null, ..q };
     q.active_sequence = id;
-    q.name = s.name.clone();
+    q.name = name;
     let bytes = pn_model::serialize::project_bytes(&q, None)?;
-    let mut have = list(&d);
+    let have = list(&d);
     if let Some((_, f)) = have.first() {
         // (one that cannot be read is not the same)
         if std::fs::read(f).ok().and_then(|b| brought_back(&b)).is_some_and(|b| Some(b) == brought_back(bytes.as_bytes())) {
@@ -209,32 +247,43 @@ pub(crate) fn keep(p: &Project, id: Id) -> Result<Option<std::path::PathBuf>> {
     }
     // two in one second are two, and the newest is the newest (the place of one that was turned out is free again)
     let at = now().max(have.first().map_or(0, |x| x.0 + 1));
-    let f = d.join(format!("{at}.pounce"));
-    write_atomic(&f, bytes.as_bytes())?;
-    have.insert(0, (at, f.clone()));
-    for (_, old) in have.iter().skip(40) {
-        let _ = std::fs::remove_file(old);
-    }
-    Ok(Some(f))
+    Ok(Some(Copy { f: d.join(format!("{at}.pounce")), at, bytes, have }))
 }
-/// Called now and then: keeps the timelines that changed since `before` and whose newest copy is ten minutes old.
+/// Called now and then: keeps the timelines that changed since `before` and whose newest copy is ten minutes old. A timeline that is not read yet
+/// (`timelines`) is as its file has it and nothing changed it here: it is read for a copy only when it has none. The copies are written together, with
+/// one flush of the drive for several (`write_own_together`: the first save of a film from elsewhere makes one of every timeline).
 pub fn keep_changed(before: &Project, p: &ProjectRef) {
     let known = KNOWN.lock().take().and_then(|k| Some((k.p.upgrade().filter(|k| k.uuid == p.uuid && k.sealed == p.sealed)?, k.copies)));
     let mut copies = HashMap::new();
-    for (id, s) in &p.sequences {
-        if before.sequences.get(id).is_some_and(|b| Arc::ptr_eq(b, s)) {
-            continue;
-        }
+    // (one that is not read is not read for it: `keep`)
+    let ids: Vec<Id> = p.sequences.all_keys().filter(|k| !p.sequences.same(k, &before.sequences) && (p.sequences.is_read(k) || list(&folder_of(p, **k)).is_empty())).copied().collect();
+    let mut making = vec![];
+    for id in &ids {
         let newest = list(&folder_of(p, *id)).into_iter().next();
         let there = newest.as_ref().and_then(|x| Copied::of(&x.1));
         // (it holds what the timeline was, and the timeline is what it was)
         if there.is_some() && known.as_ref().is_some_and(|(k, c)| c.get(id) == there.as_ref() && same(k, p, *id)) {
             copies.extend(there.map(|c| (*id, c)));
         } else if newest.as_ref().map_or(0, |x| x.0) + 600 <= now() {
-            match keep(p, *id) {
-                Ok(made) => copies.extend(made.map_or(there, |f| Copied::of(&f)).map(|c| (*id, c))),
-                Err(e) => logw!("backup", "timeline {}: {e:#}", s.name),
+            if making.is_empty() {
+                // (what was kept before it had a place, or under another one, comes along first)
+                crate::versions::settle(p);
             }
+            making.push((*id, there, copy(p, *id)));
+        }
+    }
+    let files: Vec<(&std::path::Path, &[u8])> = making.iter().filter_map(|m| m.2.as_ref().ok()?.as_ref()).map(|c| (c.f.as_path(), c.bytes.as_bytes())).collect();
+    let mut written = write_own_together(&files).into_iter();
+    for (id, there, c) in making {
+        // (each that was to be written has what became of it, in its order)
+        let c = match c {
+            Ok(Some(c)) => written.next().map_or(Ok(None), |w| w.map(|_| Some(c))),
+            c => c,
+        };
+        match c {
+            Ok(None) => copies.extend(there.map(|c| (id, c))),
+            Ok(Some(c)) => copies.extend(Copied::of(&c.made()).map(|c| (id, c))),
+            Err(e) => logw!("backup", "timeline {}: {e:#}", p.sequences.glance(&id).map(|g| g.name).unwrap_or_default()),
         }
     }
     *KNOWN.lock() = Some(Known { p: Arc::downgrade(p), copies })

@@ -472,6 +472,7 @@ fn everything() -> (Project, Id) {
             fisheye_beside: false,
             fov_beside: 0,
             curve_beside: false,
+            processor_beside: Default::default(),
             fisheye_set_aside: false,
             hdr_beside: None,
             hdrs_beside: None,
@@ -1103,10 +1104,10 @@ fn files_are_part_of_it() {
     std::thread::sleep(std::time::Duration::from_millis(700));
     assert!(![a.key, c.key].contains(&of(&p).key));
     let _ = std::fs::remove_dir_all(&dir);
-    // an image sequence changes file by file
+    // an image sequence changes file by file: it is named by the file of the picture that is seen (`a_run_of_pictures_is_its_files`), here the only one
     Arc::make_mut(p.media.get_mut(&m).unwrap()).info.container = "image_sequence".into();
     let p = Arc::new(p);
-    assert_eq!(Plan::build(&p, p.seq(q).unwrap(), f(1), &opts(W, H)).identity(), Err(Unkeyed::ImageSequence));
+    assert!(Plan::build(&p, p.seq(q).unwrap(), f(1), &opts(W, H)).identity().is_ok());
 }
 /// A film of a sensor (CinemaDNG) can be kept: the identity holds the file of the frame that is seen, and no other one.
 #[test]
@@ -1142,6 +1143,37 @@ fn a_film_of_a_sensor_is_its_files() {
     std::fs::remove_file(file(rate.to_frame(f(20)) as u32)).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1300));
     assert_ne!(of(20), b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+/// A run of pictures of any kind (a time-lapse of photos, plates of effects) is kept as a film of a sensor is: by the file of the picture that is seen (feedback
+/// of 0.18.0: "cache op=render fails for image-sequence clips").
+#[test]
+fn a_run_of_pictures_is_its_files() {
+    let dir = std::env::temp_dir().join(format!("pounce-identity-run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |k: u32| dir.join(format!("tl_{k:04}.png"));
+    (0..60).for_each(|k| std::fs::write(file(k), format!("picture {k}")).unwrap());
+    let mut p = Project::default();
+    let m = media(&mut p, "a");
+    {
+        let x = Arc::make_mut(p.media.get_mut(&m).unwrap());
+        x.path = file(0).to_string_lossy().into_owned();
+        x.info.container = "image_sequence".into();
+        x.info.meta.insert("sequence.first".into(), "0".into());
+        let v = &mut x.info.video[0];
+        (v.codec, v.raw, v.frames) = ("png".into(), false, 60);
+    }
+    let c = Clip { id: p.new_id(), media: m, dur: f(50), ..Default::default() };
+    let q = timeline(&mut p, vec![vec![c]]);
+    let p = Arc::new(p);
+    let of = |n: i64| Plan::build(&p, p.seq(q).unwrap(), f(n), &opts(W, H)).identity().map(|i| i.key);
+    let (a, b) = (of(10).expect("a picture of a run has an identity"), of(20).unwrap());
+    assert_ne!(a, b);
+    let rate = p.media[&m].info.video[0].rate;
+    std::fs::write(file(rate.to_frame(f(10)) as u32), "painted over").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_ne!(of(10).unwrap(), a, "its file is another one");
+    assert_eq!(of(20).unwrap(), b, "that of the other picture is not");
     let _ = std::fs::remove_dir_all(&dir);
 }
 /// What a clip of everything around is drawn with besides its own values (steady.rs): whether its timeline is of the half in front (VR180), whether the

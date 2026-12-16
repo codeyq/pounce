@@ -673,7 +673,13 @@ fn same(full: &str, said: &str) -> bool {
         || full.chars().take(40).map(|c| if c.is_control() { ' ' } else { c }).eq(said.chars())
 }
 fn find_clip<'a>(p: &'a Project, h: &Head) -> Option<(&'a Sequence, &'a Clip)> {
-    let all = || p.sequences.values().flat_map(|q| q.tracks().flat_map(|t| &t.clips).map(move |c| (&**q, &**c)));
+    // (timelines that are not read are read only where the timeline is named so, or, without a name, where their text has the clip's id or its name)
+    let home_glance = |q: &pn_model::timelines::Glance| h.timeline.is_empty() || same(&q.name, &h.timeline);
+    let said = serde_json::to_string(h.name.trim_end_matches('…')).unwrap_or_default();
+    let said = said.trim_end_matches('"').to_string();
+    let id = h.id;
+    let near: Vec<Id> = p.sequences.read_where(|g, has| home_glance(g) && (id.is_some_and(|i| has(&format!("\"id\": {i},"))) || !h.name.is_empty() && has(&said))).map(|q| q.id).collect();
+    let all = || near.iter().filter_map(|i| p.seq(*i)).flat_map(|q| q.tracks().flat_map(|t| &t.clips).map(move |c| (&**q, &**c)));
     let named = |c: &Clip| h.name.is_empty() || same(&c.name, &h.name);
     let home = |q: &Sequence| h.timeline.is_empty() || same(&q.name, &h.timeline);
     // the id may be the one it had before it was given another
@@ -683,7 +689,8 @@ fn find_clip<'a>(p: &'a Project, h: &Head) -> Option<(&'a Sequence, &'a Clip)> {
         .or_else(|| all().find(|(_, c)| Some(c.id) == h.id))
 }
 fn find_track<'a>(p: &'a Project, h: &Head) -> Option<(&'a Sequence, Id)> {
-    let q = p.sequences.values().find(|q| same(&q.name, &h.timeline) && q.tracks().any(|t| q.track_label(t.id) == h.track))?;
+    let near: Vec<Id> = p.sequences.read_where(|g, _| same(&g.name, &h.timeline)).map(|q| q.id).collect();
+    let q = near.iter().filter_map(|i| p.seq(*i)).find(|q| same(&q.name, &h.timeline) && q.tracks().any(|t| q.track_label(t.id) == h.track))?;
     Some((q, q.tracks().find(|t| q.track_label(t.id) == h.track)?.id))
 }
 /// What kind of object has this id.
@@ -696,7 +703,7 @@ fn kind_of(p: &Project, id: Id) -> Option<&'static str> {
         _ if p.groups.iter().any(|g| g.id == id) => "group",
         _ if p.queue.iter().any(|j| j.id == id) => "job",
         _ if p.comps.contains_key(&id) => "comp",
-        _ if p.sequences.values().any(|q| q.clip(id).is_some()) => "clip",
+        _ if p.sequences.having_id(id).any(|q| q.clip(id).is_some()) => "clip",
         _ => return None,
     })
 }
@@ -728,7 +735,7 @@ fn locate(p: &Project, h: &Head) -> Said {
         }
         "timeline" => {
             out.icon = "timeline";
-            if let Some(q) = p.sequences.values().find(|q| by(q.id, &q.name)) {
+            if let Some(q) = p.sequences.glances().find(|q| by(q.id, &q.name)).and_then(|g| p.seq(g.id)) {
                 out.name = q.name.clone();
                 let m = q.markers.iter().find(|m| !h.marker.is_empty() && same(&m.name, &h.marker));
                 out.goal = goal(q.id, m.map_or(Obj::Timeline(q.id), |m| Obj::Marker(m.id)));
@@ -766,7 +773,7 @@ fn locate(p: &Project, h: &Head) -> Said {
             if let Some(g) = p.groups.iter().find(|g| by(g.id, &g.name)) {
                 out.name = g.name.clone();
                 // a group is seen on its clips
-                let all = p.sequences.values().flat_map(|q| q.tracks().flat_map(|t| &t.clips).map(move |c| (q.id, c)));
+                let all = p.sequences.having_id(g.id).flat_map(|q| q.tracks().flat_map(|t| &t.clips).map(move |c| (q.id, c)));
                 out.goal = all.into_iter().find(|(_, c)| c.group == g.id).and_then(|(q, c)| goal(q, Obj::Clip(c.id)));
             }
         }

@@ -2611,34 +2611,43 @@ fn an_undone_step_does_not_choose_the_clip() {
     assert!(!r.s.clip_follows() && r.has("transform/topLeft"));
 }
 #[test]
-fn a_double_click_on_a_handle_opens_the_parameters_behind_it() {
+fn a_double_click_on_a_handle_puts_back_the_parameters_behind_it() {
     let (p, ids) = project();
     let mut r = Rig::new(p, 1000.0, 660.0, 1.0);
+    let def = |id: &str| schemas::clip_video().defs[schemas::clip_video().find(id).unwrap()].def;
+    r.s.app.call(&Ctx::none(), "param_set", json!({"target": format!("clip:{}", ids[0]), "values": {"zoom": [0.5, 0.5], "rotation": 30}})).unwrap();
     r.s.click(Obj::Clip(ids[0]), None);
     r.ready();
+    // a corner: the zoom, and nothing else, in one step; nothing opens for typing
+    let doc = r.s.app.engine.doc.clone();
+    let steps = doc.position().0;
     r.run("dblclick transform/topLeft");
     for _ in 0..4 {
         r.step();
     }
-    assert!(r.h.dump().contains(&format!("clip:{}.zoom", ids[0])), "{}", r.h.dump());
-    assert!(r.h.ui.editing_text(), "the first number is open");
-    save(&mut r.h, "handle-numbers");
-    r.run("type 50");
-    r.run("key enter");
-    r.step();
-    let v = r.video(ids[0], "zoom");
-    assert!((v[0] - 50.0).abs() < 1e-3 || (v[0] - 0.5).abs() < 1e-3, "{v:?}");
-    r.run("key escape");
-    let doc = r.s.app.engine.doc.clone();
+    assert!(!r.h.ui.editing_text() && !r.h.dump().contains("popup"), "{}", r.h.dump());
+    save(&mut r.h, "handle-back");
+    assert_eq!(r.video(ids[0], "zoom"), def("zoom"));
+    assert_eq!(r.video(ids[0], "rotation")[0], 30.0, "the rotation stays");
+    assert_eq!(doc.position().0, steps + 1, "one step");
     assert!(doc.undo());
-    assert_eq!(r.video(ids[0], "zoom"), schemas::clip_video().defs[schemas::clip_video().find("zoom").unwrap()].def, "one step");
     r.step();
-    assert!(!r.h.dump().contains("popup"), "{}", r.h.dump());
+    assert!((r.video(ids[0], "zoom")[0] - 0.5).abs() < 1e-3);
+    // the handle of the rotation: the rotation
     r.run("dblclick transform/rotate");
     for _ in 0..4 {
         r.step();
     }
-    assert!(r.h.dump().contains(&format!("clip:{}.rotation", ids[0])), "{}", r.h.dump());
+    assert_eq!(r.video(ids[0], "rotation"), def("rotation"));
+    assert!((r.video(ids[0], "zoom")[0] - 0.5).abs() < 1e-3, "the zoom stays");
+    // at its default, nothing more is done, and the hint says why
+    let steps = doc.position().0;
+    r.run("dblclick transform/rotate");
+    for _ in 0..4 {
+        r.step();
+    }
+    assert_eq!(doc.position().0, steps);
+    assert!(r.h.ui.hint().contains("default"), "{}", r.h.ui.hint());
 }
 #[test]
 fn the_plate_of_a_drag_says_what_the_inspector_shows() {

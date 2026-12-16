@@ -69,7 +69,8 @@ pub enum Unkeyed {
     Passing,
     /// Media is missing.
     Offline,
-    /// The pictures of an image sequence may change one by one without the sequence seeming to. (Those of a film of a sensor have each its own file in the identity.)
+    /// A picture of an image sequence whose file cannot be named: the pictures may change one by one without the sequence seeming to. (Those that can
+    /// are each named by their own file.)
     ImageSequence,
 }
 /// A parameter may be read this far from the moment that is shown (motion blur looks half a frame around it).
@@ -331,6 +332,7 @@ impl<'a> Walk<'a> {
             output: _,         // out
             peak_nits: _,      // peak
             unfinished,
+            beyond,
             parts: _, // Content, and what is kept of a node
             look: _,  // of a plan that is built there is none: it is another timeline
             eye,
@@ -339,7 +341,7 @@ impl<'a> Walk<'a> {
         if only.is_some() || key.is_some() || roi.is_some() || cut.is_some() {
             self.no = Some(Unkeyed::Passing)
         }
-        let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5 | (*unfinished as u64) << 32 | (*eye as u64) << 40 | (if *quality == Quality::Draft { *decode as u64 } else { 1 }) << 8;
+        let flags = *bypass_grades as u64 | (*raw as u64) << 1 | (*transparent as u64) << 2 | (*bypass_fx as u64) << 3 | (*bypass_comps as u64) << 4 | (*scaling as u64) << 5 | (*unfinished as u64) << 32 | ((*beyond && out.tf.signal()) as u64) << 33 | (*eye as u64) << 40 | (if *quality == Quality::Draft { *decode as u64 } else { 1 }) << 8;
         [*w as u64, *h as u64, *quality as u64, flags, *drt as u64, peak.to_bits() as u64].into_iter().for_each(|v| self.num(v));
         // (one with stripes is none that a render takes)
         if ends.as_ref().and_then(|e| e.legal).is_some_and(|l| l.mark) {
@@ -433,9 +435,12 @@ impl<'a> Walk<'a> {
         // (the levels are those of the medium, which is in the identity)
         let Need { clip: _, media, path, stream, t, step, frame, speed, still, end, scale, decode, levels: _, view: _ /* wishes alone */ } = n;
         self.named(path);
-        // (of a film of a sensor the file that is seen: its source is another one as soon as any of them is)
-        if self.moment && let Some(f) = p.project.media.get(media).and_then(|m| files::frame(m, *t, *step)) {
-            self.file(&f)
+        // (of a run of pictures the file that is seen: its source is another one as soon as any of them is)
+        if self.moment && let Some(m) = p.project.media.get(media).filter(|m| files::of_run(m)) {
+            match files::frame(m, *t, *step) {
+                Some(f) => self.file(&f),
+                None => self.no = Some(Unkeyed::ImageSequence),
+            }
         }
         canon::write(self.out, decode);
         [*stream as u64, frame.0 as u64, speed.to_bits(), *still as u64, end.0 as u64, *scale as u64].into_iter().for_each(|v| self.num(v));
@@ -469,9 +474,6 @@ impl<'a> Walk<'a> {
             None => self.num(0),
             Some(m) => {
                 self.num(1);
-                if m.info.container == "image_sequence" && !files::of_sensor(m) {
-                    self.no = Some(Unkeyed::ImageSequence)
-                }
                 let k = parts().media.get(m, media_part);
                 self.part(&k);
                 if let Some(s) = &clip.stabilization {
@@ -950,7 +952,7 @@ fn media_part(m: &MediaItem) -> Part {
         growing: _, // what it holds now is in `info`
         by_ai: _, // what is said of it, never seen
         replaced: _, // `info` is what lies there
-        eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, // always empty: `decode` has them
+        eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, processor_beside: _, // always empty: `decode` has them
         hdr_beside: _, // always empty: `pipeline` has it
         hdrs_beside: _, // always empty: the grades have it
         fisheye_set_aside: _, // of an opening: said in its notes

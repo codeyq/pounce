@@ -157,13 +157,22 @@ fn key(p: &Project, media: Id) -> String {
     p.origins.of(media).map_or_else(|| media.to_string(), |o| format!("{:x}.{}", o.0, o.1))
 }
 /// Photos that look otherwise in `a` than in `b`.
+/// The film has an album: of a timeline that is not read, its text says it (`"album": true`), and it is not read for it.
+fn any_album(p: &Project) -> bool {
+    // (each timeline asked once whether it is read)
+    let parts = p.sequences.parted();
+    parts.read.iter().any(|(_, q)| q.album) || parts.unread_have(&["\"album\": true"])
+}
 fn changed(b: &Project, a: &Project) -> Vec<(Photo, Photo)> {
     let old: HashMap<Id, &GradeGroup> = b.groups.iter().map(|g| (g.id, g)).collect();
     let does = |g: &GradeGroup| (g.pre.clone(), g.post.clone(), g.fx.clone(), g.white);
     let sets: HashSet<Id> = a.groups.iter().filter(|g| old.get(&g.id).is_none_or(|o| does(o) != does(g))).map(|g| g.id).collect();
     let files = !b.media.same(&a.media);
     let (mut out, mut seen) = (vec![], HashSet::new());
-    for s in albums(a) {
+    // (an album that neither has read is the same in both, and is not read for it)
+    let quiet = sets.is_empty() && !files;
+    let ids: Vec<Id> = a.sequences.glances().filter(|g| g.album && !(quiet && a.sequences.same(&g.id, &b.sequences))).map(|g| g.id).collect();
+    for s in ids.iter().filter_map(|i| a.sequences.get(i)).filter(|s| s.album) {
         // (what another size of the album does to its photos is nothing that a person did to them)
         let Some(o) = b.sequences.get(&s.id).filter(|o| o.album && (o.width, o.height) == (s.width, s.height)) else { continue };
         let same = Arc::ptr_eq(o, s);
@@ -414,7 +423,8 @@ impl Past {
                 if me.opened.swap(doc.opened(), Ordering::AcqRel) != doc.opened() {
                     me.since.store(crate::versions::unix_now(), Ordering::Release)
                 }
-                if albums(p).next().is_some() {
+                // (of their text: none is read for it)
+                if any_album(p) {
                     me.ring()
                 }
             }
@@ -450,7 +460,7 @@ impl Past {
     /// Everything that was done until now is written down. (Not for the interface thread.)
     pub fn catch_up(&self) {
         let Some(doc) = self.doc.upgrade() else { return };
-        if doc.gesture_base().is_some() || albums(&doc.snapshot()).next().is_none() {
+        if doc.gesture_base().is_some() || !any_album(&doc.snapshot()) {
             return;
         }
         match self.kept.lock().follow(&doc, self.since.load(Ordering::Acquire)) {

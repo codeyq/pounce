@@ -16,7 +16,7 @@ pub const LABELS: &[&str] = &[
 pub const CHANNELS: &[&str] =
     &["stereo", "left", "right", "mono", "channel_1", "channel_2", "channel_3", "channel_4", "channel_5", "channel_6", "channel_7", "channel_8"];
 /// `StabModel` by index.
-const STABILIZE: &[&str] = &["translation", "similarity", "perspective", "gyro"];
+const STABILIZE: &[&str] = &["translation", "similarity", "perspective", "gyro", "perforations"];
 const RETIME: &[&str] = &["nearest", "blend", "optical_flow", "ml"];
 /// What keyframes do when a clip is trimmed or gets another speed.
 pub const KEYS_GO: &[&str] = &["content", "edges", "stretch"];
@@ -91,7 +91,7 @@ static CLIP: [ParamDef; 39] = [
 ];
 /// What people write about a take (`MediaItem::field`), in the order of a camera report.
 pub const TAKE: [&str; 5] = ["scene", "shot", "take", "camera", "reel"];
-static MEDIA: [ParamDef; 50] = [
+static MEDIA: [ParamDef; 51] = [
     txt("name", "Name", "名称", "general"),
     ch("label", "Label colour", "标签颜色", LABELS, 0, "general"),
     int("rating", "Rating", "评分", 0., RATING, "general"),
@@ -130,6 +130,7 @@ static MEDIA: [ParamDef; 50] = [
     decode::LONG_SIDE,
     decode::PROJECTION,
     decode::FIELD,
+    decode::PROCESSOR,
     decode::SPACE,
     decode::GAMUT,
     decode::EXPOSURE,
@@ -635,7 +636,7 @@ pub fn default_of(p: &Project, t: &Target, d: &ParamDef) -> Value {
     // a clip goes back to its medium, a medium to the project
     if decode::is_raw(d.id) && d.group == "raw" {
         let of = match t {
-            Target::Clip(i) => p.sequences.values().find_map(|s| p.media.get(&s.clip(*i)?.media)).map(|m| m.decode.raw),
+            Target::Clip(i) => p.sequences.having_id(*i).find_map(|s| p.media.get(&s.clip(*i)?.media)).map(|m| m.decode.raw),
             Target::Media(_) => Some(p.raw),
             _ => None,
         };
@@ -643,7 +644,7 @@ pub fn default_of(p: &Project, t: &Target, d: &ParamDef) -> Value {
     }
     // (a generator is what it is: its kind is no change)
     if let (Target::Clip(i), "generator") = (t, d.id) {
-        if let Some(c) = p.sequences.values().find_map(|s| s.clip(*i)) {
+        if let Some(c) = p.sequences.having_id(*i).find_map(|s| s.clip(*i)) {
             return json!(c.generator);
         }
     }
@@ -873,12 +874,19 @@ pub fn set(app: &App, p: &mut Project, sid: Id, t: &Target, d: &'static ParamDef
                     let v = (x[0] as f64 * 1e4).round() / 1e4;
                     match k {
                         "stab_mode" => {
-                            s.model = [StabModel::Translation, StabModel::Similarity, StabModel::Perspective, StabModel::Gyro][(x[0] as usize).min(3)];
+                            let i = (x[0] as usize).min(STABILIZE.len() - 1);
+                            s.model = [StabModel::Translation, StabModel::Similarity, StabModel::Perspective, StabModel::Gyro, StabModel::Perforations][i];
+                            // (recorded turns and holes of film are measurements of their own)
+                            let own = |m: StabModel| matches!(m, StabModel::Gyro | StabModel::Perforations).then_some(m);
                             ensure!(
-                                (s.model == StabModel::Gyro) == (s.measured == StabModel::Gyro),
+                                own(s.model) == own(s.measured),
                                 "clip:{id} was measured {}; stabilize(op=analyze, mode={}) measures it",
-                                if s.measured == StabModel::Gyro { "as its camera recorded it" } else { "in its picture" },
-                                STABILIZE[(x[0] as usize).min(3)]
+                                match s.measured {
+                                    StabModel::Gyro => "as its camera recorded it",
+                                    StabModel::Perforations => "by the holes of its film",
+                                    _ => "in its picture",
+                                },
+                                STABILIZE[i]
                             );
                             ensure!(
                                 s.model != StabModel::Perspective || s.measured == StabModel::Perspective,

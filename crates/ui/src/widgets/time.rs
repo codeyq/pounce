@@ -517,12 +517,15 @@ impl Overview<'_> {
         if wo.clicked {
             out.seek = Some(Seek { frame: v.to_world(r, ui.input.mouse).0.clamp(0.0, len), phase: EditPhase::Once });
         }
+        let mut view = None;
         let mut moved = |ui: &mut Ui, a: f64, b: f64| {
             let span = (b - a).clamp(8.0, len * 1.2);
             let a = a.clamp(-len * 0.1, (len * 1.1 - span).max(0.0));
-            out.view = Some((a, self.width as f64 / span));
+            view = Some((a, self.width as f64 / span));
             ui.relayout();
         };
+        // (Esc in the middle: what was seen before is seen again, wherever that was)
+        let mut before = None;
         // from where the hand took it, with all that it has gone since (G-19)
         let held = |ui: &mut Ui, id: Id, began: bool| {
             let from: &mut (f64, f64) = ui.state(id);
@@ -531,7 +534,9 @@ impl Overview<'_> {
             }
             *from
         };
-        if wo.dragging {
+        if ui.taken_back(&wo) {
+            before = wo.dragging.then(|| held(ui, wid, false))
+        } else if wo.dragging {
             let (a, b) = held(ui, wid, wo.drag_started);
             let d = wo.total.x as f64 / k;
             moved(ui, a + d, b + d);
@@ -545,7 +550,9 @@ impl Overview<'_> {
             if ho.double_clicked {
                 moved(ui, 0.0, len)
             }
-            if ho.dragging {
+            if ui.taken_back(&ho) {
+                before = ho.dragging.then(|| held(ui, hid, false))
+            } else if ho.dragging {
                 let d = ho.total.x as f64 / k;
                 // the hand has the end that is seen: what lies outside of the strip is not eaten first
                 let (a, b) = held(ui, hid, ho.drag_started);
@@ -563,6 +570,7 @@ impl Overview<'_> {
                 n.min_hit = 11.0;
             });
         }
+        out.view = before.map(|(a, b)| (a, self.width as f64 / (b - a))).or(view);
         if !all {
             let hair = ui.draw.hair();
             ui.draw.boxed(win, &crate::render::BoxStyle::new(t.lift(0.06)).border(hair, t.line_strong));

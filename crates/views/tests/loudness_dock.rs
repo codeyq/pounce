@@ -196,7 +196,7 @@ fn a_target_that_cannot_be_stays_in_the_field() {
         let value = |r: &Rig| r.call("project_settings", json!({"op": "get"}))["monitoring"][key].clone();
         for b in bad {
             let (was, rev) = (value(&r), r.sh.s.app.engine.doc.revision());
-            run(&mut r, &format!("dblclick {field}\nkey cmd+a\ntype {b}\nkey enter"));
+            run(&mut r, &format!("click {field}\nkey cmd+a\ntype {b}\nkey enter"));
             r.settle();
             assert_eq!((value(&r), r.sh.s.app.engine.doc.revision()), (was, rev), "{key} {b}");
             // it is open with what was typed, and says what may be
@@ -208,7 +208,7 @@ fn a_target_that_cannot_be_stays_in_the_field() {
             run(&mut r, "key escape");
             r.settle();
         }
-        run(&mut r, &format!("dblclick {field}\nkey cmd+a\ntype {good}\nkey enter"));
+        run(&mut r, &format!("click {field}\nkey cmd+a\ntype {good}\nkey enter"));
         r.settle();
         assert_eq!(value(&r).as_f64(), good.parse::<f64>().ok(), "{key}");
     }

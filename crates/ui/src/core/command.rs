@@ -145,6 +145,12 @@ pub struct Commands {
     barred: Vec<Option<String>>,
     by_key: HashMap<Shortcut, usize>,
     stale: bool,
+    /// Counts the changes of keys.
+    rev: u64,
+    /// Keys that a profile of controls of the person has on the page that is shown (`Ui::set_device_keys`): there they are not the commands'.
+    taken: Vec<Shortcut>,
+    /// Keys that never come to the window (`set_never`): the system keeps them, or the menu bar does what they say first. No command has one.
+    never: Vec<Shortcut>,
 }
 impl Commands {
     /// Add or replace declarations.
@@ -166,6 +172,11 @@ impl Commands {
             }
         }
         self.stale = true;
+        self.rev += 1;
+    }
+    /// Changes with every change of keys: whoever keeps something of the keymap looks again.
+    pub fn revision(&self) -> u64 {
+        self.rev
     }
     pub fn get(&self, id: &str) -> Option<&CmdDef> {
         self.index.get(id).map(|i| &self.defs[*i])
@@ -250,20 +261,40 @@ impl Commands {
     pub fn shortcuts(&self, id: &str) -> &[Shortcut] {
         self.index.get(id).map_or(&[], |i| &self.keys[*i])
     }
+    /// The key that is shown beside the command, where a menu, a tooltip or the menu bar names one: the first that is the command's here.
     pub fn shortcut(&self, id: &str) -> Option<Shortcut> {
-        self.shortcuts(id).first().copied()
+        self.shortcuts(id).iter().copied().find(|s| self.free(*s))
+    }
+    /// The key is the commands' where the window is now: no profile of the person's has it on the page that is shown.
+    pub fn free(&self, s: Shortcut) -> bool {
+        !self.taken.contains(&s)
+    }
+    /// The keys that never come to the window, as the application knows them; `audit` holds the keymap to them (G-14).
+    pub fn set_never(&mut self, keys: Vec<Shortcut>) {
+        self.never = keys
+    }
+    pub fn never(&self) -> &[Shortcut] {
+        &self.never
+    }
+    fn take_keys(&mut self, keys: Vec<Shortcut>) {
+        if self.taken != keys {
+            self.taken = keys;
+            self.rev += 1;
+        }
     }
     /// User keymap: replace the shortcuts of a command.
     pub fn bind(&mut self, id: &str, keys: Vec<Shortcut>) {
         if let Some(i) = self.index.get(id) {
-            self.keys[*i] = keys;
-            self.stale = true;
+            if self.keys[*i] != keys {
+                self.keys[*i] = keys;
+                self.stale = true;
+                self.rev += 1;
+            }
         }
     }
     pub fn bind_default(&mut self, id: &str) {
         if let Some(i) = self.index.get(id) {
-            self.keys[*i] = parse_keys(self.defs[*i].keys);
-            self.stale = true;
+            self.bind(id, parse_keys(self.defs[*i].keys));
         }
     }
     /// Command bound to a key combination.
@@ -313,6 +344,30 @@ pub(crate) struct CmdRun {
     used: Vec<String>,
     /// Runs in the next pass.
     later: Option<&'static str>,
+    /// Keys that profiles of controls have on the page that is shown (`set_device_keys`), those of them that are down, and what they did since the window
+    /// looked (`take_device_keys`).
+    device: Vec<DeviceKey>,
+    device_down: Vec<(Key, Shortcut)>,
+    device_moved: Vec<(Shortcut, bool)>,
+    /// A control is learnt for the person (`set_learn_keys`): the next key that is pressed is a control too.
+    learn: bool,
+    /// Esc ended the learning (`take_learn_end`).
+    learn_ended: bool,
+    /// The window shows something more fleeting than a learning (`set_esc_first`).
+    esc_first: bool,
+}
+/// A key that a profile of controls has on the page that is shown (hw-hid): a key of the keyboard, or of a macro pad that types keys. The Mac gives it to the
+/// window as every key; it goes to the profile and not to the keymap, after what is typed into a field and an open menu or question.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceKey {
+    pub key: Shortcut,
+    /// The person put it there: it comes before the command that the keymap gives the key. Else it is had only where the keymap gives the key none.
+    pub own: bool,
+    /// Held, it comes again at the rate of the system (steps, nudges); else a held key is one press.
+    pub repeat: bool,
+    /// What it does, as the window says it.
+    pub does: String,
+    pub profile: String,
 }
 /// A command that was run, and by whom.
 struct Run {
@@ -452,6 +507,18 @@ impl Ui {
                 self.say(&text);
             }
         }
+        // the pointer by keys belongs to no panel: it begins and ends before any of them looks
+        if self.m.cmd.cur.as_ref().is_some_and(|c| c.0 == super::keypoint::KEY_POINTER) {
+            self.m.cmd.cur = None;
+            self.toggle_key_pointer();
+        }
+        // (nor does a right press where the pointer is: what lies there opens its menu)
+        if self.m.cmd.cur.as_ref().is_some_and(|c| c.0 == super::keypoint::POINTER_MENU) {
+            self.m.cmd.cur = None;
+            if !self.menu_at_pointer() {
+                self.say(crate::i18n::tr("ui.no_pointer").text);
+            }
+        }
         // Release of a held key.
         let up = matches!((self.input.key_up, &self.m.cmd.held), (Some((k, _)), Some(h)) if h.key == k);
         if up || !self.input.window_focused {
@@ -470,6 +537,96 @@ impl Ui {
                 self.relayout = true;
             }
         }
+    }
+    /// The keys that profiles of controls have on the page that is shown, whatever they had before. A key that is down when it goes stays down for its release.
+    pub fn set_device_keys(&mut self, keys: Vec<DeviceKey>) {
+        // (only the person's come before a command: another's is had where no command has the key)
+        self.cmds.take_keys(keys.iter().filter(|d| d.own).map(|d| d.key).collect());
+        self.m.cmd.device = keys
+    }
+    /// While a control is learnt for the person, the next key that is pressed goes to the controls (`take_device_keys`), whatever it does otherwise: a key is
+    /// learnt as every control is. Esc is learnt never: it ends the learning (`take_learn_end`), a momentary state, before it would go one level up (G-26).
+    pub fn set_learn_keys(&mut self, on: bool) {
+        self.m.cmd.learn = on
+    }
+    /// The window shows something more fleeting than a learning (a preview, the keyboard overview): Esc closes that first, as the window does, and the next
+    /// Esc ends the learning (G-26).
+    pub fn set_esc_first(&mut self, on: bool) {
+        self.m.cmd.esc_first = on
+    }
+    /// Esc ended the learning since the last call: nothing is learnt, and the application ends it and says so. That Esc went nowhere else.
+    pub fn take_learn_end(&mut self) -> bool {
+        std::mem::take(&mut self.m.cmd.learn_ended)
+    }
+    pub fn device_keys(&self) -> &[DeviceKey] {
+        &self.m.cmd.device
+    }
+    /// The profile's key that this key is now, if it is one: the person's always, another only where the keymap gives the key no command.
+    pub fn device_key(&mut self, s: Shortcut) -> Option<DeviceKey> {
+        let d = self.m.cmd.device.iter().find(|d| d.key == s)?.clone();
+        (d.own || self.cmds.lookup(s).is_none()).then_some(d)
+    }
+    /// What keys of profiles did since the last call: (key, pressed). A key that was taken is no shortcut.
+    pub fn take_device_keys(&mut self) -> Vec<(Shortcut, bool)> {
+        std::mem::take(&mut self.m.cmd.device_moved)
+    }
+    /// A key of a profile is taken before the keymap: of the person's hand only (what an agent presses is its shortcut, and runs in its name), never while a
+    /// field is typed into, a menu or a question is open, or what is pointed at is asked about.
+    fn device_pass(&mut self, card: bool) {
+        let up = self.input.key_up.map(|k| k.0);
+        let gone: Vec<Shortcut> = {
+            let focused = self.input.window_focused;
+            let d = &mut self.m.cmd.device_down;
+            let all = d.iter().filter(|x| !focused || Some(x.0) == up).map(|x| x.1).collect();
+            d.retain(|x| focused && Some(x.0) != up);
+            all
+        };
+        for s in gone {
+            self.m.cmd.device_moved.push((s, false));
+            self.relayout = true;
+        }
+        let learn = self.m.cmd.learn;
+        if self.m.cmd.device.is_empty() && !learn || card || self.m.doer.by != 0 {
+            return;
+        }
+        let Some(k) = self.input.peek_key() else { return };
+        let s = Shortcut { mods: k.mods, key: k.key };
+        // Esc ends the learning: a momentary state ends before the subject goes up a level (G-26). What comes before in that order keeps its Esc: a field
+        // that is typed into, a question or a menu, a drag, and what the window says is more fleeting (a preview, the keyboard overview)
+        if learn && k.key == Key::Escape && k.mods == Mods::NONE && !k.repeat {
+            let first = self.m.cmd.esc_first || self.m.text_focus || self.m.text_focus_next || self.m.dnd.is_some() || self.m.doer.taking || self.m.layers.iter().any(|l| l.modal);
+            if !first && self.input.take(k.mods, k.key) {
+                (self.m.cmd.learn, self.m.cmd.learn_ended) = (false, true);
+                self.relayout = true;
+                self.out.repaint = true;
+            }
+            return;
+        }
+        let profile = self.device_key(s);
+        let learnt = (learn && k.key != Key::Escape && !k.repeat).then(|| DeviceKey { key: s, own: true, repeat: false, does: String::new(), profile: String::new() });
+        let Some(d) = profile.clone().or(learnt) else { return };
+        // (what the field did not take is nothing then: not the profile's, and not the shortcut that the profile has the key of; what is typed is not learnt)
+        if self.m.text_focus || self.m.text_focus_next {
+            if profile.is_some() {
+                self.input.take(k.mods, k.key);
+            }
+            return;
+        }
+        let modal = self.m.layers.iter().any(|l| l.modal);
+        if modal || !self.shortcut_ok(s) {
+            return;
+        }
+        self.input.take(k.mods, k.key);
+        if k.repeat && !d.repeat {
+            return;
+        }
+        if !k.repeat {
+            self.m.cmd.device_down.retain(|x| x.0 != k.key);
+            self.m.cmd.device_down.push((k.key, s));
+        }
+        self.m.cmd.device_moved.push((s, true));
+        self.relayout = true;
+        self.out.repaint = true;
     }
     /// Dispatch the key nobody consumed.
     pub(crate) fn end_commands(&mut self) {
@@ -492,6 +649,7 @@ impl Ui {
         let drag = self.m.dnd.is_some() || self.m.doer.taking;
         // (what is typed into the card beside what is pointed at is no shortcut)
         let card = self.m.point.card_keys && self.m.doer.by == 0;
+        self.device_pass(card);
         if let Some(k) = self.input.peek_key().filter(|k| !(drag && k.key == Key::Escape) && !card) {
             let s = Shortcut { mods: k.mods, key: k.key };
             let modal = self.m.layers.iter().any(|l| l.modal);
@@ -542,6 +700,7 @@ impl Ui {
         if self.command(crate::widgets::typed::TYPE_AGAIN) {
             self.type_again();
         }
+        self.draw_key_pointer();
         if self.m.cmd.cur.is_some() && !self.m.cmd.taken {
             let c = self.m.cmd.cur.take().unwrap();
             pn_base::logd!("ui", "command '{}' ({:?}) was not handled", c.0, c.1);
@@ -593,9 +752,14 @@ impl Ui {
             ui.node(Id::new("mode-chip"), "mode-chip", r, Role::Badge, name, |_| {});
         });
     }
-    /// Is a plain key being held (Space for panning, ...)?
+    /// Is a plain key being held (Space for panning, ...)? One that went to a profile of controls is held for it, and is no held key of the keymap (K of
+    /// J-K-L, Space that pans).
     pub fn key_down(&self, k: Key) -> bool {
-        self.input.keys_down.contains(&k)
+        // (and the press of this pass that goes to a profile, or to what is learnt, when the profile has not taken it yet: `device_pass`)
+        let theirs = |e: &crate::core::input::KeyEvent| {
+            e.key == k && !e.repeat && (self.m.cmd.learn && k != Key::Escape || self.m.cmd.device.iter().any(|d| d.own && d.key == Shortcut { mods: e.mods, key: e.key }))
+        };
+        self.input.keys_down.contains(&k) && !self.m.cmd.device_down.iter().any(|x| x.0 == k) && !self.input.peek_key().is_some_and(|e| theirs(&e))
     }
     pub fn mods(&self) -> Mods {
         self.input.mods

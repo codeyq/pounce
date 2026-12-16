@@ -75,7 +75,7 @@ fn developed(p: &std::path::Path, raw: Develop) -> Image {
 /// Flat development: nothing that depends on neighbours or on the camera's profile.
 const FLAT: Develop = Develop { noise: Some(0), sharpness: Some(0), ..NONE };
 const NONE: Develop =
-    Develop { space: RawSpace::Intermediate, gamut: pn_model::decode::RawGamut::Auto, exposure: 0, iso: 0, kelvin: 0, tint: 0, clip_highlights: false, noise: None, sharpness: None, lens: None, reduce: 0, demosaic: pn_model::decode::Demosaic::Auto, curve_out: false };
+    Develop { space: RawSpace::Intermediate, gamut: pn_model::decode::RawGamut::Auto, exposure: 0, iso: 0, kelvin: 0, tint: 0, clip_highlights: false, noise: None, sharpness: None, lens: None, reduce: 0, demosaic: pn_model::decode::Demosaic::Auto, curve_out: false, processor: pn_model::decode::RawProcessor::Pounce };
 
 /// A DNG can hold a tone curve for who shows it: its light is the same, up to what its sensor holds above white.
 #[test]

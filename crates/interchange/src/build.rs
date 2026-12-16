@@ -355,7 +355,7 @@ impl Commit<'_> {
             if !timeline {
                 self.notes.dropped("chapters on clips: they are markers", &m.name);
             }
-            m.chapter = m.chapter.take().filter(|_| timeline).map(|c| Chapter { thumb: c.thumb.clamp(-LIMIT, LIMIT), ..c });
+            m.chapter = m.chapter.take().filter(|_| timeline).map(|c| Box::new(Chapter { thumb: c.thumb.clamp(-LIMIT, LIMIT), ..*c }));
         }
     }
     /// The tracks of one kind, and where each that was drafted came to (its first, where it became several).

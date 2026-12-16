@@ -700,8 +700,9 @@ impl<'a> Table<'a> {
             ui.node(id, c.key, h, Role::Header, c.title, |nd| {
                 nd.value(sorted.unwrap_or(""));
             });
-            // Reorder by dragging.
-            if o.dragging && n > 0 {
+            // Reorder by dragging (Esc in the middle: in the order that they had).
+            let back = ui.kept_back(&o, &[&format!("{pk}/order")]);
+            if o.dragging && n > 0 && !back {
                 let m = ui.input.mouse.x;
                 if let Some(to) = (1..vis.len()).find(|k| m >= col_x(*k) && m < col_x(*k) + widths[vis[*k]]).filter(|k| *k != n) {
                     let fits = if to > n {
@@ -731,7 +732,7 @@ impl<'a> Table<'a> {
                 ui.persist.remove(&format!("{pk}/w/{}", c.key));
                 ui.relayout();
             }
-            if go.dragging {
+            if !ui.kept_back(&go, &[&format!("{pk}/w/{}", c.key)]) && go.dragging {
                 let w = (*ui.state::<f32>(gid) + go.total.x).max(c.min);
                 ui.persist.set_f32(&format!("{pk}/w/{}", c.key), w.round());
                 ui.relayout();

@@ -110,7 +110,7 @@ fn project(r: &mut Rng) -> Project {
                 p.queue.push(RenderJob { id: job, name: "job".into(), sequence: s, mark_in: Some(f(3)), ..Default::default() });
             }
             11 => if let Ok(x) = p.clip_mut(s, c) { x.remap = vec![RemapPoint { t: f(0), src: f(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: f(50), src: f(80), interp: Interp::Linear, ..Default::default() }] },
-            12 => if let Ok(x) = p.clip_mut(s, c) { x.stabilization = Some(Stabilize::default()) },
+            12 => if let Ok(x) = p.clip_mut(s, c) { x.stabilization = Some(Box::new(Stabilize::default())) },
             13 => {
                 // a composition of an effect, and one that is a clip; one loads what is there, one publishes
                 let inner = p.sequences.keys().copied().find(|k| *k != s).unwrap_or(0);

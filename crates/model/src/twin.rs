@@ -28,7 +28,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 /// The keys of a file that are twins, or stand where a twin has them: no value in memory has them there.
-pub const TWINS: [(&str, &str); 11] = [
+pub const TWINS: [(&str, &str); 12] = [
     ("clip", "hdrs"),
     ("media", "hdrs"),
     ("media", "hdr"),
@@ -36,6 +36,7 @@ pub const TWINS: [(&str, &str); 11] = [
     ("media", "fisheye"),
     ("media", "fisheye_fov"),
     ("media", "curve_out"),
+    ("media", "processor"),
     ("grade", "hdr"),
     ("window", "pressed"),
     ("window", "flows"),

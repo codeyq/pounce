@@ -177,7 +177,7 @@ fn a_mask_follows_the_stabilised_picture() {
     st.save(&f2).unwrap();
     for i in [3, 12, 21] {
         let mut s = Shot::new(&f);
-        s.s.clip.stabilization = Some(stab.clone());
+        s.s.clip.stabilization = Some(Box::new(stab.clone()));
         let (p, info) = s.at(i);
         assert!(info.warnings.is_empty(), "{:?}", info.warnings);
         // stabilised -> source, backwards

@@ -27,9 +27,11 @@ impl Shown {
 fn above(p: &Project, changed: &HashSet<Id>) -> HashSet<Id> {
     let mut all = changed.clone();
     loop {
+        // (of timelines that are not read, those that show one of them at a glance)
+        let these: Vec<Id> = all.iter().copied().collect();
         let more: Vec<Id> = p
             .sequences
-            .values()
+            .showing(&these)
             .filter(|s| !all.contains(&s.id) && s.tracks().flat_map(|t| &t.clips).any(|c| c.is_nested() && all.contains(&c.sequence)))
             .map(|s| s.id)
             .collect();
@@ -41,27 +43,30 @@ fn above(p: &Project, changed: &HashSet<Id>) -> HashSet<Id> {
 }
 fn less(before: &Project, after: &Project) -> Vec<Shown> {
     let changed: HashSet<Id> =
-        after.sequences.iter().filter(|(id, s)| before.sequences.get(id).is_some_and(|w| !Arc::ptr_eq(w, s))).map(|x| *x.0).collect();
+        after.sequences.changed(&before.sequences).filter(|s| before.sequences.get(&s.id).is_some_and(|w| !Arc::ptr_eq(w, s))).map(|s| s.id).collect();
     if changed.is_empty() || after.sequences.len() < 2 {
         return vec![];
     }
     let reach = above(after, &changed);
-    if reach.len() == changed.len() && !after.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).any(|c| c.is_nested() && changed.contains(&c.sequence)) {
+    let these: Vec<Id> = changed.iter().copied().collect();
+    if reach.len() == changed.len() && !after.sequences.showing(&these).flat_map(|s| s.tracks()).flat_map(|t| &t.clips).any(|c| c.is_nested() && changed.contains(&c.sequence)) {
         return vec![];
     }
     let mut out = vec![];
-    for s in after.sequences.values().filter(|s| reach.contains(&s.id)) {
+    // (those that it reaches only, in their order: what is not read shows none of them)
+    for s in after.sequences.all_keys().filter(|k| reach.contains(k)).filter_map(|k| after.sequences.get(k)) {
         let Some(was) = before.seq(s.id) else { continue };
         for (t, c) in s.tracks().flat_map(|t| t.clips.iter().map(move |c| (t, c))).filter(|(_, c)| c.enabled && c.is_nested() && reach.contains(&c.sequence)) {
-            // what was done to the clip itself is seen where it lies
-            let Some(_) = was.clip(c.id).filter(|o| ***o == **c) else { continue };
+            // (what the edit put there is seen where it lies; one that it made shorter, as a compound of a storyline that ends with what it shows, is
+            // measured as it was and as it is)
+            let Some(o) = was.clip(c.id) else { continue };
             let sound = t.kind == TrackKind::Audio;
             let n = |x: Time| s.rate.to_frame_round(x);
-            let frames = |p: &Project| {
+            let frames = |p: &Project, c: &Clip| {
                 let v = nested::empty(p, c, sound, s.rate);
                 (v.iter().map(|(a, b)| n(*b) - n(*a)).sum::<i64>(), v.first().map(|x| x.0))
             };
-            let ((empty, first), (old, _)) = (frames(after), frames(before));
+            let ((empty, first), (old, _)) = (frames(after, c), frames(before, o));
             let all = n(c.end()) - n(c.start);
             if empty > old && (!sound || empty >= all) {
                 let at = first.map_or(String::new(), |t| tc(s, t));
@@ -74,10 +79,11 @@ fn less(before: &Project, after: &Project) -> Vec<Shown> {
 /// Clips that show a timeline whose frame or rate is another one now: (timeline, its name, clip, what it shows, how that is now).
 fn reshaped(before: &Project, after: &Project) -> Vec<(Id, String, Id, Id, String)> {
     let mut out = vec![];
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(w) = before.seq(*id).filter(|w| (w.width, w.height, w.rate) != (s.width, s.height, s.rate)) else { continue };
         let now = if (w.width, w.height) != (s.width, s.height) { format!("{}x{} instead of {}x{}", s.width, s.height, w.width, w.height) } else { format!("{} frames per second instead of {}", s.rate, w.rate) };
-        for q in after.sequences.values() {
+        // (of timelines that are not read, those that show it at a glance)
+        for q in after.sequences.showing(&[*id]) {
             // what was put there by the same edit is seen where it lies
             let shows = q.tracks().flat_map(|t| &t.clips).filter(|c| c.enabled && c.is_nested() && c.sequence == *id && before.seq(q.id).is_some_and(|b| b.clip(c.id).is_some()));
             out.extend(shows.map(|c| (q.id, q.name.to_string(), c.id, *id, now.clone())))
@@ -96,15 +102,24 @@ pub(crate) fn anyway(a: &Args) -> &'static str {
 }
 /// Multicam clips whose angle is gone with its track: another one is shown. (timeline, clip, the angle that was, the one that is.)
 fn angles(before: &Project, after: &Project) -> Vec<(SequenceRef, ClipRef, u32, u32)> {
-    let removed: HashSet<Id> = (before.sequences.iter())
-        .filter_map(|(id, w)| Some((w, after.sequences.get(id).filter(|s| !Arc::ptr_eq(w, s))?)))
-        .flat_map(|(w, s)| w.tracks().filter(|t| s.track(t.id).is_none()).map(|t| t.id).collect::<Vec<_>>())
-        .collect();
+    let (mut removed, mut of): (HashSet<Id>, Vec<Id>) = Default::default();
+    // (of those that both have: one that went is not read for it)
+    for ((id, w), s) in before.sequences.differ(&after.sequences) {
+        if Arc::ptr_eq(w, s) {
+            continue;
+        }
+        let gone: Vec<Id> = w.tracks().filter(|t| s.track(t.id).is_none()).map(|t| t.id).collect();
+        if !gone.is_empty() {
+            removed.extend(gone);
+            of.push(*id)
+        }
+    }
     if removed.is_empty() {
         return vec![];
     }
     let mut out = vec![];
-    for s in after.sequences.values() {
+    // (of timelines that are not read, those that show one of them at a glance)
+    for s in after.sequences.showing(&of) {
         for (t, c) in s.tracks().flat_map(|t| t.clips.iter().map(move |c| (t, c))).filter(|x| x.1.kind == ClipKind::Multicam) {
             let (Some(was), Some(q)) = (before.seq(s.id).and_then(|w| w.clip(c.id)), before.seq(c.sequence)) else { continue };
             let list = if t.kind == TrackKind::Audio { &q.audio } else { &q.video };

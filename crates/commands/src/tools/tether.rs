@@ -50,7 +50,7 @@ fn back(app: &App, c: &Ctx) -> Result<()> {
     let p = app.project();
     // (the album that it was connected for, else the one that has pictures of this folder; else one is made)
     let of_folder = |s: &Sequence| s.video.iter().flat_map(|t| &t.clips).any(|c| p.media.get(&c.media).is_some_and(|m| std::path::Path::new(&m.path).parent() == Some(&*f.folder)));
-    let album = p.seq(f.album).filter(|s| s.album).or_else(|| p.sequences.values().find(|s| s.album && of_folder(s))).map(|s| format!("timeline:{}", s.id));
+    let album = p.seq(f.album).filter(|s| s.album).or_else(|| p.sequences.albums().find(|s| of_folder(s))).map(|s| format!("timeline:{}", s.id));
     match &album {
         Some(x) => a["album"] = json!(x),
         None => a["new_album"] = json!(f.name),

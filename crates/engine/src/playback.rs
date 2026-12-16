@@ -32,6 +32,8 @@ pub struct ViewerFrame {
     pub seq: Id,
     pub frame: i64,
     pub t: Time,
+    /// Of an album: the photo that it is a picture of (its clip), as the album was when it was drawn. A picture of one photo never stands for another.
+    pub photo: Option<Id>,
     pub complete: bool,
     /// Media that could not be read, is damaged, or is late (the picture is an earlier one then), in this frame.
     pub faults: Vec<crate::frames::FrameFault>,
@@ -64,7 +66,7 @@ impl ViewerFrame {
     /// A picture for tests of what shows it.
     #[cfg(test)]
     pub(crate) fn of(tex: Tex, frame: i64) -> ViewerFrame {
-        ViewerFrame { tex, detail: None, seq: 0, frame, t: Time::ZERO, complete: true, faults: vec![], out_space: "rec709-g24".into(), peak: 100.0, rev: 0, serial: frame as u64, kept: None, state: Arc::new(GOOD.into()), shown: AtomicU64::new(0), epoch: 0 }
+        ViewerFrame { tex, detail: None, seq: 0, frame, t: Time::ZERO, photo: None, complete: true, faults: vec![], out_space: "rec709-g24".into(), peak: 100.0, rev: 0, serial: frame as u64, kept: None, state: Arc::new(GOOD.into()), shown: AtomicU64::new(0), epoch: 0 }
     }
     fn is(&self, s: u8) -> bool {
         self.state.load(Acquire) == s
@@ -73,6 +75,8 @@ impl ViewerFrame {
 #[derive(Clone, Debug)]
 pub struct PlayState {
     pub seq: Id,
+    /// The opening of the film that `seq` is of (`Document::opened`): another film has another timeline of that number.
+    of: u64,
     pub t: Time,
     pub playing: bool,
     pub speed: f64,
@@ -549,7 +553,7 @@ const REST: u64 = 150;
 const READY: i64 = 12;
 impl Playback {
     pub fn new(doc: Arc<Document>, frames: Arc<FrameServer>) -> Arc<Playback> {
-        let st = PlayState { seq: 0, t: Time::ZERO, playing: false, speed: 1.0, review: false, looping: false, mark_in: None, mark_out: None };
+        let st = PlayState { seq: 0, of: 0, t: Time::ZERO, playing: false, speed: 1.0, review: false, looping: false, mark_in: None, mark_out: None };
         let p = Arc::new(Playback {
             doc: doc.clone(),
             program: Ranked::new(None),
@@ -844,7 +848,9 @@ impl Playback {
         if let Some(x) = self.program.lock().as_ref() {
             return x.project.seq(x.seq).cloned();
         }
-        p.seq(if st.seq != 0 { st.seq } else { p.active_sequence }).or_else(|| p.active()).cloned()
+        // (while another film takes the place of this one, until `rest`, and when the window says what it has seen before that)
+        let here = st.seq != 0 && st.of == self.doc.here().0;
+        p.seq(if here { st.seq } else { p.active_sequence }).or_else(|| p.active()).cloned()
     }
     /// What the master clock says: the sound's wraps at the end of a loop, the wall clock (no master) runs on. Asked without the transport held.
     fn master(&self) -> Option<Time> {
@@ -936,9 +942,13 @@ impl Playback {
         self.live.load().playing
     }
     pub fn set_sequence(&self, id: Id) {
+        self.set_sequence_of(self.doc.opened(), id)
+    }
+    /// The same of who has seen the film at that opening (`Document::opened`): it may be another one by now.
+    pub fn set_sequence_of(&self, opened: u64, id: Id) {
         let mut g = self.change();
-        if g.st.seq != id {
-            g.st.seq = id;
+        if (g.st.of, g.st.seq) != (opened, id) {
+            (g.st.of, g.st.seq) = (opened, id);
             let was = std::mem::replace(&mut g.st.playing, false);
             (g.range, g.lap) = (None, None);
             (g.review, g.st.review) = (None, false);
@@ -1573,6 +1583,7 @@ impl Playback {
                 seq: seq.id,
                 frame,
                 t,
+                photo: photos::of_frame(seq, t),
                 complete: whole,
                 faults: vec![],
                 peak,
@@ -1598,7 +1609,10 @@ impl Playback {
         }
         // what is only late has no picture of its own yet: the last one stays
         if set.faults.iter().any(|f| f.late()) {
-            if let Some(v) = self.held(seq.id, view, playing) {
+            // (in an album the one before is another photo, also where the album changed under it: what is there of this one is drawn, and the rest of it when
+            // it is developed)
+            let same = |v: &Arc<ViewerFrame>| v.photo == photos::of_frame(seq, t);
+            if let Some(v) = self.held(seq.id, view, playing).filter(same) {
                 return Some(Made::Held(Arc::new(ViewerFrame {
                     state: v.state.clone(),
                     shown: AtomicU64::new(0),
@@ -1608,6 +1622,7 @@ impl Playback {
                     seq: seq.id,
                     frame,
                     t,
+                    photo: v.photo,
                     complete: false,
                     faults: set.faults.clone(),
                     peak: v.peak,
@@ -1640,6 +1655,7 @@ impl Playback {
             seq: seq.id,
             frame,
             t,
+            photo: photos::of_frame(seq, t),
             complete: info.complete && whole,
             faults: set.faults.clone(),
             peak,

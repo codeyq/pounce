@@ -43,7 +43,7 @@ pub(super) fn write(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         };
         let shown = std::sync::Arc::new(pn_model::edit::at_comp_node(&p, seq.id, clip.id, fx, id, s.id)?);
         let on = shown.seq(seq.id).cloned().context("timeline")?;
-        let o = RenderOpts { exact: true, quality: pn_render::Quality::High, transparent: true, only: Some(clip.id), output: space.clone(), ..RenderOpts::new(seq.width, seq.height) };
+        let o = RenderOpts { exact: true, quality: pn_render::Quality::High, transparent: true, only: Some(clip.id), output: space.clone(), beyond: format == "exr", ..RenderOpts::new(seq.width, seq.height) };
         let mut written = vec![];
         for f in first..=last {
             ensure!(!(c.cancelled)(), "cancelled after {} pictures", written.len());

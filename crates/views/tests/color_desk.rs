@@ -63,7 +63,7 @@ impl Rig {
     }
     /// Types a value into a number field.
     fn typed(&mut self, path: &str, v: f32) {
-        self.run(&format!("dblclick {path}\nkey cmd+a\ntype {v}\nkey enter"));
+        self.run(&format!("click {path}\nkey cmd+a\ntype {v}\nkey enter"));
     }
     /// Lets background work finish: frames, histograms, pictures.
     fn wait(&mut self, secs: f64) {
@@ -1302,17 +1302,17 @@ fn a_typed_number_stays_with_its_node() {
     let mut r = Rig::new();
     let (a, b) = two_nodes(&mut r);
     let exposure = |r: &Rig, n: Id| in_node(r, n).params.value(schemas::node(), "exposure", Time::ZERO)[0];
-    r.run("dblclick inspector/top/exposure/value\nkey cmd+a\ntype 0.5\nclick nodes/graph/node.1");
+    r.run("click inspector/top/exposure/value\nkey cmd+a\ntype 0.5\nclick nodes/graph/node.1");
     assert_eq!((exposure(&r, a), exposure(&r, b)), (0.0, 0.5));
     assert_eq!(r.sh.s.target_node(), Some((CLIPS[0], a)), "then the other one is chosen");
-    r.run("click nodes/graph/node.2\ndblclick inspector/top/exposure/value\nkey cmd+a\ntype 0.7");
+    r.run("click nodes/graph/node.2\nclick inspector/top/exposure/value\nkey cmd+a\ntype 0.7");
     r.sh.s.set_sub(Obj::Node(CLIPS[0], a));
     r.run("key enter");
     assert_eq!((exposure(&r, a), exposure(&r, b)), (0.0, 0.7));
     // any press somewhere else takes it over, Esc does not
-    r.run("click nodes/graph/node.2\ndblclick inspector/top/exposure/value\nkey cmd+a\ntype 0.9\nclick scopes/0/plot");
+    r.run("click nodes/graph/node.2\nclick inspector/top/exposure/value\nkey cmd+a\ntype 0.9\nclick scopes/0/plot");
     assert_eq!(exposure(&r, b), 0.9);
-    r.run("click nodes/graph/node.2\ndblclick inspector/top/exposure/value\nkey cmd+a\ntype 0.2\nkey escape\nclick scopes/0/plot");
+    r.run("click nodes/graph/node.2\nclick inspector/top/exposure/value\nkey cmd+a\ntype 0.2\nkey escape\nclick scopes/0/plot");
     assert_eq!(exposure(&r, b), 0.9);
 }
 /// What the header names is what the desk changes: choosing a node of another shot makes that shot the target.

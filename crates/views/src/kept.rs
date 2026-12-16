@@ -57,6 +57,7 @@ pub const STRINGS: &[Entry] = &[
     ("work.hot", "Waits: the Mac is hot", "等待：设备过热"),
     ("work.battery", "Waits: on battery", "等待：正在使用电池"),
     ("work.low_power", "Waits: Low Power Mode", "等待：低电量模式"),
+    ("work.asleep", "Waits: the Mac sleeps", "等待：Mac 正在睡眠"),
     ("work.pause", "Pause", "暂停"),
     ("work.resume", "Resume", "继续"),
     ("work.sound", "Sound is being conformed", "正在处理声音"),
@@ -374,6 +375,7 @@ pub fn why(w: Why) -> &'static str {
         Why::Hot => "work.hot",
         Why::Battery => "work.battery",
         Why::LowPower => "work.low_power",
+        Why::Asleep => "work.asleep",
     })
     .text
 }

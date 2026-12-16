@@ -65,7 +65,7 @@ impl Rig {
     }
     /// Types a value into a row.
     fn set(&mut self, row: &str, v: &str) {
-        self.run(&format!("dblclick inspector/photo/{row}/value\nkey cmd+a\ntype {v}\nkey enter"))
+        self.run(&format!("click inspector/photo/{row}/value\nkey cmd+a\ntype {v}\nkey enter"))
     }
     fn node(&self, id: &str) -> [f32; 4] {
         let p = self.sh.s.app.engine.doc.snapshot();
@@ -141,8 +141,8 @@ fn a_colour_is_picked_and_changed() {
     assert_eq!(v.len(), 1, "{}", r.h.dump().lines().filter(|l| l.contains("hint")).collect::<Vec<_>>().join("\n"));
     assert!((v[0].2.at[0] - 0.63).abs() < 0.05, "blue: {:?}", v[0].2);
     assert!(r.h.dump().lines().any(|l| l.contains("point.1") && l.contains("selected")), "its chip is lit");
-    r.run("dblclick inspector/photo/point/hue/value\nkey cmd+a\ntype 40\nkey enter");
-    r.run("dblclick inspector/photo/point/range/value\nkey cmd+a\ntype 80\nkey enter");
+    r.run("click inspector/photo/point/hue/value\nkey cmd+a\ntype 40\nkey enter");
+    r.run("click inspector/photo/point/range/value\nkey cmd+a\ntype 80\nkey enter");
     let c = r.points()[0].2;
     assert_eq!((c.hue, c.range), (40.0, 80.0));
     // held: what it means is seen
@@ -238,6 +238,21 @@ fn what_is_set_in_the_tabs_is_kept() {
     let p = r.sh.s.app.engine.doc.snapshot();
     let fx = &p.groups[0].fx;
     assert!(fx.len() == 1 && fx[0].kind == "unsharp_mask" && (pn_commands::tools::photo_effects::value(fx, "sharpening_masking") - 40.0).abs() < 0.1, "{fx:?}");
+}
+/// The Frame tab has the second term of the lens beside Distortion: Edge distortion, of the whole set, as `photo op=edit edge_distortion` sets it; its row says its name.
+#[test]
+fn edge_distortion_is_set_in_the_frame_tab() {
+    let mut r = Rig::new();
+    r.run("click photo.tabs/photo.frame");
+    r.set("edge_distortion", "30");
+    let s = schemas::clip_video();
+    let of = |c: &Clip| (c.video.f(s, schemas::cv::DISTORT_EDGE, Time::ZERO), c.video.f(s, schemas::cv::DISTORT, Time::ZERO));
+    assert_eq!(of(&r.clip(0)), (0.3, 0.0));
+    assert_eq!(of(&r.clip(1)), (0.3, 0.0), "a set has one lens");
+    assert!(r.clip(0).video.get(s, schemas::cv::CROP, Time::ZERO).iter().all(|v| *v > 1.0), "what is left has no empty corner");
+    r.run("click inspector/photo/edge_distortion");
+    let d = r.h.dump();
+    assert!(d.lines().any(|l| l.contains("hint") && l.contains("Edge distortion")), "{}", d.lines().filter(|l| l.contains("hint")).collect::<Vec<_>>().join("\n"));
 }
 /// The line below says what the row is called, never what the program calls it.
 #[test]

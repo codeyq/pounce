@@ -21,7 +21,7 @@ pub mod zip;
 
 pub use anyhow::{Context, Error as AnyError, Result, anyhow, bail, ensure};
 pub use cache::{cache_dir, set_cache_dir};
-pub use output::{Output, Seen, Taken, write_output, write_own};
+pub use output::{Output, Seen, Taken, write_output, write_own, write_own_together};
 pub use time::*;
 
 /// Unique inside a project, 0 = none.

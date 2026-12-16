@@ -70,6 +70,8 @@ pub struct RenderOpts {
     pub peak_nits: Option<f32>,
     /// Without what a finished picture ends with (`ends`): it goes into one that does.
     pub unfinished: bool,
+    /// Of an output that is a camera's log (`Transfer::signal`): codes beyond its ends stay (`ends`). A job that keeps super-white and a file of floating numbers hold them.
+    pub beyond: bool,
     /// Who keeps pictures inside of this one (`parts`); None: nobody is asked.
     pub parts: Option<Arc<dyn crate::parts::Parts>>,
     /// Of a timeline that shows everything around: a flat view of it, to the right, up and how wide, in degrees.
@@ -107,6 +109,7 @@ impl RenderOpts {
             output: None,
             peak_nits: None,
             unfinished: false,
+            beyond: false,
             parts: None,
             look: None,
             eye: 0,
@@ -348,6 +351,21 @@ pub fn looks_at(p: &Project, s: &Sequence, kind: TrackKind, c: &Clip, (from, to)
     }
     out
 }
+/// Frames of its recording on each side of those that a clip shows that drawing it reads as well: the next one for blending, optical flow and film taken out of fields, and those
+/// that noise reduction of its grade compares with, at its most (effects of several moments: `looks_at`).
+pub fn neighbours(p: &Project, c: &Clip) -> i64 {
+    let m = p.media.get(&c.media);
+    let fields = m.and_then(|m| m.info.video.first().map(|v| m.fields(v).is_some() || m.film(v).is_some())).unwrap_or(false);
+    let between = (c.retime != RetimeMode::Nearest || fields) as i64;
+    // (the grade of every target that it has; what is keyframed is at its most at a key)
+    let targets = std::iter::once("").chain(c.trims.iter().map(|t| t.target.as_str()));
+    let graded = targets.filter_map(|x| crate::groups::grade_of(p, c, x)).map(|g| {
+        let mut at = vec![Time::ZERO];
+        pn_model::edit::compound::flat(&g).nodes.iter().for_each(|n| n.params.each_key_time(&mut |t| at.push(t)));
+        at.into_iter().map(|t| crate::grade::temporal_frames(&g, t) as i64).max().unwrap_or(0)
+    });
+    graded.fold(between, i64::max)
+}
 /// An effect as it is at a moment, without keyframes.
 fn still(f: &Effect, t: Time) -> Effect {
     let mut e = f.clone();
@@ -501,7 +519,11 @@ impl Plan {
             working: find_space(&p.color.working).map_or(DAVINCI, |d| d.space),
             drt: Drt::parse(&p.color.drt),
             peak: display_peak(&own, out, o.peak_nits),
-            ends: crate::ends::Ends::of(&p.color, out).filter(|_| depth == 0 && !holds_scene(out) && !o.raw && !o.unfinished && o.key.is_none()).map(|e| e.marked((o.live || o.marks) && p.color.broadcast_show)),
+            ends: match depth == 0 && !o.raw && !o.unfinished && o.key.is_none() {
+                true if holds_scene(out) => crate::ends::Ends::log(out, o.beyond),
+                true => crate::ends::Ends::of(&p.color, out).map(|e| e.marked((o.live || o.marks) && p.color.broadcast_show)),
+                false => None,
+            },
             items: vec![],
             texts: 0,
             needs: vec![],
@@ -776,6 +798,15 @@ impl Plan {
             }
             None => c,
         };
+        // a multicam clip that shows one recording as it is: that recording (`alone`)
+        let alone;
+        let c = match crate::alone::of(&self.project, c, t).filter(|_| self.over.is_none() && hole.is_none() && tr.kind == TrackKind::Video) {
+            Some(x) => {
+                alone = Arc::new(x);
+                &alone
+            }
+            None => c,
+        };
         let s = schemas::clip_video();
         let lt = c.local_time(t);
         // both eyes: what is shifted inwards is nearer; the right one is brought to the left one first
@@ -910,8 +941,9 @@ impl Plan {
                         still,
                         // what was imported counts: where a shorter recording has taken its place it ends too early
                         end: timed.filter(|_| !proxy).map_or(Time::ZERO, |v| m.imported().video.get(c.stream as usize).map_or(v.duration, |o| o.duration.max(v.duration))),
-                        // (a movie of a sensor is developed by the renderer: its decoder is the same one whatever is set)
-                        decode: Decode { eye, ..if proxy { Decode::default() } else if m.is_raw_movie() { Decode { raw: Default::default(), ..m.source() } } else { m.source() } },
+                        // (a movie of a sensor is developed by the renderer: its decoder is the same one whatever is set, unless the system's RAW processor
+                        // develops it)
+                        decode: Decode { eye, ..if proxy { Decode::default() } else if m.is_raw_movie() { Decode { raw: pn_model::Develop { processor: m.decode.raw.processor, ..Default::default() }, ..m.source() } } else { m.source() } },
                         levels: m.range_override,
                         view: Default::default(),
                         scale: if timed.is_some_and(|v| !v.raw && !v.interlaced && m.fields(v).is_none() && m.decode.pulldown == 0 && (v.codec.starts_with("prores") || v.codec == "cineform")) { self.opts.decode.max(1) } else { 1 },
@@ -1092,7 +1124,7 @@ impl Plan {
         for (of, media, offset, data) in list {
             let Some(m) = self.project.media.get(&media).filter(|m| m.info.has_video() && !m.offline).cloned() else { continue };
             let timed = pn_model::mattes::beside(&self.project, c, &m, offset);
-            let kept = ["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "fit", "filter", "distort", "stab_strength", "stab_zoom"];
+            let kept = ["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "fit", "filter", "distort", "distort_edge", "stab_strength", "stab_zoom"];
             let mut video = c.video.clone();
             let gone: Vec<String> = video.iter().map(|p| p.id.to_string()).filter(|i| !kept.contains(&i.as_str()) && !i.starts_with("input_")).collect();
             gone.iter().for_each(|i| video.reset(i));
@@ -1170,7 +1202,7 @@ impl Plan {
         }
         // the part of it that the frame shows, and some pixels around it
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        let mut whole = c.video.f(s, cv::DISTORT, lt) != 0.0;
+        let mut whole = !pn_vision::lens::Model::of_clip(c, lt).is_none();
         for (x, y) in [(0.0, 0.0), (ow as f64, 0.0), (0.0, oh as f64), (ow as f64, oh as f64)] {
             let q = geo.inv.apply([x, y, 1.0]);
             whole |= q[2] < 1e-9;

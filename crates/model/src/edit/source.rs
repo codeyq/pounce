@@ -117,7 +117,7 @@ impl Src {
 /// `Src` for a clip whose track is not at hand.
 fn src_anywhere(p: &Project, c: &Clip) -> Src {
     let (v, a) = (Src::of(p, c, Some(TrackKind::Video)), Src::of(p, c, Some(TrackKind::Audio)));
-    let on_audio = || p.active().into_iter().chain(p.sequences.values()).any(|s| s.audio.iter().any(|t| t.index_of(c.id).is_some()));
+    let on_audio = || p.active().into_iter().chain(p.sequences.having_id(c.id)).any(|s| s.audio.iter().any(|t| t.index_of(c.id).is_some()));
     if v.end != a.end && on_audio() { a } else { v }
 }
 /// Available media before the used range, in timeline time; Time::MAX for stills/generators/titles.

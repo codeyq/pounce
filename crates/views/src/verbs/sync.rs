@@ -68,7 +68,7 @@ struct Pop {
     names: usize,
     bin: bool,
     marker: String,
-    seconds: String,
+    seconds: f64,
     here: Here,
     /// The step that the last choice made.
     serial: Option<u64>,
@@ -106,7 +106,7 @@ impl Pop {
             What::Sound { pictures, sounds } => {
                 let mut a = json!({"op": "attach", "ids": addr(pictures), "sounds": addr(sounds), "mode": (["replace", "append"][self.mode])});
                 if m == "offset" {
-                    a["offsets"] = json!([self.seconds.trim().trim_end_matches('s').trim().parse::<f64>().ok()?]);
+                    a["offsets"] = json!([self.seconds]);
                 }
                 ("media_sync", a)
             }
@@ -210,7 +210,7 @@ impl Pop {
 }
 /// Does it by what is heard, else by timecode, and shows how that went.
 pub fn open(s: &mut Session, ui: &mut Ui, id: &'static str, of: String, what: What) {
-    let mut p = Pop { what, id, of, method: 0, mode: 0, names: 0, bin: false, marker: String::new(), seconds: "0".into(), here: s.app.here(), serial: None, run: None, next: false, got: None, err: None };
+    let mut p = Pop { what, id, of, method: 0, mode: 0, names: 0, bin: false, marker: String::new(), seconds: 0.0, here: s.app.here(), serial: None, run: None, next: false, got: None, err: None };
     p.start(s, ui);
     let m = ui.input.mouse;
     let st = ui.state::<State>(pop_id());
@@ -286,7 +286,15 @@ fn body(s: &mut Session, ui: &mut Ui, p: &mut Pop) {
     }
     if m == "offset" {
         ui.space(6.0);
-        again |= TextField::new(Caption::keyed("seconds", tr("sync.seconds").text)).placeholder(tr("sync.seconds").text).fill().show(ui, &mut p.seconds).ended;
+        let name = tr("sync.seconds").text;
+        let r = ui.alloc_fill(16.0);
+        ui.draw.text_elided(r, name, T11, t.text_2, Align::Left, Elide::End);
+        let r = ui.alloc_fill(22.0);
+        let n = crate::number_field::Number::of("seconds", name, "media_sync", "offsets").soft(-60.0, 60.0).usual(0.0).decimals(3).unit("s");
+        if let Some(x) = n.show(ui, r, Some(p.seconds)) {
+            p.seconds = x.v.unwrap_or(0.0);
+            again |= x.done
+        }
     }
     ui.space(6.0);
     match &p.what {

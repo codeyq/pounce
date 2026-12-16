@@ -227,7 +227,7 @@ pub const SELECTORS: &[&str] = &[
 ];
 /// A clip that is not in this timeline: where it is.
 pub fn no_clip(p: &Project, seq: &Sequence, id: Id) -> AnyError {
-    match p.sequences.values().find(|s| s.id != seq.id && s.clip(id).is_some()) {
+    match p.sequences.having_id(id).find(|s| s.id != seq.id && s.clip(id).is_some()) {
         Some(s) => anyhow!("clip:{id} is in timeline:{} '{}', not in '{}': pass timeline=\"timeline:{}\", or activate it with timeline(op=activate)", s.id, s.name, seq.name, s.id),
         None => anyhow!("no clip:{id} in timeline '{}'. Use timeline_get to list clips.", seq.name),
     }

@@ -4,6 +4,7 @@ use pn_base::{Id as Num, abs_path};
 use pn_commands::tools::photo_out as presets;
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
+use crate::number_field::Number;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -106,13 +107,18 @@ fn take(ui: &mut Ui) -> Settings {
 fn put(ui: &mut Ui, x: Settings) {
     *ui.state::<Settings>(Id::new("photo.out")) = x
 }
-/// Photos that an export can take: the ones that are chosen, or the one that is looked at; and all that the search shows and nobody rejected.
+/// Photos that an export can take: the ones that are chosen, or the one that is looked at; and all that the search shows and nobody rejected. Both
+/// in the order in which they are shown.
 pub(crate) fn meant(ui: &mut Ui, s: &Session, album: Num) -> [Vec<String>; 2] {
     let Some(q) = s.f.p.seq(album) else { return Default::default() };
     let still = |c: &pn_model::Clip| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still());
-    let chosen = crate::photo_grid::meant(s).iter().filter(|c| still(c)).map(|c| format!("clip:{}", c.id)).collect();
     let v = crate::photo_grid::View { folded: Default::default(), ..crate::photo_grid::view(ui).clone() };
-    let all = crate::photo_grid::list(&s.f.p, q, &v).0.into_iter().filter_map(|f| f.clip).filter(|c| c.enabled && still(c)).map(|c| format!("clip:{}", c.id)).collect();
+    let shown = crate::photo_grid::list(&s.f.p, q, &v).0;
+    let at: std::collections::HashMap<Num, usize> = shown.iter().enumerate().filter_map(|(i, f)| Some((f.clip.as_ref()?.id, i))).collect();
+    let mut chosen: Vec<_> = crate::photo_grid::meant(s).into_iter().filter(|c| still(c)).collect();
+    chosen.sort_by_key(|c| at.get(&c.id).copied().unwrap_or(usize::MAX));
+    let chosen = chosen.iter().map(|c| format!("clip:{}", c.id)).collect();
+    let all = shown.into_iter().filter_map(|f| f.clip).filter(|c| c.enabled && still(c)).map(|c| format!("clip:{}", c.id)).collect();
     [chosen, all]
 }
 /// The button of the strip, with the settings behind it.
@@ -294,19 +300,11 @@ pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
     let mut at = now;
     Dropdown::new(Caption::keyed("within", tr("out.size").text), &items).at(r).show(ui, &mut at);
     let mut to = (at != now).then(|| sizes[at].0.parse::<u32>().unwrap_or(0));
-    // (a size of one's own is typed; nothing: as it is)
-    let key = Id::new("photo.out.long");
-    let (mut t, was) = ui.state::<Option<(String, u32)>>(key).clone().filter(|x| x.1 == long).unwrap_or_else(|| (if long == 0 { String::new() } else { long.to_string() }, long));
-    let o = TextField::new(Caption::keyed("within-px", tr("out.s.px").text)).placeholder("px").at(field).show(ui, &mut t);
-    if o.changed {
-        t.retain(|c| c.is_ascii_digit());
-        t.truncate(5)
+    // (a size of one's own is typed; `—`, and put back: as it is)
+    let own_size = Number::new("within-px", tr("out.s.px").text, (LEAST as f64, MOST as f64)).soft(256.0, 8192.0);
+    if let Some(x) = own_size.show(ui, field, (long != 0).then_some(long as f64)) {
+        to = Some(x.v.unwrap_or(0.0) as u32)
     }
-    if o.ended && !o.cancelled {
-        let n = t.parse::<u32>().unwrap_or(0);
-        to = Some(if n == 0 { 0 } else { n.clamp(LEAST, MOST) })
-    }
-    *ui.state::<Option<(String, u32)>>(key) = (!o.ended && !o.cancelled).then_some((t, was));
     match to.filter(|n| *n != long) {
         Some(0) => drop(own.remove("within")),
         Some(n) => drop(own.insert("within".into(), json!({"long": n}))),
@@ -316,15 +314,9 @@ pub(crate) fn rows(ui: &mut Ui, out: &mut Map<String, Value>, preset: &str) {
         let r = line(ui, tr("out.quality").text);
         let now = own.get("quality").and_then(Value::as_f64).unwrap_or(0.92) as f32 * 100.0;
         let usual = values_of(preset).get("quality").and_then(Value::as_f64).map_or(92.0, |q| (q * 100.0).round() as f32);
-        let d = ParamDesc::float("quality", "").range(10.0, 100.0).def(usual).decimals(0);
-        for a in ui.param_at(r, &d, &ParamVal::scalar(now), ParamLook::Inline) {
-            let v = match a {
-                ParamAct::Set { v, .. } => v[0],
-                ParamAct::Exact(v) => v as f32,
-                ParamAct::Reset => usual,
-                _ => continue,
-            };
-            own.insert("quality".into(), json!((v.round() as f64) / 100.0));
+        let quality = Number::new("quality", tr("out.quality").text, (10.0, 100.0)).usual(usual as f64).slider();
+        if let Some(v) = quality.show(ui, r, Some(now as f64)).and_then(|x| x.v) {
+            own.insert("quality".into(), json!(v.round() / 100.0));
         }
     }
     for (key, name, of, d) in [("border", "out.border", &BORDERS[..], "none"), ("border_shape", "out.shape", &SHAPES[..], "")] {

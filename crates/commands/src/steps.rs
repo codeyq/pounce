@@ -1,12 +1,13 @@
 //! The undo history on disk (G-62, 7.6): it outlives the session and a crash. One file per project; every line is a step, stored as what it
 //! changed, so a file of 500 steps is hardly larger than the project. A line with a job (`came`) is none: the job came into the queue by no step
-//! (`Document::queue_in`), and every step that stands before it has it from there on.
+//! (`Document::queue_in`), and every step that stands before it has it from there on. Each line says by what its state is known (`k`): a state that does not
+//! come out as that when it is put together again is none, and nothing that depends on it comes back.
 use crate::*;
 use pn_model::Project;
 use pn_model::doc::Step;
 pub(crate) use pn_model::named::{apply, diff};
 use pn_model::queue::Came;
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -19,23 +20,90 @@ const PATIENCE: Duration = Duration::from_secs(4);
 fn file_of(p: &Project) -> PathBuf {
     crate::versions::home(p).join("steps")
 }
-fn value_of(p: &Project) -> Result<Value> {
-    Ok(serde_json::to_value(p)?)
+/// A project without its timelines, and without its media where they are said already.
+fn value_of_rest(p: &Project, media: bool) -> Result<Value> {
+    let media = if media { p.media.clone() } else { Default::default() };
+    Ok(serde_json::to_value(Project { sequences: Default::default(), media, ..p.clone() })?)
 }
-/// What a state is recognised by. The name is not part of it: saving gives an untitled project its name.
-fn hash_of(v: &Value) -> u64 {
-    let Some(o) = v.as_object() else { return 0 };
-    let mut h = 0;
-    for (k, x) in o.iter().filter(|(k, _)| *k != "name") {
-        h = hash64(x.to_string().as_bytes(), hash64(k.as_bytes(), h));
+/// A state and what it is recognised by, part by part: what another state shares with it is the same there (a film of 10,000 clips in 100 timelines has
+/// hardly anything else after an edit). A timeline that is not read is none for it (`Timelines::said`).
+struct Known {
+    p: ProjectRef,
+    media: u64,
+    timelines: HashMap<Id, u64>,
+    all: u64,
+}
+impl Known {
+    fn of(p: ProjectRef, before: Option<&Known>) -> Result<Known> {
+        let before = before.filter(|b| b.p.uuid == p.uuid);
+        let media = match before.filter(|b| b.p.media.same(&p.media)) {
+            Some(b) => b.media,
+            None => hash64(&serde_json::to_vec(&p.media)?, 0),
+        };
+        let said = |id: &Id| before.filter(|b| b.p.sequences.same(id, &p.sequences)).and_then(|b| b.timelines.get(id).copied()).or_else(|| p.sequences.said(id)).unwrap_or(0);
+        let timelines: HashMap<Id, u64> = p.sequences.all_keys().map(|id| (*id, said(id))).collect();
+        // (the name is not part of it: saving gives an untitled project its name)
+        let rest = value_of_rest(&p, false)?;
+        let mut all = hash64(&media.to_le_bytes(), 0);
+        for (k, x) in rest.as_object().into_iter().flatten().filter(|(k, _)| !matches!(k.as_str(), "name" | "media" | "sequences")) {
+            all = hash64(x.to_string().as_bytes(), hash64(k.as_bytes(), all));
+        }
+        for id in p.sequences.all_keys() {
+            all = hash64(&timelines[id].to_le_bytes(), hash64(&id.to_le_bytes(), all))
+        }
+        Ok(Known { p, media, timelines, all })
     }
-    h
+}
+/// What turns one state into the next (`named::diff` of them as values): only what they do not share is made a value for it.
+fn between(a: &Project, b: &Project) -> Result<Value> {
+    let media = !a.media.same(&b.media);
+    let mut d = match diff(&value_of_rest(a, media)?, &value_of_rest(b, media)?) {
+        Value::Null => json!({"o": {}, "x": []}),
+        d => d,
+    };
+    let value = |p: &Project, id: &Id| -> Result<Value> { Ok(p.sequences.apart(id, |s| serde_json::to_value(s)).context("timeline")??) };
+    let mut o = serde_json::Map::new();
+    for id in b.sequences.all_keys().filter(|id| !a.sequences.same(id, &b.sequences)) {
+        let x = match a.sequences.contains_key(id) {
+            true => diff(&value(a, id)?, &value(b, id)?),
+            false => json!({"r": value(b, id)?}),
+        };
+        if !x.is_null() {
+            o.insert(id.to_string(), x);
+        }
+    }
+    let gone: Vec<String> = a.sequences.all_keys().filter(|id| !b.sequences.contains_key(id)).map(Id::to_string).collect();
+    if !(o.is_empty() && gone.is_empty()) {
+        d["o"]["sequences"] = json!({"o": o, "x": gone})
+    }
+    let nothing = d["o"].as_object().is_some_and(|o| o.is_empty()) && d["x"].as_array().is_some_and(|x| x.is_empty());
+    Ok(if nothing { Value::Null } else { d })
+}
+/// A line with a whole state (`full`): its timelines are written one after the other, those that are not read of what is read apart.
+fn line_of(mut o: Value, p: &Project) -> Result<String> {
+    let hole = new_uuid();
+    o["full"] = value_of_rest(p, true)?;
+    o["full"]["sequences"] = json!(hole);
+    let line = o.to_string();
+    let (head, tail) = line.split_once(&format!("\"{hole}\"")).context("no place for the timelines")?;
+    let mut out = format!("{head}{{");
+    for (i, id) in p.sequences.all_keys().enumerate() {
+        let one = p.sequences.apart(id, |s| serde_json::to_string(s)).context("timeline")??;
+        out += &format!("{}\"{id}\":{one}", if i > 0 { "," } else { "" });
+    }
+    Ok(out + "}" + tail)
 }
 /// The project of a state, as this version has it (also one that an older version kept).
 fn project_of(v: &Value) -> Result<Project> {
     let mut p: Project = serde_json::from_value(v.clone())?;
     p.minor = p.minor.max(pn_model::FORMAT_MINOR);
     Ok(p)
+}
+/// What versions up to 0.18.0 know a state by (`h` of their lines): all of it as values.
+fn known_before(p: &Project) -> Result<u64> {
+    let v = serde_json::to_value(Project { sequences: p.sequences.detached(), ..p.clone() })?;
+    let said = v.as_object().into_iter().flatten().filter(|(k, _)| *k != "name");
+    Ok(said.fold(0, |h, (k, x)| hash64(x.to_string().as_bytes(), hash64(k.as_bytes(), h))))
 }
 /// Steps that a version before this one kept say the same state in other values (another minor version, something said twice): the last of them, where it
 /// is the state `h` as this version says it. So an update leaves what can be undone.
@@ -45,7 +113,7 @@ fn of_before(lines: &[Value], h: u64) -> Option<usize> {
         apply(&mut state, &mut l["d"].clone()).ok()?
     }
     let p = project_of(&state).ok()?;
-    (hash_of(&value_of(&p).ok()?) == h).then(|| lines.len() - 1)
+    (known_before(&p).ok()? == h).then(|| lines.len() - 1)
 }
 // ------------------------------------------------------------------ writing
 fn key(i: &pn_model::HistoryItem) -> (u64, u64) {
@@ -65,13 +133,13 @@ pub struct Steps {
     opened: u64,
     /// Steps in the file, by serial and version: a step whose state was replaced (a drag, a repeated key) is written again.
     serials: Vec<(u64, u64)>,
-    /// The state after the last of them.
-    last: Value,
+    /// The state after the last of them; None: of one that is open beside.
+    last: Option<Known>,
     lines: usize,
     /// How many of the jobs that came by no step are in the file (`Document::came`).
     came: usize,
     /// Of projects that are open beside this one.
-    beside: std::collections::HashMap<u64, Steps>,
+    beside: HashMap<u64, Steps>,
 }
 impl Steps {
     /// Append what is new; start over when the file does not fit the document.
@@ -118,21 +186,23 @@ impl Steps {
         }
         if cut || !new.is_empty() {
             let Some(p) = doc.state(skip + same.saturating_sub(1)) else { return self.rewrite(doc, file) };
-            self.last = value_of(&p)?;
+            self.last = Some(Known::of(p, self.last.as_ref())?);
         }
         for (i, e) in items.iter().enumerate().skip(same) {
             let Some(p) = doc.state(skip + i) else { return self.rewrite(doc, file) };
-            let v = value_of(&p)?;
-            out += &format!("{}\n", json!({"label": e.label, "actor": e.actor, "at": e.at, "h": hash_of(&v), "d": diff(&self.last, &v)}));
-            self.last = v;
+            let Some(last) = self.last.take() else { return self.rewrite(doc, file) };
+            let d = between(&last.p, &p)?;
+            let k = Known::of(p, Some(&last))?;
+            out += &format!("{}\n", json!({"label": e.label, "actor": e.actor, "at": e.at, "k": k.all, "d": d}));
+            self.last = Some(k);
             self.serials.push(key(e));
             self.lines += 1;
         }
         if out.is_empty() {
             return Ok(());
         }
-        let mut f = std::fs::OpenOptions::new().append(true).open(&file)?;
-        f.write_all(out.as_bytes())?;
+        // (what could not be written is in no line: the next one does not go on from it, and all is written anew)
+        pn_base::output::append_own(&file, out.as_bytes()).inspect_err(|_| self.serials.clear())?;
         Ok(())
     }
     /// Another project may have the place: what is written of each is known.
@@ -144,16 +214,16 @@ impl Steps {
         let mut beside = std::mem::take(&mut self.beside);
         let was = std::mem::take(self);
         if !was.file.as_os_str().is_empty() {
-            beside.insert(was.opened, Steps { last: Value::Null, ..was });
+            beside.insert(was.opened, Steps { last: None, ..was });
         }
         let open: Vec<u64> = doc.open_projects().into_iter().map(|p| p.id).collect();
         beside.retain(|k, _| open.contains(k));
         if let Some(mut s) = beside.remove(&now) {
             // (what the last step in the file led to; without it the file is written anew)
             let hist = doc.history();
-            let last = s.serials.last().and_then(|k| hist.iter().position(|i| key(i) == *k)).and_then(|i| doc.state(i)).and_then(|p| value_of(&p).ok());
+            let last = s.serials.last().and_then(|k| hist.iter().position(|i| key(i) == *k)).and_then(|i| doc.state(i)).and_then(|p| Known::of(p, None).ok());
             match last {
-                Some(v) => s.last = v,
+                Some(k) => s.last = Some(k),
                 None => s.serials.clear(),
             }
             *self = s
@@ -170,6 +240,10 @@ impl Steps {
                 break;
             }
         }
+        if r.is_err() {
+            // (what is not in the file is not counted as written)
+            self.serials.clear()
+        }
         r
     }
     fn rewrite_once(&mut self, doc: &pn_model::Document, file: &Path) -> Result<()> {
@@ -178,15 +252,17 @@ impl Steps {
         let mut out = String::new();
         for (i, e) in items.iter().enumerate() {
             let p = doc.state_at(skip + i)?;
-            let v = value_of(&p)?;
-            let mut o = json!({"label": e.label, "actor": e.actor, "at": e.at, "h": hash_of(&v)});
-            if i == 0 {
-                o["full"] = v.clone();
-            } else {
-                o["d"] = diff(&self.last, &v);
-            }
-            out += &format!("{o}\n");
-            self.last = v;
+            let k = Known::of(p, self.last.as_ref())?;
+            let mut o = json!({"label": e.label, "actor": e.actor, "at": e.at, "k": k.all});
+            out += &match &self.last {
+                None => line_of(o, &k.p)?,
+                Some(last) => {
+                    o["d"] = between(&last.p, &k.p)?;
+                    o.to_string()
+                }
+            };
+            out.push('\n');
+            self.last = Some(k);
             self.serials.push(key(e));
             self.lines += 1;
         }
@@ -207,10 +283,14 @@ impl Steps {
         let mut lines: Vec<Value> = vec![];
         // jobs that came by no step, and how many there were when a line was written
         let (mut came, mut had): (Vec<Came>, Vec<usize>) = (vec![], vec![]);
-        let mut count = 0;
+        let (mut count, mut size) = (0, 1);
+        // a line that was being written when the process died ends the file (which is written anew with the next step: nothing is put behind it)
+        let mut whole_file = text.ends_with('\n');
         for l in text.lines() {
-            // a line that was being written when the process died ends the file
-            let Ok(mut v) = serde_json::from_str::<Value>(l) else { break };
+            let Ok(mut v) = serde_json::from_str::<Value>(l) else {
+                whole_file = false;
+                break;
+            };
             count += 1;
             match v["cut"].as_u64() {
                 Some(n) => {
@@ -219,18 +299,29 @@ impl Steps {
                 }
                 None if v.get("came").is_some() => match serde_json::from_value(v["came"].take()) {
                     Ok(c) => came.push(c),
-                    Err(_) => break,
+                    Err(_) => {
+                        whole_file = false;
+                        break;
+                    }
                 },
                 None => {
+                    if lines.is_empty() {
+                        size = l.len().max(1)
+                    }
                     lines.push(v);
                     had.push(came.len())
                 }
             }
         }
-        let here = value_of(&p)?;
-        let h = hash_of(&here);
-        let Some(k) = lines.iter().rposition(|l| l["h"].as_u64() == Some(h)).or_else(|| of_before(&lines, h)) else { return Ok(0) };
-        let size = here.to_string().len().max(1);
+        let here = Known::of(p.clone(), None)?;
+        let of_this = lines.iter().rposition(|l| l["k"].as_u64() == Some(here.all));
+        // (lines of a version before are known by what that one knew them by: the file is written anew with the next step)
+        let before = || -> Option<usize> {
+            let h = lines.iter().any(|l| l["h"].is_u64()).then(|| known_before(&p).ok())??;
+            lines.iter().rposition(|l| l["h"].as_u64() == Some(h)).or_else(|| of_before(&lines, h))
+        };
+        let Some(k) = of_this.or_else(before) else { return Ok(0) };
+        whole_file &= of_this.is_some();
         let from = k.saturating_sub((ROOM / size).clamp(20, KEEP));
         let t0 = std::time::Instant::now();
         let step = |l: &Value, p: Project| Step {
@@ -240,16 +331,33 @@ impl Steps {
             at: l["at"].as_u64().unwrap_or(0),
         };
         let mut state = Value::Null;
+        // timelines that no step touched are those of the film that is open (one of the states is that film): they are not made of values, nor read
+        let still = untouched(&lines, &p);
+        let whole = |state: &Value| -> Result<Project> {
+            let mut q = project_of(state)?;
+            still.iter().for_each(|id| q.sequences.put_as(id, &p.sequences));
+            Ok(q)
+        };
         let (mut past, mut next): (Vec<Step>, Vec<Step>) = (vec![], vec![]);
+        // what the last state was known by that was put together
+        let mut known: Option<Known> = None;
+        let mut all = lines.len();
         for i in 0..lines.len() {
             let mut d = lines[i]["d"].take();
             if i > 0 {
-                with_jobs(&mut state, &came[had[i - 1]..had[i]])?
+                with_jobs(&mut state, &came[had[i - 1]..had[i]], &whole)?
             }
             if i == 0 {
                 state = lines[0]["full"].take();
+                if let Some(s) = state["sequences"].as_object_mut() {
+                    still.iter().for_each(|id| _ = s.shift_remove(&id.to_string()))
+                }
             } else if apply(&mut state, &mut d).is_err() {
-                // damaged: nothing before this can be trusted to lead here
+                // damaged: nothing before this can be trusted to lead here, nothing after it comes of it
+                if i > k {
+                    all = i;
+                    break;
+                }
                 return Ok(0);
             }
             if i < from || i == k {
@@ -258,18 +366,32 @@ impl Steps {
             if t0.elapsed() > PATIENCE {
                 return Ok(0);
             }
-            let mut q = project_of(&state)?;
-            came[had[i]..].iter().for_each(|c| _ = c.put(&mut q));
+            let mut q = whole(&state)?;
             q.path = p.path.clone();
             // what did not change is shared, as it would be without the restart
             let v = if i < k { &mut past } else { &mut next };
-            share(&mut q, &p);
+            share(&mut q, &p, Some(&here));
             if let Some(l) = v.last() {
-                share(&mut q, &l.p);
+                share(&mut q, &l.p, None);
             }
+            // (a line that is whole and says something else than was written, or one that is missing: the film would be one that never was)
+            if let Some(want) = lines[i]["k"].as_u64() {
+                let is = Known::of(Arc::new(q), Some(known.as_ref().unwrap_or(&here)))?;
+                if is.all != want {
+                    if i > k {
+                        all = i;
+                        break;
+                    }
+                    return Ok(0);
+                }
+                q = (*is.p).clone();
+                known = Some(is);
+            }
+            // (jobs that came by no step after it was written)
+            came[had[i]..].iter().for_each(|c| _ = c.put(&mut q));
             v.push(step(&lines[i], q));
         }
-        with_jobs(&mut state, &came[had.last().copied().unwrap_or(0)..])?;
+        whole_file &= all == lines.len();
         let (n, m) = (past.len(), next.len());
         let own = step(&lines[k], Project::default());
         ensure!(doc.adopt(first, past, own, next), "another project was opened");
@@ -282,34 +404,67 @@ impl Steps {
         if let Some(s) = serials.get_mut(from + n).filter(|_| !doc.came().is_empty()) {
             s.1 = 0
         }
-        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: state, lines: count, came: 0, beside: std::mem::take(&mut self.beside) };
-        if adopted < n + 1 + m {
-            let mut f = std::fs::OpenOptions::new().append(true).open(&path)?;
-            f.write_all(format!("{}\n", json!({"cut": k + 1})).as_bytes())?;
-            self.last = here;
+        // (a file that is not all of it as it was written is written anew)
+        let count = if whole_file { count } else { 4 * KEEP };
+        // (what the last line leads to: the last step that was undone, else the state that is open)
+        let last = match adopted < n + 1 + m || m == 0 {
+            true => here,
+            false => Known::of(doc.state(adopted - 1).context("the history changed")?, Some(&here))?,
+        };
+        *self = Steps { file: path.clone(), opened: doc.opened(), serials, last: Some(last), lines: count, came: 0, beside: std::mem::take(&mut self.beside) };
+        if adopted < n + 1 + m && whole_file {
+            pn_base::output::append_own(&path, format!("{}\n", json!({"cut": k + 1})).as_bytes()).inspect_err(|_| self.serials.clear())?;
             self.lines += 1;
         }
         Ok(n)
     }
 }
+/// The timelines of the film that no line changes, adds or takes away, and that its first state has: they are the same in every state. None where a line is of
+/// another form.
+fn untouched(lines: &[Value], p: &Project) -> Vec<Id> {
+    let Some(first) = lines.first().and_then(|l| l["full"]["sequences"].as_object()) else { return vec![] };
+    let mut touched: HashSet<&str> = HashSet::new();
+    for d in lines[1..].iter().map(|l| &l["d"]).filter(|d| !d.is_null()) {
+        let Some(o) = d["o"].as_object() else { return vec![] };
+        let Some(s) = o.get("sequences") else { continue };
+        let (Some(o), Some(x)) = (s["o"].as_object(), s["x"].as_array()) else { return vec![] };
+        touched.extend(o.keys().map(String::as_str).chain(x.iter().filter_map(Value::as_str)));
+    }
+    p.sequences.all_keys().copied().filter(|id| { let id = id.to_string(); first.contains_key(&id) && !touched.contains(&*id) }).collect()
+}
 /// A state with the jobs that came after it.
-fn with_jobs(state: &mut Value, came: &[Came]) -> Result<()> {
+fn with_jobs(state: &mut Value, came: &[Came], whole: &dyn Fn(&Value) -> Result<Project>) -> Result<()> {
     if !came.is_empty() {
-        let mut p = project_of(state)?;
+        let mut p = whole(state)?;
         came.iter().for_each(|c| _ = c.put(&mut p));
-        *state = value_of(&p)?
+        // (a job changes nothing of media and timelines)
+        let mut v = value_of_rest(&p, false)?;
+        (v["media"], v["sequences"]) = (state["media"].take(), state["sequences"].take());
+        *state = v
     }
     Ok(())
 }
-/// Parts of `a` that equal those of `b` become the same objects.
-fn share(a: &mut Project, b: &Project) {
+/// Parts of `a` that equal those of `b` become the same objects. `known`: of `b`, whose timelines are not all read; none is read for it.
+fn share(a: &mut Project, b: &Project, known: Option<&Known>) {
     for (id, m) in &mut a.media {
         if let Some(o) = b.media.get(id).filter(|o| **o == *m) {
             *m = o.clone();
         }
     }
-    for (id, s) in &mut a.sequences {
-        let Some(o) = b.sequences.get(id) else { continue };
+    if a.media.len() == b.media.len() && a.media.values().zip(b.media.values()).all(|(x, y)| Arc::ptr_eq(x, y)) {
+        a.media = b.media.clone()
+    }
+    let ids: Vec<Id> = a.sequences.all_keys().copied().filter(|id| b.sequences.contains_key(id) && !a.sequences.same(id, &b.sequences)).collect();
+    for id in ids {
+        if !b.sequences.is_read(&id) {
+            if known.and_then(|k| k.timelines.get(&id).copied()).is_some_and(|h| a.sequences.said(&id) == Some(h)) {
+                a.sequences.put_as(&id, &b.sequences)
+            }
+            continue;
+        }
+        // (neither is read for it: both are)
+        let (Some(o), true) = (b.sequences.get(&id), a.sequences.is_read(&id)) else { continue };
+        let Some(s) = a.sequences.get_mut(&id) else { continue };
         if **o == **s {
             *s = o.clone();
             continue;
@@ -321,7 +476,7 @@ fn share(a: &mut Project, b: &Project) {
                 *t = x.clone();
                 continue;
             }
-            let by_id: std::collections::HashMap<Id, &ClipRef> = x.clips.iter().map(|c| (c.id, c)).collect();
+            let by_id: HashMap<Id, &ClipRef> = x.clips.iter().map(|c| (c.id, c)).collect();
             for c in &mut Arc::make_mut(t).clips {
                 if let Some(d) = by_id.get(&c.id).filter(|d| ***d == *c) {
                     *c = (*d).clone();
@@ -332,8 +487,23 @@ fn share(a: &mut Project, b: &Project) {
 }
 
 #[cfg(test)]
+#[path = "steps/tests/proof.rs"]
+mod proof;
+#[cfg(test)]
 mod tests {
     use super::*;
+    /// A state as the versions before this one made a value of it, and what they knew it by.
+    fn value_of(p: &Project) -> Result<Value> {
+        Ok(serde_json::to_value(p)?)
+    }
+    fn hash_of(v: &Value) -> u64 {
+        let Some(o) = v.as_object() else { return 0 };
+        let mut h = 0;
+        for (k, x) in o.iter().filter(|(k, _)| *k != "name") {
+            h = hash64(x.to_string().as_bytes(), hash64(k.as_bytes(), h));
+        }
+        h
+    }
     #[test]
     fn differences_round_trip() {
         let pairs = [
@@ -443,6 +613,78 @@ mod tests {
         third.open(&file).unwrap();
         assert_eq!(Steps::default().bring_back(&third).unwrap(), 3);
         let _ = std::fs::remove_file(kept);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// A film of many timelines (`core-scale`): what the window writes of every step, and what it takes back when the film is opened again, reads no timeline
+    /// that nobody used; what comes back is what comes back of the film read whole, step by step.
+    #[test]
+    fn steps_of_a_film_whose_timelines_are_read_later() {
+        let dir = std::env::temp_dir().join(format!("pounce-steps-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Later.pounce");
+        let mut p = Project::for_new();
+        let r = FrameRate::new(25, 1);
+        for n in 0..12 {
+            let clips = (0..6i64).map(|i| { let mut c = Clip { id: p.new_id(), kind: ClipKind::Title, name: format!("t{i}"), start: r.from_frame(50 * i), dur: r.from_frame(50), ..Default::default() }; c.gen_params.set_text("text", "x"); Arc::new(c) }).collect();
+            let t = Arc::new(Track { id: p.new_id(), kind: TrackKind::Video, clips, ..Default::default() });
+            p.active_sequence = p.add_sequence(Sequence { name: format!("Reel {n}"), rate: r, width: 320, height: 180, video: vec![t], ..Default::default() });
+        }
+        pn_model::Document::new(p).save(Some(&file)).unwrap();
+        let app = App::new(Engine::new());
+        app.engine.doc.open(&file).unwrap();
+        let d = &app.engine.doc;
+        let first = d.snapshot();
+        let ids: Vec<Id> = first.sequences.all_keys().copied().collect();
+        let unread = |p: &Project| p.sequences.unread();
+        assert_eq!(unread(&first), 11);
+        let c = |t: &str, a: Value| app.call(&Ctx { actor: "agent:test", ..Ctx::none() }, t, a.clone()).unwrap_or_else(|e| panic!("{t} {a}: {e:#}")).json;
+        let mut s = Steps::default();
+        let tl = |i: usize| format!("timeline:{}", ids[i]);
+        // of the open timeline, then of one that this reads, one that goes, one that is made, a step that is undone and one in its place
+        for (t, a) in [
+            ("marker", json!({"op": "add", "at": "1", "name": "m"})),
+            ("marker", json!({"op": "add", "at": "1", "name": "n"})),
+            ("marker", json!({"op": "add", "at": "2", "name": "there", "timeline": tl(3)})),
+            ("timeline", json!({"op": "delete", "timeline": tl(5)})),
+            ("timeline", json!({"op": "create", "name": "New", "rate": "25"})),
+            ("history", json!({"op": "undo"})),
+            ("marker", json!({"op": "add", "at": "3", "name": "o"})),
+            ("history", json!({"op": "undo"})),
+        ] {
+            c(t, a);
+            s.write(d).unwrap();
+        }
+        assert_eq!(unread(&first), 10, "one was used (3), and one of those that nobody read went (5)");
+        d.save(None).unwrap();
+        s.write(d).unwrap();
+        assert_eq!(unread(&first), 10);
+        let states = |d: &pn_model::Document| -> Vec<ProjectRef> { (0..d.history().len()).map(|i| d.state(i).unwrap()).collect() };
+        let labels = |d: &pn_model::Document| d.history().iter().map(|h| h.label.clone()).collect::<Vec<_>>();
+        // in the next session
+        let next = App::new(Engine::new());
+        next.engine.doc.open(&file).unwrap();
+        let e = &next.engine.doc;
+        let opened = e.snapshot();
+        assert_eq!(unread(&opened), 10);
+        let mut z = Steps::default();
+        assert_eq!(z.bring_back(e).unwrap(), 4);
+        assert_eq!(unread(&opened), 10, "what came back read none");
+        assert_eq!(labels(e), labels(d));
+        let back = states(e);
+        assert!(back.iter().all(|p| unread(p) >= 9), "the steps have what nobody used as the film has it: {:?}", back.iter().map(|p| unread(p)).collect::<Vec<_>>());
+        for (i, (a, b)) in back.iter().zip(states(d)).enumerate() {
+            let mut a = (**a).clone();
+            (a.path, a.name) = (b.path.clone(), b.name.clone());
+            assert_eq!(a, *b, "state {i}");
+        }
+        // and it goes on from there, with one line a step
+        let n = || std::fs::read_to_string(file_of(&e.snapshot())).unwrap().lines().count();
+        z.write(e).unwrap();
+        let was = n();
+        next.call(&Ctx { actor: "person", ..Ctx::none() }, "marker", json!({"op": "add", "at": "4", "name": "p"})).unwrap();
+        z.write(e).unwrap();
+        assert!(n() - was <= 2, "{was} lines, then {}", n());
+        let _ = std::fs::remove_file(file_of(&e.snapshot()));
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]

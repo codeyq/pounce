@@ -74,7 +74,7 @@ pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()
         None => t.clips.iter().any(|c| places(c).next().is_some()),
     };
     let touched = |s: &SequenceRef| !same(s) && s.video.iter().any(|t| changed(s, t));
-    if !p.sequences.values().any(touched) {
+    if !p.sequences.changed(&before.sequences).any(touched) {
         return Ok(());
     }
     // as they were: every place, and the first one of each in a timeline of a size
@@ -177,7 +177,8 @@ fn outside(before: &Project, p: &mut Project) {
             Arc::make_mut(m).grades.iter_mut().for_each(left_out)
         }
     }
-    let t: Vec<Id> = p.sequences.values().filter(|s| s.grade.as_ref().is_some_and(|g| has_shared(g))).map(|s| s.id).collect();
+    // (a timeline that is not read is as this version wrote it: without)
+    let t: Vec<Id> = p.sequences.changed(&before.sequences).filter(|s| s.grade.as_ref().is_some_and(|g| has_shared(g))).map(|s| s.id).collect();
     for id in t {
         if let Ok(s) = p.seq_mut(id) {
             s.grade.iter_mut().for_each(left_out)
@@ -185,7 +186,7 @@ fn outside(before: &Project, p: &mut Project) {
     }
     // (a clip whose grade is its source's: every clip of it has the node already)
     let mut c: Vec<(Id, usize, usize)> = vec![];
-    for s in p.sequences.values() {
+    for s in p.sequences.changed(&before.sequences) {
         let was = before.sequences.get(&s.id).filter(|b| !Arc::ptr_eq(s, b));
         if was.is_none() && before.sequences.contains_key(&s.id) {
             continue;

@@ -2,7 +2,7 @@
 use super::*;
 use crate::tools::color::find_window;
 use pn_vision::frames::{Want, grab};
-use pn_vision::mask::{self, Mask, MaskTrack, Named, SegmentOptions, Subject, asked, chosen, file, named, pick, pieces, segment, subject_at};
+use pn_vision::mask::{self, Mask, MaskTrack, Named, Subject, asked, file, named, pieces, segment, subject_at};
 use pn_vision::object::{BoxSample, BoxTrack};
 use pn_vision::track::{Dof, PlaneSample, PlaneTrack, Status, WindowBase};
 use std::path::PathBuf;
@@ -79,7 +79,8 @@ fn produce(c: &Ctx, todo: &[(Shot, Outline)]) -> Result<()> {
         }
         let (src, media, stream, view) = (&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view());
         // a piece is what a name without a place and of a fixed length says; everything else has to be found
-        let of_group = s.f.media.info.is_still() || o.at.is_none() && o.last - o.first + 1 == mask::PIECE && o.first % mask::PIECE == 0;
+        // (one of a list is had from the list again, of a photo too)
+        let of_group = s.f.media.info.is_still() && !o.listed || mask::is_piece(o);
         part.run(
             |ctl| if of_group { mask::make_piece(src, media, stream, view, o, ctl) } else { mask::make(src, media, stream, view, o, ctl) },
         )
@@ -223,7 +224,11 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     produce(c, &todo)?;
     // nothing in the project changed, but the picture did
     app.engine.playback.invalidate();
-    Ok(json!({"clips": shots.iter().map(|s| cid(s.clip.id)).collect::<Vec<_>>(), "made": made}).into())
+    let mut o = json!({"clips": shots.iter().map(|s| cid(s.clip.id)).collect::<Vec<_>>(), "made": made});
+    if !made.is_empty() {
+        o["note"] = json!("found as this version finds them: where an earlier version had made them they may lie otherwise, look at them")
+    }
+    Ok(o.into())
 }
 /// An outline window in the grade of a group: everything of a kind in each of its clips.
 fn of_group(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, group: Id, node: Id) -> Result<Out> {
@@ -335,24 +340,19 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(t) => vec![(o.clone(), t)],
         None => {
             let part = Part { c, what: "segmenting".into(), from: 0.0, to: 1.0 };
-            let set = SegmentOptions { subject: of.into(), size: o.size, ..Default::default() };
-            let tracks =
-                part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, o.first, o.last, s.f.view(), &set, ctl))?;
-            let v: Vec<(Outline, MaskTrack)> = match (point, one) {
-                (Some(p), _) => {
-                    let masks: Vec<Mask> = tracks.iter().map(|t| t.get(here).unwrap_or_else(|| Mask::empty(t.w, t.h))).collect();
-                    if o.at.is_some_and(|q| pick(&masks, q).is_some()) {
-                        chosen(tracks, &o).map(|t| (o.clone(), t)).into_iter().collect()
-                    } else {
-                        // (what stands out only from what is around it)
-                        let t = part.run(|ctl| mask::pressed_on(&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view(), &o, ctl))?;
-                        vec![(o.clone(), t.with_context(|| format!("nothing was recognised at [{}, {}] in the frame {}", p[0], p[1], tc(&seq, s.shows[at].0)))?)]
-                    }
-                }
-                _ => {
-                    let w: Vec<Option<Outline>> = (0..tracks.len()).map(|k| outline(&tracks, k, &o, here)).collect();
-                    w.into_iter().zip(tracks).filter_map(|(o, t)| Some((o?, t))).collect()
-                }
+            let found = |o: &Outline, tracks: Option<Vec<MaskTrack>>, ctl: &Ctl| mask::find(&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view(), o, tracks, ctl);
+            let v: Vec<(Outline, MaskTrack)> = if one {
+                let t = part.run(|ctl| found(&o, None, ctl))?;
+                let t = match point {
+                    Some(p) => Some(t.with_context(|| format!("nothing was recognised at [{}, {}] in the frame {}", p[0], p[1], tc(&seq, s.shows[at].0)))?),
+                    None => t,
+                };
+                t.map(|t| (o.clone(), t)).into_iter().collect()
+            } else {
+                // (each is the list's own, and its outline says so: made again it is the same)
+                let tracks = part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, o.first, o.last, s.f.view(), &mask::looks_for(&o), ctl))?;
+                let w: Vec<Option<Outline>> = (0..tracks.len()).map(|k| outline(&tracks, k, &o, here)).collect();
+                w.into_iter().zip(tracks).filter_map(|(o, t)| Some((Outline { listed: true, ..o? }, t))).collect()
             };
             s.f.src.unchanged()?;
             for (o, t) in v.iter().filter(|_| !dry) {
@@ -373,7 +373,7 @@ fn finish(app: &App, a: &Args, s: &Shot, node: Option<Id>, of: OutlineOf, found:
         let area = there.iter().map(|m| m.area() as f64).sum::<f64>() / there.len().max(1) as f64;
         out.push(with(
             about(&s.f, t, &at_home(&s.f, o)),
-            json!({"outline": o, "present": round(there.len() as f64 / present.len().max(1) as f64, 3), "area": round(area, 4), "bounds_at": t.get(here).and_then(|m| m.bounds())}),
+            json!({"outline": o, "present": round(there.len() as f64 / present.len().max(1) as f64, 3), "area": round(area, 4), "bounds_at": t.get(here).and_then(|m| m.bounds()), "point": point_of(t, &found, s, at)}),
         ));
     }
     let mut res = json!({"clip": cid(s.clip.id), "subject": of, "at": s.time(at), "masks": out});
@@ -415,6 +415,14 @@ fn finish(app: &App, a: &Args, s: &Shot, node: Option<Id>, of: OutlineOf, found:
     }
     Ok(Out { json: res, images })
 }
+/// The `point` that asks for this one alone at the same moment: a place that only it covers, in the frame of the timeline. None: there is none in it.
+fn point_of(t: &MaskTrack, found: &[(Outline, MaskTrack)], s: &Shot, at: usize) -> Option<[f64; 2]> {
+    let here = s.shows[at].2;
+    let others: Vec<Mask> = found.iter().filter(|x| !std::ptr::eq(&x.1, t)).filter_map(|x| x.1.get(here)).collect();
+    let q = inner(&t.get(here)?, others.iter())?;
+    let p = geom::apply(&geom::inverse(&s.to_source(at)), q.map(|v| v as f64));
+    p.iter().all(|v| (0.0..1.0).contains(v)).then(|| p.map(|v| round(v, 4)))
+}
 /// What is called so: each thing that stands in the frame is looked at by the classifier of the system, and those that it calls so are followed.
 #[allow(clippy::too_many_arguments)]
 fn by_name(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>, text: &str, span: (usize, usize, usize), (lo, hi): (i64, i64)) -> Result<Out> {
@@ -444,9 +452,17 @@ fn by_name(app: &App, c: &Ctx, a: &Args, s: &Shot, node: Option<Id>, text: &str,
             .filter_map(|n| Some(Outline { of: *of, at: Some(inner(&n.mask, all.iter().filter(|x| !std::ptr::eq(*x, *n)).map(|x| &x.mask))?), frame: here, first: lo, last: hi, size, quad: None, ..Default::default() }))
             .collect();
         let part = Part { c, what: "segmenting".into(), from: i as f64 / todo.len() as f64, to: (i + 1) as f64 / todo.len() as f64 };
-        let set = SegmentOptions { subject: *subject, size, ..Default::default() };
-        let tracks = part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, lo, hi, s.f.view(), &set, ctl))?;
-        found.extend(list.into_iter().filter_map(|o| chosen(tracks.clone(), &o).map(|t| (o, t))));
+        let Some(any) = list.first() else { continue };
+        found.extend(part.run(|ctl| {
+            let tracks = segment(&s.f.src, s.f.media.pictured(), s.f.stream, lo, hi, s.f.view(), &mask::looks_for(any), ctl)?;
+            let mut v = vec![];
+            for o in &list {
+                if let Some(t) = mask::find(&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view(), o, Some(tracks.clone()), &Ctl { progress: &|_| {}, ..*ctl })? {
+                    v.push((o.clone(), t))
+                }
+            }
+            Ok(v)
+        })?);
     }
     s.f.src.unchanged()?;
     for (o, t) in found.iter().filter(|_| !dry) {

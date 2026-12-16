@@ -71,6 +71,11 @@ fn made(app: &App, a: &Args, seq: &Sequence, f: &ix::FormatInfo, want: &str, pat
     let list = matches!(f.format, ix::Format::ShotCsv | ix::Format::ClipCsv | ix::Format::Ale | ix::Format::Edl);
     let names = a.str("paths").map_or(list, |p| p == "names");
     let mut p = Project::clone(&app.project());
+    // (a clip that a provider extended is its recording, as it was before)
+    let beyond: Vec<String> = super::generate::as_recordings(&mut p).into_iter().filter(|x| x.0 == seq.id).map(|x| format!("'{}'", x.1)).collect();
+    if !beyond.is_empty() {
+        crate::value::warn(format!("{}: more of it is seen than was recorded; the file names its recording, which has nothing beyond its end", beyond.join(", ")))
+    }
     let home = home_dir().to_string_lossy().into_owned();
     let mut told = !names && pn_model::places::list(&p).keys().any(|(k, s)| k.read() && home.len() > 1 && with_tilde(s).starts_with('~') && s.starts_with('/'));
     if names {

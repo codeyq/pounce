@@ -226,7 +226,8 @@ impl<'a> ColorWheel<'a> {
         let rp = big - 13.0;
         let id = ui.id_of("puck");
         let o = ui.interact(ring, id, Sense::CLICK | Sense::DRAG | Sense::VALUE);
-        c.take(ui, &o);
+        // (the puck is the colour: a double-click puts that back, the master stays)
+        c.take_of(ui, &o, if self.xy { 3 } else { 7 });
         let mut st = *ui.state::<S>(id);
         let m = ui.input.mods;
         let mut cur = self.puck(v);
@@ -368,7 +369,7 @@ impl<'a> ColorWheel<'a> {
         let id = ui.id_of(key);
         let o = ui.interact(r.inset2(0.0, -3.0), id, Sense::CLICK | Sense::DRAG | Sense::VALUE);
         c.part(ui, &o, comp);
-        c.take(ui, &o);
+        c.take_of(ui, &o, 1 << comp);
         let x = v.v[comp];
         let mut out = NumOut { relative: true, ..NumOut::new(x, o) };
         let step = grammar::round_step(per_pt * 400.0);
@@ -454,7 +455,7 @@ impl<'a> ColorWheel<'a> {
                 ..NumCfg::of(&nd, v)
             };
             let n = ui.number(id, cols[i], v.v[*comp], &NumCfg { key: KeyState::None, ..cfg });
-            c.take_number(ui, &n.resp, id);
+            c.take_number(ui, &n, id, *comp);
             let label = format!("{} {name}", d.name);
             let val = nd.fmt().number(n.v);
             ui.node(id, *name, cols[i], Role::Number, &label, |x| {

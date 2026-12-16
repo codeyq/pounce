@@ -130,7 +130,8 @@ impl Worker {
         let s = c.settings();
         let p = c.doc.snapshot();
         let v = c.viewing.lock().clone();
-        let seq = p.seq(v.seq).or_else(|| p.active()).cloned();
+        // (what the viewer shows is read: one of that number that is not is of another film, which was opened since)
+        let seq = p.sequences.read_get(&v.seq).or_else(|| p.active()).cloned();
         let (Some(seq), true) = (seq, s.mode != Mode::Off) else {
             self.idle();
             self.seen = None;

@@ -181,7 +181,13 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
         }
         if let Some(p) = &mut pic {
             stabilisation(g, ui, s, p, own.as_mut(), video);
-            g.plain_group(ui, s, p, "lens", Head::new("clip/lens").closed());
+            // (the second term of the lens below the first)
+            let mut lens = g.rows(p, "lens", &[]);
+            if let (Some(a), Some(b)) = (lens.iter().position(|i| p.def(*i).id == "distort"), lens.iter().position(|i| p.def(*i).id == "distort_edge")) {
+                let e = lens.remove(b);
+                lens.insert(a + usize::from(a < b), e)
+            }
+            g.listed(ui, s, p, &["lens"], lens, Head::new("clip/lens").closed(), |_, _, _, _| {});
             g.plain_group(ui, s, p, "upscale", Head::new("clip/upscale").closed());
             // of pictures that show everything around, of both eyes, with depth: where there are such (`applies`)
             for (group, section) in [("sphere", "clip/sphere"), ("eyes", "clip/eyes"), ("cinematic", "clip/cinematic")] {
@@ -320,7 +326,8 @@ fn stretches(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &Clip) {
 fn source_tc(s: &Session, c: &Clip, t: Time) -> String {
     match s.f.p.media.get(&c.media) {
         Some(m) => {
-            let r = m.info.video.first().map_or(s.rate(), |v| v.rate);
+            // (counted at the rate of its timecode: that of sound is not that of the timeline)
+            let r = m.tc_rate().unwrap_or(s.rate());
             r.timecode(r.to_frame(t) + m.info.start_tc.unwrap_or(0), m.info.drop_frame)
         }
         None => s.rate().timecode(s.rate().to_frame(t), false),
@@ -358,7 +365,7 @@ fn stabilisation(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, own
                 let r = ui.alloc_fill(28.0).inset2(dim::PAD, 3.0);
                 vision::progress(ui, t, r);
             }
-            None => g.buttons(ui, &["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize"]),
+            None => g.buttons(ui, &["clip.stabilize", "clip.stabilizeRecorded", "clip.stabilizeFilm", "clip.unstabilize"]),
         }
     });
 }

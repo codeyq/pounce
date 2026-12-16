@@ -767,7 +767,7 @@ fn act(r: &mut Rig, m: &replay::lesson::Move) -> bool {
             r.settle();
             true
         }
-        // (a number is double-clicked and typed; a switch is clicked)
+        // (a number is clicked and typed, as its card says: a double-click puts it back; a switch is clicked)
         Act::Set(_) | Act::Type(..) => {
             let card = r.re().card.clone().unwrap_or_default();
             let text = match &m.act {
@@ -779,16 +779,14 @@ fn act(r: &mut Rig, m: &replay::lesson::Move) -> bool {
             let Some(aim) = aim else { return false };
             use pn_ui::prelude::Role;
             let own = r.h.tree().nodes.iter().find(|n| matches!(n.role, Role::Number | Role::Switch | Role::Toggle | Role::Field | Role::TextArea) && n.visible.w > 0.0 && aim.contains(pn_base::vec2(n.visible.cx(), n.visible.cy()))).map_or(aim, |n| n.visible);
+            // (a slider is dragged or the number beside it is typed, as its card says)
+            let says = ["replay.how_slider_number", "replay.how_fader_number"].iter().any(|k| card.how == pn_ui::i18n::tr(k).text);
+            let tree = r.h.tree();
+            let beside = tree.nodes.iter().filter(|n| says && aim.contains(n.visible.center())).find_map(|n| replay::plan::number_beside(tree, n)).map(|n| n.visible);
+            let own = beside.unwrap_or(own);
             let (x, y) = (own.cx(), own.cy());
-            let at = pn_base::vec2(x, y);
             let Some(text) = text.filter(|t: &String| t.chars().any(|c| c.is_alphanumeric())) else { return card.numbers.is_empty() && card.how.is_empty() && click(r, x, y) };
-            for clicks in 1..=2 {
-                run(r, &format!("mouse {x} {y}"));
-                r.h.event(Event::MouseDown { pos: at, button: pn_ui::prelude::MouseButton::Left, clicks });
-                r.step();
-                r.h.event(Event::MouseUp { pos: at, button: pn_ui::prelude::MouseButton::Left });
-                r.step();
-            }
+            click(r, x, y);
             (0..2).for_each(|_| r.settle());
             if !r.h.ui.editing_text() {
                 return false;

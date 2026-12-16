@@ -19,6 +19,11 @@ fn ok(app: &App, tool: &str, a: Value) -> Value {
 fn said(o: &Value) -> Vec<String> {
     o["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
 }
+/// What a LUT leaves out of a grade, as it is said. What it says of its own accuracy ("approximated: a LUT of 33 points is up to … ΔE2000"; the export
+/// measures its table on every code, color-lut-export) is no part of the grade left out: a table of 33 points is near enough for the pictures here.
+fn left(w: Vec<String>) -> Vec<String> {
+    w.into_iter().filter(|w| !w.starts_with("approximated: a LUT of ")).collect()
+}
 struct Kit {
     app: Arc<App>,
     dir: PathBuf,
@@ -246,7 +251,7 @@ fn x2_a_lut_is_of_what_grades_the_clip_or_says_it() {
         let o = k.ok("lut", json!({"op": "export", "clip": k.a, "path": path, "size": 33, "overwrite": true}));
         let l = pn_color::Lut::load(&path).unwrap();
         let px: Vec<f32> = source.px.iter().flat_map(|p| l.sample([p[0], p[1], p[2]]).map(|x| x.clamp(0.0, 1.0) * 255.0)).collect();
-        (said(&o), px)
+        (left(said(&o)), px)
     };
     let (w, px) = export();
     let floor = differ(&px, &k.picture(&k.b));

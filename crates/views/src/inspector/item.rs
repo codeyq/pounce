@@ -23,6 +23,9 @@ pub const STRINGS: &[Entry] = &[
     ("item.unread", "Pictures not read", "未读取的画面"),
     ("item.reader", "Read by", "读取方式"),
     ("item.reader_extension", "{name} (media extension)", "{name}（媒体扩展）"),
+    ("item.decoder", "Decoded by", "解码方式"),
+    ("item.processor", "RAW processor", "RAW 处理器"),
+    ("item.processor_none", "None on this Mac", "本机没有"),
     ("item.profile", "Picture profile", "图片配置"),
     ("item.recording", "Recording format", "录制格式"),
     ("item.picture", "Picture", "画面"),
@@ -531,6 +534,20 @@ fn reader(v: &str) -> String {
         None => v.replace("AVFoundation", "macOS"),
     }
 }
+/// The media extension that decodes its pictures; nothing where the system's own decoders or Pounce's do.
+fn decoder(m: &MediaItem) -> String {
+    let v = m.info.video.first();
+    v.and_then(|v| pn_media::decoder_extension(&v.codec, &v.fourcc)).map_or(String::new(), |name| trf("item.reader_extension", &[("name", &name)]))
+}
+/// Of a movie of a sensor that macOS decodes: the RAW processor of macOS for it, which `raw_processor` chooses.
+fn processor(m: &MediaItem) -> String {
+    let Some(v) = m.info.video.first().filter(|v| v.raw && v.codec.starts_with("prores_raw")) else { return String::new() };
+    match pn_media::processor_of_codec(&v.fourcc) {
+        ("extension", name) => trf("item.reader_extension", &[("name", &name)]),
+        ("system", _) => "macOS".into(),
+        _ => tr("item.processor_none").text.to_string(),
+    }
+}
 /// The formats of dynamic HDR metadata by the names of their standards.
 fn dynamic(ids: &str) -> String {
     let name = |id: &str| pn_model::dynamic_hdr::Kind::ALL.iter().find(|k| k.id() == id).map_or(id.to_string(), |k| k.name().to_string());
@@ -628,6 +645,8 @@ pub fn facts(g: &mut Grid, ui: &mut Ui, m: &MediaItem, in_clip: bool) {
             ("name", "item.file", pn_base::file_name(&m.path).to_string()),
             ("container", "item.container", i.container.to_uppercase()),
             ("reader", "item.reader", i.meta.get("reader").map_or(String::new(), |v| reader(v))),
+            ("decoder", "item.decoder", decoder(&m)),
+            ("processor", "item.processor", processor(&m)),
             ("duration", "item.duration", r.timecode(r.to_frame(dur), false)),
             ("timecode", "item.timecode", i.start_tc.map(|f| r.timecode(f, i.drop_frame)).unwrap_or_default()),
             ("reel", "item.reel", i.reel.clone()),
@@ -670,7 +689,7 @@ fn bin(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     if let [Obj::Bin(i)] = objs {
         let n = match s.media.automatic.get(i) {
             Some(n) => *n,
-            None => s.f.p.media.values().filter(|m| m.bin == *i).count() + s.f.p.sequences.values().filter(|q| q.bin == *i).count(),
+            None => s.f.p.media.values().filter(|m| m.bin == *i).count() + s.f.p.sequences.glances().filter(|q| q.bin == *i).count(),
         };
         g.fact(ui, "items", tr("item.items").text, &n.to_string());
         let q = s.f.p.bins.iter().find(|b| b.id == *i).map(|b| b.query.clone()).unwrap_or_default();
@@ -1363,5 +1382,20 @@ mod tests {
     fn who_reads_a_file_is_told_in_words() {
         crate::strings::register();
         assert_eq!((reader("AVFoundation"), reader("Acme Raw (a media extension)")), ("macOS".to_string(), "Acme Raw (media extension)".to_string()));
+    }
+    /// Who decodes and develops a movie of a sensor is said as this Mac has it; of what has no RAW nothing is said.
+    #[test]
+    fn who_decodes_and_develops_a_file_is_told_in_words() {
+        crate::strings::register();
+        let item = |codec: &str, fourcc: &str, raw: bool| MediaItem { info: MediaInfo { video: vec![VideoStream { codec: codec.into(), fourcc: fourcc.into(), raw, ..Default::default() }], ..Default::default() }, ..Default::default() };
+        let raw = item("prores_raw", "aprn", true);
+        let said = match pn_media::processor_of_codec("aprn") {
+            ("extension", name) => format!("{name} (media extension)"),
+            ("system", _) => "macOS".into(),
+            _ => "None on this Mac".into(),
+        };
+        assert_eq!((processor(&raw), processor(&item("prores_422_hq", "apch", false))), (said, String::new()));
+        let d = pn_media::decoder_extension("prores_raw", "aprn").map_or(String::new(), |n| format!("{n} (media extension)"));
+        assert_eq!((decoder(&raw), decoder(&item("h264", "avc1", false))), (d, String::new()));
     }
 }

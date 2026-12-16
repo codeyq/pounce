@@ -146,7 +146,7 @@ fn every_control_of_the_column() {
                 let acts = match role {
                     Role::Slider => format!("drag {path} 24 0 4"),
                     Role::Wheel => format!("drag {path} 12 6 4"),
-                    Role::Number => format!("dblclick {path}\nkey cmd+a\ntype {}\nkey enter", if path.contains("raw_temperature") { "4000" } else if path.contains("log_") { "0.1" } else { "7" }),
+                    Role::Number => format!("click {path}\nkey cmd+a\ntype {}\nkey enter", if path.contains("raw_temperature") { "4000" } else if path.contains("log_") { "0.1" } else { "7" }),
                     Role::Dropdown => format!("click {path}\nkey down\n{}key enter", if path.contains("/profile/") { "" } else { "key down\n" }),
                     Role::Field | Role::TextArea => format!("click {path}\nkey cmd+a\ntype word\nkey tab"),
                     Role::Key => format!("drag {path} 0 {} 4", if path.ends_with("y.1") { 12 } else { -12 }),
@@ -251,7 +251,7 @@ fn a_mask_goes_with_the_same_mask_of_the_others() {
     let m = r.masks(0)[0].id;
     r.choose(3);
     r.run(&format!("click parts/part.{m}\nclick photo.tabs/photo.light"));
-    r.run("dblclick inspector/photo/exposure/value\nkey cmd+a\ntype -1\nkey enter");
+    r.run("click inspector/photo/exposure/value\nkey cmd+a\ntype -1\nkey enter");
     assert_eq!(r.exposures(0), [-1.0; 3]);
     assert_eq!(r.masks(1)[1].params.f(schemas::node(), schemas::np::EXPOSURE, Time::ZERO), 0.0);
     // what differs keeps its difference while it is pulled
@@ -319,7 +319,7 @@ fn what_differs_keeps_its_difference() {
         let v = now(&r);
         assert!(v[0] != low && (0..2).all(|i| (v[i + 1] - v[i] - by).abs() < by * 0.02), "{k}: {v:?}");
         let typed = if k == "raw_temperature" { 6000.0 } else { 5.0 };
-        r.run(&format!("dblclick {row}/value\nkey cmd+a\ntype {typed}\nkey enter"));
+        r.run(&format!("click {row}/value\nkey cmd+a\ntype {typed}\nkey enter"));
         assert!(now(&r).iter().all(|x| (x - typed).abs() < 0.01), "{k}: {:?}", now(&r));
     }
     r.sh.s.app.engine.playback.shutdown();

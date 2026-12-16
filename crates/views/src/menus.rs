@@ -288,7 +288,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .cmds(&["title.add", "subtitle.add"])
         .sub(sub("menu.titles"), list(&["title.attach", "title.attachUpright", "title.attachHidden", "title.detach", "title.watermark", "title.removeWatermark", "title.palette", "title.fonts", "title.spelling", "title.fromTable", "title.fromClips", "title.dataUpdate", "title.dataRelease", "template.publish", "template.save", "template.update", "template.export", "template.import"]))
         .sep()
-        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "beat.pulse", "beat.shake", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
+        .cmds(&["clip.speed", "clip.fitFill", "clip.freeze", "clip.introduce", "clip.reverse", "beat.ramp", "beat.pulse", "beat.shake", "clip.swap", "clip.swapPrevious", "clip.link", "clip.stabilize", "clip.stabilizeRecorded", "clip.stabilizeFilm", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen"])
         .sub(sub("menu.ramps"), list(&all("ramp.")))
         .sub(sub("menu.pan"), list(&all("pan.")))
         .sub(sub("menu.crop"), list(&all("crop.")))
@@ -448,7 +448,7 @@ pub fn bar(recent: &[(String, bool)]) -> Vec<Menu> {
         .sep()
         .cmds(&["view.maximize", "viewer.cinema", "layout.fastCut", "workspace.save", "layout.reset"])
         .sep()
-        .cmds(&["ui.larger", "ui.smaller"]);
+        .cmds(&["ui.larger", "ui.smaller", "pointer.keys", "pointer.menu"]);
     let window = m("menu.window")
         .role(MenuRole::Minimize, sub("menu.minimise"))
         .role(MenuRole::Zoom, sub("menu.zoom"))
@@ -525,7 +525,7 @@ pub fn clip_items(ui: &Ui, s: &Session, id: pn_base::Id) -> Menu {
     let sound = add(list(&["sound.back", "sound.forward", "sound.slipBack", "sound.slipForward", "sound.headBack", "sound.headForward", "sound.tailBack", "sound.tailForward", "sound.frames"]).sep(), &["audio.normalize"]);
     // (a clip that was said from a text is said again; the voice of clips is changed in Voices)
     let sound = add(sound.sep(), &["audio.sayAgain", "audio.changeVoice"]);
-    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
+    let picture = list(&["clip.stabilize", "clip.stabilizeRecorded", "clip.stabilizeFilm", "clip.unstabilize", "clip.splitLayers", "clip.alignEyes", "clip.flipH", "clip.flipV", "clip.privacy", "clip.flight", "clip.reframe", "clip.closeUp", "clip.cutOut", "clip.sticker", "clip.textBehind", "clip.depth", "clip.dolly", "clip.screen", "lens.straighten", "lens.profile", "lens.save", "mask.ellipse", "mask.rectangle", "mask.pen", "fx.add"]);
     let picture = family(family(family(picture, "menu.pan", "pan."), "menu.crop", "crop."), "menu.align", "layer.");
     let together = family(list(&all("pip.")), "menu.collage", "collage.");
     let grade = list(&["grade.fromPrev", "grade.fromPrev2", "grade.auto", "grade.suggested", "grade.match", "grade.chart", "grade.chartShown", "grade.beforeAfter"]);
@@ -588,8 +588,17 @@ pub fn reel_items() -> Menu {
 pub fn marker_items(ui: &Ui) -> Menu {
     Menu::new().sub(format!("{}##label", ui.cmds.label("object.label")), Menu::new().labels()).cmd("object.note").sep().cmds(&["chapter.mark", "chapter.picture"]).sep().cmds(&["annotate.arrow", "annotate.line", "annotate.ellipse", "annotate.rectangle", "annotate.stroke", "annotate.clear"]).sep().cmds(&["marker.next", "marker.prev"])
 }
+#[cfg(debug_assertions)]
+thread_local! { static MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) } }
+/// How many menus of a timeline this thread has made; counted in debug builds only, for tests of cost (it is made while it is open, not in every frame).
+#[cfg(debug_assertions)]
+pub fn timeline_menus() -> u64 {
+    MADE.with(|n| n.get())
+}
 /// Commands of the timeline that is open: on its ruler, its name and wherever else it stands.
 pub fn timeline_items(s: &Session, id: pn_base::Id) -> Menu {
+    #[cfg(debug_assertions)]
+    MADE.with(|n| n.set(n.get() + 1));
     let has = crate::kinds::offered(s, &Obj::Timeline(id));
     if has.is_empty() {
         return Menu::new();
@@ -676,6 +685,12 @@ pub fn object_menu(s: &mut Session, ui: &mut Ui, resp: &Response, o: &Obj, extra
 }
 /// The same where the press is known by other means: `open` in the frame of the press.
 pub fn object_menu_at(s: &mut Session, ui: &mut Ui, id: Id, open: bool, o: &Obj, extra: Menu) {
+    if open {
+        ui.open_context_menu(id);
+    }
+    if !ui.popup_open(id) {
+        return;
+    }
     let (kind, name, addr) = (o.kind(), s.name(o), s.addr(o));
     let fits = |v: &str| match kind {
         Kind::Project => v == "object.edit",
@@ -683,12 +698,6 @@ pub fn object_menu_at(s: &mut Session, ui: &mut Ui, id: Id, open: bool, o: &Obj,
         _ => true,
     };
     let not = format!("{} {}", tr("reason.not_for").text, kind.name());
-    if open {
-        ui.open_context_menu(id);
-    }
-    if !ui.popup_open(id) {
-        return;
-    }
     let m = crate::kinds::menu(ui, s, o, &name, &addr, &|v| if fits(v) { Ok(()) } else { Err(not.clone()) }, extra);
     if let Some(v) = ui.context_menu_at(id, || m) {
         ui.run(&v);

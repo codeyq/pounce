@@ -35,12 +35,13 @@ struct Pending {
     clip: ClipRef,
     /// And the recordings it showed.
     of: u64,
-    /// And every picture of it that was rendered (`made_of`), with so many frames of handles asked for.
-    pictures: Pictures,
+    /// And every picture of it that was rendered (`made_of`), with so many frames of handles asked for; or why it is not put in place (it does not fill the
+    /// frame). Found while it renders: whoever starts it is answered at once.
+    checked: Arc<std::sync::OnceLock<std::result::Result<Pictures, String>>>,
     want: i64,
 }
 /// What pictures of a clip are made of: how many lie before its beginning, and all of them.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Pictures {
     before: i64,
     of: Vec<u64>,
@@ -168,13 +169,13 @@ fn looked(from: i64, to: i64, most: i64) -> Vec<i64> {
     v.dedup();
     v
 }
-/// Whether the clip covers all of the frame, all the time.
-fn fills_the_frame(app: &App, p: &ProjectRef, s: &SequenceRef, range: (i64, i64)) -> Result<bool> {
+/// Whether the clip covers all of the frame, all the time: of `most` of its pictures.
+fn fills_the_frame(engine: &pn_engine::Engine, p: &ProjectRef, s: &SequenceRef, range: (i64, i64), most: i64) -> Result<bool> {
     let (w, h) = pn_engine::Engine::fit_size(s, 160, 160);
     let o = RenderOpts { transparent: true, exact: true, quality: Quality::Normal, ..RenderOpts::new(w, h) };
-    for f in looked(range.0, range.1, 600) {
+    for f in looked(range.0, range.1, most) {
         let plan = pn_render::Plan::build(p, s, s.rate.from_frame(f), &o);
-        let pic = app.engine.picture(&plan)?;
+        let pic = engine.picture(&plan)?;
         pic.whole()?;
         let img = &pic.image;
         // the outermost pixels are mixed with what is beside them
@@ -218,11 +219,8 @@ fn start(app: &App, _c: &Ctx, a: &Args, p: &ProjectRef) -> Result<Out> {
         let (proj, s, range, head) = alone(p, &seq, id, want)?;
         let proj = Arc::new(proj);
         pn_engine::needs::plug_ins(&proj, &s, s.rate.from_frame(range.0), s.rate.from_frame(range.1))?;
-        ensure!(
-            alpha || fills_the_frame(app, &proj, &s, range)?,
-            "clip:{id} ('{}') does not fill the frame: what is below it would be lost. Choose codec=prores4444, which keeps what is transparent, or put it into a compound clip with its background",
-            k.name
-        );
+        // (a look at its ends and middle now; at all of it while it renders)
+        ensure!(alpha || fills_the_frame(&app.engine, &proj, &s, range, 3)?, "{}", unfilled(id, &k.name));
         plans.push((k.clone(), proj, s, range, head));
     }
     let mut jobs = vec![];
@@ -232,13 +230,44 @@ fn start(app: &App, _c: &Ctx, a: &Args, p: &ProjectRef) -> Result<Out> {
         let path = pn_engine::job::free_path(&dir.join(format!("{} {}.mov", if safe.is_empty() { "clip" } else { &safe }, k.id)));
         let set = settings(codec, alpha);
         let handles = (s.rate.to_frame(head), range.1 - range.0 - s.rate.to_frame(head) - s.rate.to_frame(k.dur));
-        let job = app.engine.exporter.add_snapshot_range(proj, s, &path, set, range)?;
+        let job = app.engine.exporter.add_snapshot_range(proj.clone(), s.clone(), &path, set, range)?;
         jobs.push(json!({"clip": cid(k.id), "job": format!("job:{job}"), "path": path, "handles": [handles.0, handles.1]}));
         let of = pn_engine::reached::made_of(p, &k, TrackKind::Video);
-        let pictures = made_of(p, &seq, k.id, want)?;
-        pending().push(Pending { app: app.session, project: p.uuid.clone(), seq: seq.id, job, path, head, alpha, clip: k, of, pictures, want });
+        let checked: Arc<std::sync::OnceLock<std::result::Result<Pictures, String>>> = Default::default();
+        let (engine, was, at, mine, id, name) = (app.engine.clone(), p.clone(), seq.clone(), checked.clone(), k.id, k.name.clone());
+        // what takes long is found beside the render: other calls go on meanwhile
+        let check = move || {
+            let fills = || if alpha { Ok(true) } else { fills_the_frame(&engine, &proj, &s, range, 600) };
+            let r = match (made_of(&was, &at, id, want), fills()) {
+                (Ok(x), Ok(true)) => Ok(x),
+                (Ok(_), Ok(false)) => Err(unfilled(id, &name)),
+                (Err(e), _) | (_, Err(e)) => Err(format!("{e:#}")),
+            };
+            if r.is_err() {
+                engine.exporter.cancel(job);
+            }
+            let _ = mine.set(r);
+        };
+        if let Err(e) = std::thread::Builder::new().name("in place, looked at".into()).spawn(check) {
+            app.engine.exporter.cancel(job);
+            return Err(e.into());
+        }
+        pending().push(Pending { app: app.session, project: p.uuid.clone(), seq: seq.id, job, path, head, alpha, clip: k, of, checked, want });
     }
     Ok(json!({"jobs": jobs, "note": "call render_in_place(op=status) when done to put them in place"}).into())
+}
+/// How long status waits for the look at a clip that is rendered already.
+const LOOKED: std::time::Duration = std::time::Duration::from_secs(20);
+/// What was found of a clip that is rendered: it was looked at meanwhile, as a rule; what is left of that is waited for a while.
+fn found(x: &Pending) -> Option<&std::result::Result<Pictures, String>> {
+    let until = std::time::Instant::now() + LOOKED;
+    while x.checked.get().is_none() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10))
+    }
+    x.checked.get()
+}
+fn unfilled(id: Id, name: &str) -> String {
+    format!("clip:{id} ('{name}') does not fill the frame: what is below it would be lost. Choose codec=prores4444, which keeps what is transparent, or put it into a compound clip with its background")
 }
 /// How a movie of what a timeline shows is read: its pictures are seen as they are.
 fn rendered(p: &Project, seq: &Sequence) -> MediaItem {
@@ -358,13 +387,20 @@ fn status(app: &App, a: &Args, p: &ProjectRef, of: States) -> Result<Out> {
             x.path = s.path.clone().into();
         }
         let mut no = |e: String| failed.push(json!({"clip": cid(x.clip.id), "error": e}));
-        match st {
-            Some(s) if s.live() => {
+        let live = st.as_ref().is_some_and(|s| s.live() || s.state != JobState::Done);
+        match (st, if live { x.checked.get() } else { found(&x) }) {
+            (_, Some(Err(why))) => no(why.clone()),
+            (Some(s), _) if s.live() => {
                 rendering.push(json!({"clip": cid(x.clip.id), "progress": s.progress}));
                 continue;
             }
-            Some(s) if s.state != JobState::Done => no(if s.error.is_empty() { "cancelled".into() } else { s.error }),
-            _ => match fit(app, p, &x) {
+            (Some(s), _) if s.state != JobState::Done => no(if s.error.is_empty() { "cancelled".into() } else { s.error }),
+            // (rendered, and still being looked at)
+            (_, None) => {
+                rendering.push(json!({"clip": cid(x.clip.id), "progress": 1.0, "note": "rendered; what it shows is still being looked at"}));
+                continue;
+            }
+            (_, Some(Ok(pictures))) => match fit(app, p, &x, pictures) {
                 Ok((n, m)) => {
                     ready.push((x, n, m));
                     continue;
@@ -390,13 +426,13 @@ fn status(app: &App, a: &Args, p: &ProjectRef, of: States) -> Result<Out> {
     Ok(with(out, json!({"done": done, "failed": failed, "rendering": rendering})).into())
 }
 /// A movie that was rendered, if it may take the place of its clip.
-fn fit(app: &App, p: &ProjectRef, x: &Pending) -> Result<(ClipRef, MediaItem)> {
+fn fit(app: &App, p: &ProjectRef, x: &Pending, pictures: &Pictures) -> Result<(ClipRef, MediaItem)> {
     let now = p.seq(x.seq).and_then(|s| s.clip(x.clip.id).cloned()).context("the clip is gone")?;
     // where it is and how long does not matter to what was rendered
     ensure!(bare(&Clip { start: x.clip.start, ..(*now).clone() }) == bare(&x.clip), "the clip was changed meanwhile; render it again");
     ensure!(pn_engine::reached::made_of(p, &now, TrackKind::Video) == x.of, "its media was replaced meanwhile; render it again");
     let s = p.seq(x.seq).context("no timeline")?;
-    ensure!(x.pictures.hold(&made_of(p, s, now.id, x.want)?), "what the clip shows was changed meanwhile; render it again");
+    ensure!(pictures.hold(&made_of(p, s, now.id, x.want)?), "what the clip shows was changed meanwhile; render it again");
     let m = pn_engine::import::item(&x.path)?;
     let mut draft = (**p).clone();
     place(&mut draft, x, &now, &m)?;

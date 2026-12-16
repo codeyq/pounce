@@ -34,6 +34,8 @@ pub struct EditOpts<'a> {
     pub secret: bool,
     /// A message (`TextField::sends`): Return sends it and ⇧Return makes a new line; the field keeps the keyboard.
     pub sends: bool,
+    /// A number: a double press selects all of it, not a word (a single press opened it, the second one of a double click comes into it).
+    pub whole: bool,
 }
 impl Default for EditOpts<'_> {
     fn default() -> Self {
@@ -52,6 +54,7 @@ impl Default for EditOpts<'_> {
             vertical: false,
             secret: false,
             sends: false,
+            whole: false,
         }
     }
 }
@@ -136,6 +139,14 @@ impl Ui {
         out.changed |= back == Some(true);
         self.note_editing(id, hit, text, focused, o.secret);
         (resp, out)
+    }
+    /// The field closes as if it had never been opened: nothing is taken over, and it opens anew the next time (a number that a double-click puts
+    /// back, whose first click opened it).
+    pub fn close_field(&mut self, id: Id) {
+        self.remove_state::<Box_>(id);
+        if self.has_focus(id) {
+            self.set_focus(Id::NONE, false)
+        }
     }
     /// What an agent has typed here and not taken over itself is nobody's when its hand has ended (`Ui::hand_ends`), or the field loses the keyboard without it: the text is
     /// what it was before. Whether that is another one; None: it is not so.
@@ -234,6 +245,10 @@ impl Ui {
                             e.select(at, at);
                             b.drag = Some((at, at));
                         }
+                    }
+                    2 if o.whole && !o.multiline => {
+                        e.select_all();
+                        b.drag = None;
                     }
                     2 => {
                         let w = e.word_at(at);

@@ -142,6 +142,7 @@ fn canvas_drawn(ui: &mut Ui, s: &mut Session, r: Rect, addr: &str, p: &mut Param
     let of = s.object_at(addr).map_or(String::new(), |o| s.name(&o));
     let why = p.index(&ids(2)[2]).and_then(|i| p.value(i).reason.map(str::to_string));
     let line = eq_line::Line { id: ui.make_id("line"), r, pts: &pts, b, addr, of: &of, strip, why };
+    // (a band is a point: a double-click opens it, its frequency for typing, GT-2)
     let opts = ItemsOpts { marquee: !line.pressed(ui), movable: true, verbs: true, create: true, ..Default::default() };
     let mut it = Items::begin(ui, "points", r, &mut sub, &range, opts);
     let bg = it.bg;

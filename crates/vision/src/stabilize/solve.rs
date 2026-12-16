@@ -1,10 +1,11 @@
 //! The virtual camera of one shot: how the crop has to move in every frame so that the result looks as if shot from a tripod, a dolly or a fluid head.
-use super::{CORNERS, Method, Settings};
+use super::{CORNERS, Held, Method, Settings};
 use crate::gyro::{self, Gyro};
 use crate::camera::*;
 use crate::geom::*;
 use crate::path::*;
 use pn_base::*;
+use rayon::prelude::*;
 
 /// Corrections smaller than this are not worth a pixel: border kept free of interpolation, picture heights.
 const MARGIN: f64 = 0.0008;
@@ -31,10 +32,11 @@ fn sim_of(m: &Mat3, model: Model) -> Sim {
 fn mat_of(s: Sim) -> Mat3 {
     similarity(s[0], s[1], [s[2], s[3]])
 }
-pub(super) fn solve_shot(path: &CameraPath, gyro: Option<&Gyro>, a: usize, b: usize, s: &Settings, fps: f64) -> Result<Vec<Mat3>> {
+/// The virtual camera of frames `a..b`, and what of it the crop of `s.max_zoom` did not hold.
+pub(super) fn solve_shot(path: &CameraPath, gyro: Option<&Gyro>, a: usize, b: usize, s: &Settings, fps: f64) -> Result<(Vec<Mat3>, Held)> {
     let n = b - a;
     if n < 3 {
-        return Ok(vec![Mat3::ID; n]);
+        return Ok((vec![Mat3::ID; n], Held::default()));
     }
     // motion[i] belongs to frame a + i; the first one comes from another shot
     let motion: Vec<Sim> = (0..n).map(|i| if i == 0 { [1.0, 0.0, 0.0, 0.0] } else { sim_of(&path.motion[a + i].m, s.model) }).collect();
@@ -43,22 +45,22 @@ pub(super) fn solve_shot(path: &CameraPath, gyro: Option<&Gyro>, a: usize, b: us
         (true, None) => locked(&motion, path.aspect, s),
         (true, Some(g)) => held(g, a, b, path.aspect, s),
     };
-    let sims = match (fixed, s.method) {
-        (Some(f), _) => f,
+    let (sims, held) = match (fixed, s.method) {
+        (Some(f), _) => (f, Held::default()),
         (None, Method::Cinematic) => {
-            cinematic(&motion, path.aspect, s, if s.lock { Smoothness::LOCKED } else { Smoothness::CINEMATIC }, fps)?
+            (cinematic(&motion, path.aspect, s, if s.lock { Smoothness::LOCKED } else { Smoothness::CINEMATIC }, fps)?, Held::default())
         }
-        (None, Method::Gaussian { .. }) if s.lock => cinematic(&motion, path.aspect, s, Smoothness::LOCKED, fps)?,
+        (None, Method::Gaussian { .. }) if s.lock => (cinematic(&motion, path.aspect, s, Smoothness::LOCKED, fps)?, Held::default()),
         (None, Method::Gaussian { seconds }) => gaussian_path(&motion, path.aspect, s, seconds * fps),
     };
     if let Some(g) = gyro {
-        return Ok(sims.iter().enumerate().map(|(i, c)| turned(g, a + i, c)).collect());
+        return Ok((sims.iter().enumerate().map(|(i, c)| turned(g, a + i, c)).collect(), held));
     }
     let mut pull: Vec<Mat3> = sims.into_iter().map(mat_of).collect();
     if s.model == Model::Perspective {
         remove_wobble(path, a, &mut pull, fps);
     }
-    Ok(pull)
+    Ok((pull, held))
 }
 /// A shift and a roll of the crop as the turn of a camera that does the same to the middle of its picture.
 fn turned(g: &Gyro, i: usize, c: &Sim) -> Mat3 {
@@ -154,9 +156,9 @@ fn levels(motion: &[Sim], aspect: f64, s: &Settings, fps: f64) -> Result<Vec<f64
     let (lo, hi): (Vec<f64>, Vec<f64>) = roll.iter().map(|r| (r - 4.0, r + 4.0)).unzip();
     let slow = corridor(&lo, &hi, &roll, 1.0, bends, 1e-4)?;
     let off: Vec<f64> = roll.iter().zip(&slow).map(|(r, s)| r - s).collect();
-    let free: Vec<f64> = off.iter().map(|a| (room(&[1.0, *a, 0.0, 0.0], aspect, s.max_zoom) * 0.9).clamp(0.0, 1.0)).collect();
-    let part = lower_envelope(&free, (fps * 0.5).ceil().max(2.0) as usize);
-    Ok(off.iter().zip(part).map(|(a, k)| (a * k).clamp(-0.28, 0.28)).collect())
+    // one share for the whole shot: one that changed from frame to frame would roll the picture by itself, slower than shake
+    let k = off.iter().map(|a| (room(&[1.0, *a, 0.0, 0.0], aspect, s.max_zoom) * 0.9).clamp(0.0, 1.0)).fold(1.0, f64::min);
+    Ok(off.iter().map(|a| (a * k).clamp(-0.28, 0.28)).collect())
 }
 /// L1-optimal virtual camera (Grundmann et al. 2011) on similarities: the crop of frame t moves by B_t in the picture of frame t, and the differences
 /// of the resulting camera path are minimized while every corner of the crop stays inside the picture.
@@ -254,11 +256,14 @@ fn cinematic(motion: &[Sim], aspect: f64, s: &Settings, w: Smoothness, fps: f64)
     let x = solve(p, start)?;
     Ok(x.chunks(nv).map(|c| if nv == 2 { [1.0, 0.0, c[0], c[1]] } else { [c[0], c[1], c[2], c[3]] }).collect())
 }
-/// Each frame moves to where the local trend of its neighbours says it should be, as far as the crop allows.
-fn gaussian_path(motion: &[Sim], aspect: f64, s: &Settings, sigma: f64) -> Vec<Sim> {
+/// Each frame moves to where the local trend of its neighbours says it should be, as far as the crop allows. Where it does not allow all of it, the shift
+/// follows the camera more there, smoothly; scale and roll are never cut back frame by frame (a share of them that changed from frame to frame would zoom
+/// and roll the picture by itself, slower than shake: it breathes), but by one share for the whole shot where they alone do not fit.
+fn gaussian_path(motion: &[Sim], aspect: f64, s: &Settings, sigma: f64) -> (Vec<Sim>, Held) {
     let n = motion.len();
     let mats: Vec<Mat3> = motion.iter().map(|m| mat_of(*m)).collect();
     let full: Vec<Sim> = (0..n)
+        .into_par_iter()
         .map(|t| {
             let p = trend(&mats, t, sigma, |m| {
                 let p = Pose::from_matrix(m, [0.0; 2]).unwrap_or_default();
@@ -268,9 +273,26 @@ fn gaussian_path(motion: &[Sim], aspect: f64, s: &Settings, sigma: f64) -> Vec<S
             sim_of(&inverse(&push), s.model)
         })
         .collect();
-    let free: Vec<f64> = full.iter().map(|b| room(b, aspect, s.max_zoom).clamp(0.0, 1.0)).collect();
+    let turns = full.iter().map(|b| room(&[b[0], b[1], 0.0, 0.0], aspect, s.max_zoom).clamp(0.0, 1.0)).fold(1.0, f64::min);
+    let turned: Vec<Sim> = full.iter().map(|b| [1.0 + (b[0] - 1.0) * turns, b[1] * turns, b[2], b[3]]).collect();
+    let shifted = |b: &Sim, k: f64| [b[0], b[1], b[2] * k, b[3] * k];
+    let free: Vec<f64> = turned
+        .par_iter()
+        .map(|b| {
+            if room(b, aspect, s.max_zoom) >= 1.0 {
+                return 1.0;
+            }
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..12 {
+                let m = (lo + hi) * 0.5;
+                if room(&shifted(b, m), aspect, s.max_zoom) >= 1.0 { lo = m } else { hi = m }
+            }
+            lo
+        })
+        .collect();
     let k = lower_envelope(&free, (sigma * 0.5).ceil().clamp(3.0, 60.0) as usize);
-    (0..n).map(|t| std::array::from_fn(|c| [1.0, 0.0, 0.0, 0.0][c] + (full[t][c] - [1.0, 0.0, 0.0, 0.0][c]) * k[t])).collect()
+    let shifts = k.iter().cloned().fold(1.0, f64::min);
+    (turned.iter().zip(&k).map(|(b, k)| shifted(b, *k)).collect(), Held { shifts, turns })
 }
 /// Value at k = 0 of the weighted line through `f(motion from frame t to frame t + k)`: an even move is left alone, also at the ends of a shot.
 fn trend<const N: usize>(motion: &[Mat3], t: usize, sigma: f64, f: impl Fn(&Mat3) -> [f64; N]) -> [f64; N] {

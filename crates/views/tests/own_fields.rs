@@ -553,7 +553,8 @@ fn type_again_for_what_is_gone_says_so() {
         let mut r = Rig::new(Page::Edit);
         r.press_clip(11, 1);
         let f = r.one("value", |n| n.addr == "clip:11.rotation" && n.role == Role::Number);
-        r.press(f.rect.center(), 2);
+        // (a click types a number, G-43)
+        r.press(f.rect.center(), 1);
         r.run("key cmd+a\ntype 99999999\nkey enter");
         r.press_clip(21, 1);
         assert!(r.h.ui.cmds.reason("field.again").is_none(), "{}", r.h.dump());

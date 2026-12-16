@@ -133,7 +133,7 @@ pub(super) fn take(app: &App, c: &Ctx, a: &Args, f: &Path) -> Result<Out> {
                 for s in &x.within {
                     within = bin(p, s, within)
                 }
-                let there = p.sequences.values().find(|q| q.album && q.bin == within && q.name == x.name).map(|q| q.id);
+                let there = p.sequences.glances().find(|q| q.album && q.bin == within && q.name == x.name).map(|q| q.id);
                 let has: HashSet<Id> = there.and_then(|s| p.seq(s)).iter().flat_map(|s| s.video.iter().flat_map(|t| &t.clips)).map(|c| c.media).collect();
                 let mut once = HashSet::new();
                 // (copies follow their photo where only that one is named)

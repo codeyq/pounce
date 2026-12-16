@@ -808,13 +808,17 @@ fn the_corners_of_a_titles_box_are_pulled() {
         }
         // (of a small box the arcs lie under its corners: there it has the diamond)
         assert!(pulls >= if size > 100.0 { 8 } else { 2 }, "{size} {lines} {turn}: {pulls}");
-        // a double click types the number that the Inspector has
+        // a double click puts the radius back, as R does, in one step (its number is typed in the Inspector)
+        let (s, steps) = (schemas::title(), r.steps());
+        let i = s.find("box_radius").unwrap();
         r.run("dblclick viewer/title/radius");
         for _ in 0..4 {
             r.step();
         }
-        assert!(r.h.dump().contains(".box_radius"), "{}", r.h.dump());
-        r.run("key escape");
+        assert!(!r.h.ui.editing_text() && !r.h.dump().contains("popup"), "{}", r.h.dump());
+        assert_eq!(r.clip(id).gen_params.get(s, i, Time::ZERO)[0], s.defs[i].def[0], "{size} {lines} {turn}");
+        assert_eq!(r.steps(), steps + 1);
+        r.undo();
         // without a box there is no corner to pull
         r.run("key escape");
         r.call("param_set", json!({"target": format!("title:{id}"), "values": {"box": false}}));

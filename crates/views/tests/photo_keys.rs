@@ -122,7 +122,7 @@ impl Rig {
 }
 /// What has a key and changes something of what is looked at in this test, as it should: photos are gone to, starred, rejected, taken out, doubled; pages and projects change; ways to look.
 const MAY: &[&str] = &[
-    "selection.", "step.", "go.", "number.", "page.", "project.", "edit.", "viewer.", "view.", "app.", "agent.", "panel.", "param.", "window.", "find.open", "menu.subject", "ui.", "layout.reset", "media.", "job.", "version.", "grade.fromPrev", "photo.", "object.enable", "object.remove", "object.removeClose",
+    "selection.", "step.", "go.", "number.", "page.", "project.", "edit.", "viewer.", "view.", "app.", "agent.", "panel.", "param.", "window.", "find.open", "menu.subject", "pointer.menu", "ui.", "layout.reset", "media.", "job.", "version.", "grade.fromPrev", "photo.", "object.enable", "object.remove", "object.removeClose",
     "object.cut", "object.copy", "object.paste", "object.pasteOnto", "object.duplicate", "object.edit", "object.open", "object.reset", "object.why", "object.address", "pick.color", "favourite.", "memory.",
 ];
 /// A microphone is not opened by a test, whatever else is wrong.
@@ -279,7 +279,7 @@ fn hidden_edits_come_back_with_a_change() {
     let mut r = Rig::large("hidden");
     r.run("key p");
     r.run("click photo.tabs/photo.detail");
-    r.run("dblclick inspector/photo/clarity/value\nkey cmd+a\ntype 40\nkey enter");
+    r.run("click inspector/photo/clarity/value\nkey cmd+a\ntype 40\nkey enter");
     assert!(!r.sh.s.toggles.bypass);
 }
 /// ⌘K with nothing typed offers what is done with photos; something of film that is typed is found, with the reason why it cannot be used.
@@ -475,10 +475,10 @@ fn the_hint_of_a_slider_is_whole() {
         let bar = r.at("bottom/hint");
         let shown: Vec<String> = r.texts().into_iter().filter(|t| t.1.y > bar.y && t.0.contains("Drag")).map(|t| t.0).collect();
         assert!(shown.len() == 1 && !shown[0].contains('…'), "{size:?}: {shown:?}");
-        assert!(size.0 < 1700.0 || shown[0].ends_with("double-click to type"), "{shown:?}");
+        assert!(size.0 < 1700.0 || shown[0].ends_with("double-click to reset"), "{shown:?}");
     }
 }
-/// A double-click on the name of a slider puts it back; on the slider it opens the number.
+/// A double-click on the name of a slider puts it back (on the slider too: values_back).
 #[test]
 fn the_name_of_a_slider_puts_it_back() {
     let mut r = Rig::new("names_back", (1728.0, 1117.0), 3, Lang::En);
@@ -497,12 +497,13 @@ fn the_name_of_a_slider_puts_it_back() {
             if dot(&r) || r.h.tree().nodes.iter().any(|n| n.path == format!("{row}/value") && n.flags.has(pn_ui::prelude::Flags::UNAVAILABLE)) {
                 continue;
             }
-            r.run(&format!("click {row}/value\nkey ]"));
+            // (chosen by its name: a click on the number types it, G-43)
+            let b = r.h.tree().nodes.iter().find(|n| n.path == row).unwrap().rect;
+            let p = vec2(b.x + 22.0, b.y + b.h.min(24.0) * 0.5);
+            r.run(&format!("mouse {} {}\ndown {} {}\nup {} {}\nkey ]", p.x, p.y, p.x, p.y, p.x, p.y));
             if !dot(&r) {
                 continue;
             }
-            let b = r.h.tree().nodes.iter().find(|n| n.path == row).unwrap().rect;
-            let p = vec2(b.x + 22.0, b.y + b.h.min(24.0) * 0.5);
             r.run(&format!("mouse {} {}", p.x, p.y));
             assert!(r.h.ui.hint().ends_with("double-click to reset"), "{row}: {}", r.h.ui.hint());
             for clicks in [1, 2] {

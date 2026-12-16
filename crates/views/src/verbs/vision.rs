@@ -37,6 +37,7 @@ pub const STRINGS: &[Entry] = &[
     ("vision.not_shown", "The playhead is not in this clip", "播放头不在此片段中"),
     ("vision.typing", "A title is being typed", "正在输入字幕"),
     ("vision.outline_here", "The mask is on this Mac", "遮罩已在本机"),
+    ("vision.outlines_made", "The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.", "轮廓已重新制作。若原先由旧版本制作，位置可能与之前不同，请查看。"),
     ("vision.no_outline", "No outline window here", "此处没有轮廓窗口"),
     ("vision.missing_mask", "The mask is not on this Mac", "遮罩不在本机"),
     ("vision.missing_motion", "The camera motion is not on this Mac: measure it again", "本机没有运动数据:请重新分析"),
@@ -188,7 +189,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     } else {
         Ok(())
     };
-    for id in ["clip.stabilize", "clip.stabilizeRecorded"] {
+    for id in ["clip.stabilize", "clip.stabilizeRecorded", "clip.stabilizeFilm"] {
         ui.cmds.enable(id, can(e).as_ref().map(|_| ()).map_err(|e| e.as_str()));
     }
     let on = v.iter().any(|c| c.stabilization.is_some());
@@ -417,6 +418,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         id,
         "clip.stabilize"
             | "clip.stabilizeRecorded"
+            | "clip.stabilizeFilm"
             | "clip.unstabilize"
             | "clip.reframe"
             | "lens.straighten"
@@ -445,11 +447,14 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
     }
     let name = ui.cmds.label(id);
     match id {
-        "clip.stabilize" | "clip.stabilizeRecorded" => {
+        "clip.stabilize" | "clip.stabilizeRecorded" | "clip.stabilizeFilm" => {
             let v: Vec<Id> = footage(s).iter().filter(|c| steady(s, c) != Some(true)).map(|c| c.id).collect();
             let mut a = json!({"op": "analyze", "clips": addresses(&v), "label": format!("{name} · {}", super::grade::subject_name(s))});
             if id == "clip.stabilizeRecorded" {
                 a["mode"] = json!("gyro")
+            }
+            if id == "clip.stabilizeFilm" {
+                a["mode"] = json!("perforations")
             }
             work(s, ui, &name, "stabilize", About::Clips(v), "stabilize", a, |o| {
                 let c = &o["clips"];
@@ -548,7 +553,7 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 Some(_) => json!({"op": "make", "clip": format!("clip:{owner}")}),
                 None => json!({"op": "make", "target": target_address(s, owner, node)}),
             };
-            work(s, ui, &name, "refresh", About::Outline(owner), "mask", a, |_| Said { toast: None, window: None });
+            work(s, ui, &name, "refresh", About::Outline(owner), "mask", a, |o| Said { toast: o["made"].as_array().is_some_and(|m| !m.is_empty()).then(|| Toast::new(ToastKind::Info, tr("vision.outlines_made").text)), window: None });
         }
         _ => {
             let ids: Vec<Id> = s

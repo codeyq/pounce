@@ -56,7 +56,7 @@ struct Shot {
 impl Shot {
     fn new(set: Option<&Stabilize>) -> Shot {
         let mut setup = Setup::new(W, H);
-        setup.clip.stabilization = set.cloned();
+        setup.clip.stabilization = set.cloned().map(Box::new);
         let m = setup.clip.media;
         Arc::make_mut(setup.p.media.get_mut(&m).unwrap()).info.fingerprint = MEDIA;
         Shot { setup, o: RenderOpts { transparent: true, ..opts(W, H) } }
@@ -261,7 +261,7 @@ impl Cut {
             start: rate.from_frame(start),
             dur: rate.from_frame(dur),
             src_in: rate.from_frame(src),
-            stabilization: Some(set.clone()),
+            stabilization: Some(Box::new(set.clone())),
             ..Default::default()
         };
         let (a, mut b) = (clip(801, 0, 16, 24), clip(802, 24, 90, 24));

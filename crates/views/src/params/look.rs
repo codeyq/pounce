@@ -251,6 +251,7 @@ fn help(schema: &str, d: &ParamDef) -> &'static str {
     match (schema, d.id) {
         ("node", "pivot") => tr("param.pivot").text,
         ("clip_video", "motion_blur") => tr("param.motion_blur").text,
+        ("clip_video", "distort_edge") => tr("param.distort_edge").text,
         ("media", "exposure") => tr("param.media_exposure").text,
         ("media", "channel_mode") => tr("param.media_channels").text,
         ("clip", "channel_mode") => tr("param.clip_channels").text,
@@ -517,6 +518,7 @@ const OF_PARAM: &[(&str, &str, &str, &str)] = &[
     ("sound_field", "fuma", "FuMa (B-format)", "FuMa（B 格式）"),
     ("sound_field", "n3d", "N3D (ACN)", "N3D（ACN）"),
     ("stab_mode", "gyro", "Recorded motion", "录制的运动数据"),
+    ("stab_mode", "perforations", "Perforations of the film", "胶片的齿孔"),
     ("range", "video", "Video", "视频"),
     ("range", "full", "Full", "全"),
     ("mode", "inherit", "Inherit", "继承"),

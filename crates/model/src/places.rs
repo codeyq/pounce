@@ -262,8 +262,12 @@ fn timeline(s: &mut SequenceRef, see: &mut See) -> bool {
 /// Shows every place to `see`; what it returns is written there. Objects that keep their names stay shared. What was remembered of LUTs (`Project::luts`)
 /// is called like the LUTs, and forgotten with the last of them.
 pub fn visit(p: &mut Project, see: &mut See) {
+    visit_where(p, see, &|_, _| true)
+}
+/// The same, where a timeline that is not read (`timelines`) is read only when it names a place that `wants`: what it names is known of its text.
+pub fn visit_where(p: &mut Project, see: &mut See, wants: &dyn Fn(Place, &str) -> bool) {
     let mut named: BTreeMap<String, String> = BTreeMap::new();
-    each(p, &mut |k, s| {
+    each(p, wants, &mut |k, s| {
         let n = see(k, s);
         if k == Place::Lut {
             named.entry(s.to_string()).or_insert_with(|| n.clone().unwrap_or_else(|| s.to_string()));
@@ -275,10 +279,17 @@ pub fn visit(p: &mut Project, see: &mut See) {
             l.path.clone_from(n);
             true
         }
+        // (a timeline that is read later names it as its file does: read, it would be called so)
+        None if p.sequences.unread_names(&l.path) => {
+            if let Some(n) = ask(Place::Lut, &l.path, see) {
+                l.path = n
+            }
+            true
+        }
         None => false,
     });
 }
-fn each(p: &mut Project, see: &mut See) {
+fn each(p: &mut Project, wants: &dyn Fn(Place, &str) -> bool, see: &mut See) {
     for m in p.media.values_mut() {
         let l = &m.pipeline;
         let of = [(Place::Media, &m.path), (Place::Proxy, &m.proxy_path), (Place::Lut, &l.lut), (Place::Lut, &l.look)];
@@ -312,7 +323,8 @@ fn each(p: &mut Project, see: &mut See) {
             *c = Arc::new(n);
         }
     }
-    for s in p.sequences.values_mut() {
+    let left: Vec<Id> = p.sequences.unread_with_places().filter(|(_, v)| !v.iter().any(|(k, s)| wants(*k, s))).map(|x| x.0).collect();
+    for s in p.sequences.values_mut_but(&left) {
         timeline(s, see);
     }
     if p.story.variants.values().any(|v| !v.made.is_empty() || v.laid.is_some()) {
@@ -369,17 +381,63 @@ fn each(p: &mut Project, see: &mut See) {
 }
 /// Every place with how often it is named, in order.
 pub fn list(p: &Project) -> BTreeMap<(Place, String), usize> {
+    // (of timelines that are not read, what they name, kept beside them: `timelines`. Each is asked once whether it is read)
+    let parts = p.sequences.parted();
+    let mut out = list_of(p, parts.read_only());
+    for (k, s) in parts.unread_places() {
+        *out.entry((*k, s.clone())).or_default() += 1;
+    }
+    out
+}
+/// The same of what is read of it: its timelines that are not read are left out.
+fn list_read(p: &Project) -> BTreeMap<(Place, String), usize> {
+    list_of(p, p.sequences.read_only())
+}
+/// The same of these timelines of it.
+fn list_of(p: &Project, sequences: crate::timelines::Timelines) -> BTreeMap<(Place, String), usize> {
     let mut out = BTreeMap::new();
-    visit(&mut p.clone(), &mut |k, s| {
+    let mut q = Project { sequences, ..p.clone() };
+    visit(&mut q, &mut |k, s| {
         *out.entry((k, s.to_string())).or_default() += 1;
         None
     });
     out
 }
+/// What `now` names that `was` (another state of it) did not name. A timeline that neither has read is the same in both, and names nothing new; what one
+/// that is not read in `was` has in its text counts as named there.
+pub fn named_since(was: &Project, now: &Project) -> Vec<(Place, String)> {
+    let before = list_read(was);
+    list_read(now).into_keys().filter(|x| !before.contains_key(x) && !was.sequences.unread_names(&x.1)).collect()
+}
+/// The places of a timeline.
+pub(crate) fn of_timeline(s: &SequenceRef) -> Vec<(Place, String)> {
+    let mut out = vec![];
+    timeline(&mut s.clone(), &mut |k, x| {
+        out.push((k, x.to_string()));
+        None
+    });
+    out
+}
+/// The keys of what a timeline can name (`timeline`): LUTs and looks of grades and nodes, the files of effects that read one, responses of rooms,
+/// pictures between letters, watermarks, tables.
+const KEYS: [&str; 7] = ["lut", "look", "path", "file", "ir", "image", "watermark"];
+/// The text of a timeline may name a place: it has a text that is not empty under one of `KEYS` (or under the object of one, as a value that is off).
+pub(crate) fn may_name(text: &str) -> bool {
+    if !KEYS.iter().any(|k| text.contains(&format!("\"{k}\""))) {
+        return false;
+    }
+    crate::timelines::any_text(text, &mut |key, around, s| !s.is_empty() && (KEYS.contains(&key) || KEYS.contains(&around)))
+}
+/// The text of a timeline may name a place by a name that is not a whole path (which is settled where its file is: `Settling`).
+fn may_name_relative(text: &str) -> bool {
+    crate::timelines::any_text(text, &mut |key, around, s| {
+        !s.is_empty() && !s.starts_with('/') && !s.starts_with("builtin:") && (KEYS.contains(&key) || KEYS.contains(&around))
+    })
+}
 /// One of them counts from the file, or is in nobody's folder.
 fn any_relative(p: &Project) -> bool {
     let mut any = false;
-    each(&mut p.clone(), &mut |_, s| {
+    each(&mut p.clone(), &|_, _| true, &mut |_, s| {
         any |= !s.starts_with('/');
         None
     });
@@ -389,11 +447,13 @@ fn any_relative(p: &Project) -> bool {
 pub fn rename(p: &mut Project, f: impl Fn(Place, &str) -> Option<String>) -> usize {
     let mut n = 0;
     let fresh = p.up_to_date();
-    visit(p, &mut |k, s| {
+    // (a timeline that is not read is read only when something that it names gets another name)
+    let changes = |k: Place, s: &str| f(k, s).is_some_and(|x| x != s);
+    visit_where(p, &mut |k, s| {
         let new = f(k, s).filter(|x| x != s);
         n += new.is_some() as usize;
         new
-    });
+    }, &changes);
     if n > 0 {
         p.renew(&fresh);
     }
@@ -430,13 +490,19 @@ pub(crate) fn relative(base: &Path, p: &Path) -> Option<String> {
 /// Writes the relative names of LUTs and pictures below the project's folder into the file.
 pub(crate) fn note(v: &mut Value, p: &Project, base: &Path) {
     let mut m = serde_json::Map::new();
-    for (k, s) in list(p).into_keys() {
+    // (timelines that are not read yet name what their file noted of them, when it lies where it lay and nothing of them is named otherwise there;
+    // else the places that they name as they are named read: `timelines::Later::noted_at`. Each is asked once whether it is read)
+    let parts = p.sequences.parted();
+    let more = parts.unread_noted(base);
+    let all = list_of(p, parts.read_only());
+    for (k, s) in all.into_keys().chain(more) {
         if k.read() && k != Place::Media && Path::new(&s).starts_with(base) {
             if let Some(r) = relative(base, Path::new(&s)) {
                 m.insert(s, r.into());
             }
         }
     }
+    m.sort_keys();
     if let (false, Some(o)) = (m.is_empty(), v.as_object_mut()) {
         o.insert("places".into(), m.into());
     }
@@ -469,13 +535,26 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Names of a file that was read, as they are here: relative ones count from the file's folder, those that are not there are looked for where
 /// the file says they were and where the rules of this Mac say their volume is.
 pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
-    let (noted, rules) = (noted(file), rules());
-    if noted.is_empty() && rules.is_empty() && !any_relative(p) {
+    let st = settling(file, base);
+    if st.noted.is_empty() && st.rules.is_empty() && !any_relative(p) {
         return;
     }
     let fresh = p.up_to_date();
-    visit(p, &mut |k, s| {
-        let here = |r: &str| base.map(|b| abs_path(&b.join(r).to_string_lossy()));
+    visit(p, &mut |k, s| st.see(k, s));
+    p.renew(&fresh);
+}
+/// How the places of a file are settled (`settle`), kept for its timelines that are read later (`timelines`).
+pub(crate) struct Settling {
+    noted: BTreeMap<String, Value>,
+    rules: Arc<Rules>,
+    base: Option<PathBuf>,
+}
+pub(crate) fn settling(file: &str, base: Option<&Path>) -> Settling {
+    Settling { noted: noted(file), rules: rules(), base: base.map(Path::to_path_buf) }
+}
+impl Settling {
+    fn see(&self, k: Place, s: &str) -> Option<String> {
+        let here = |r: &str| self.base.as_ref().map(|b| abs_path(&b.join(r).to_string_lossy()));
         // (a person may have written it so: it was never a name in the project's folder)
         if s.starts_with('~') && matches!(k, Place::Written | Place::Package) {
             return None;
@@ -484,14 +563,27 @@ pub(crate) fn settle(p: &mut Project, file: &str, base: Option<&Path>) {
             // "~" is nobody's folder in a file that travels
             return here(s).map(|x| x.to_string_lossy().into_owned());
         }
-        let beside = || noted.get(s).and_then(Value::as_str).and_then(here).map(|c| c.to_string_lossy().into_owned()).filter(|c| c != s && there(k, c));
+        let beside = || self.noted.get(s).and_then(Value::as_str).and_then(here).map(|c| c.to_string_lossy().into_owned()).filter(|c| c != s && there(k, c));
         if there(k, s) {
             // (as of media: a folder that was copied works with its own copy of what lies in it, when that is the same: `beside`)
             return if k == Place::Proxy { None } else { beside().filter(|c| same_file(Path::new(s), Path::new(c))) };
         }
-        beside().or_else(|| rules.find(k, s))
-    });
-    p.renew(&fresh);
+        beside().or_else(|| self.rules.find(k, s))
+    }
+    /// Where the file was read from, and the places that it noted.
+    pub(crate) fn noted(&self) -> (Option<&Path>, impl Iterator<Item = &String>) {
+        (self.base.as_deref(), self.noted.keys())
+    }
+    /// What a timeline of this text names is named where its file is as the text names it, without reading it: no rule of this Mac, every place that
+    /// the file noted lies where the note says (its folder was not moved or copied), and the text names nothing by a name that is not a whole path.
+    pub(crate) fn keeps(&self, text: &str) -> bool {
+        let here = |r: &str| self.base.as_ref().map(|b| abs_path(&b.join(r).to_string_lossy()));
+        self.rules.is_empty() && self.noted.iter().all(|(s, r)| r.as_str().and_then(here).is_none_or(|c| c.to_string_lossy() == **s)) && !may_name_relative(text)
+    }
+    /// The same of one timeline, read later.
+    pub(crate) fn timeline(&self, s: &mut SequenceRef) {
+        timeline(s, &mut |k, x| self.see(k, x));
+    }
 }
 
 // ------------------------------------------------------------------ rules of this Mac

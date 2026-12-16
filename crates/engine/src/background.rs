@@ -31,6 +31,8 @@ pub enum Why {
     Hot,
     Battery,
     LowPower,
+    /// The Mac sleeps, or is about to: renders stand still until something shows that it is awake.
+    Asleep,
 }
 /// What the person does and how the machine is.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]

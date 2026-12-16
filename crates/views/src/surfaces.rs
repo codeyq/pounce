@@ -1,10 +1,11 @@
 //! Control surfaces in the window (hw-midi, hw-hid, hw-osc), and what is open to devices, ports and scripts at all: a light in the bottom bar while something is,
 //! with what goes through it and how it is switched off. What a control does is done by this window as its own controls do it: a drag is a drag.
+use crate::keyboard::key_text;
 use crate::session::Session;
 use crate::win::Ask;
 use pn_base::{Context, Result, bail, ensure, logw, rect, sys};
 use pn_commands::activity::Activity;
-use pn_commands::control::{Hand, Move, Phase, map::Chosen, steps};
+use pn_commands::control::{Event, Hand, Move, Phase, Raw, keys, map::Chosen, steps};
 use pn_commands::doors::{self, Door};
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
@@ -16,10 +17,14 @@ pub const STRINGS: &[Entry] = &[
     ("surface.off", "Switch on control surfaces or OSC to use devices", "开启控制设备或 OSC 后即可使用"),
     ("surface.none", "Click a parameter, then learn a control", "点按一个参数，然后学习控制"),
     ("surface.no_param", "Click a parameter first", "请先点按一个参数"),
-    ("surface.learning", "Move a control", "请转动或按下一个控制"),
-    ("surface.learning_osc", "Move a control that sends OSC", "请转动或按下一个发送 OSC 的控制"),
+    ("surface.learning", "Press a key or move a control", "请按一个键，或转动或按下一个控制"),
+    ("surface.learning_key", "Press a key", "请按一个键"),
+    ("surface.learning_osc", "Press a key or move a control that sends OSC", "请按一个键，或转动或按下一个发送 OSC 的控制"),
     ("surface.osc_instead", "From OSC instead", "改用 OSC"),
     ("surface.stop", "Stop learning", "停止学习"),
+    ("surface.learn_ended", "Stopped learning: nothing was learnt", "已停止学习，没有学习任何控制"),
+    ("surface.f11", "macOS uses F11 for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control", "macOS 把 F11 用于“显示桌面”，除非在系统设置 › 键盘 › 键盘快捷键 › 调度中心中关闭了它"),
+    ("surface.bright", "macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display", "macOS 把 {key} 用于调节显示器亮度，除非在系统设置 › 键盘 › 键盘快捷键 › 显示器中关闭了它"),
     ("surface.remove", "Remove {name}", "移除 {name}"),
     ("surface.speaks", "{name} speaks", "{name} 的协议"),
     ("surface.by_agent", "made by {who}", "由 {who} 创建"),
@@ -29,6 +34,9 @@ pub const STRINGS: &[Entry] = &[
     ("surface.open", "Use", "使用"),
     ("surface.not", "Do not use", "不使用"),
     ("surface.close", "Stop using {name}", "停止使用 {name}"),
+    ("surface.key", "Key {key}", "按键 {key}"),
+    ("surface.instead", "instead of {name}", "代替“{name}”"),
+    ("surface.shortcut_stays", "{name} keeps the key", "此键仍属于“{name}”"),
     ("open.title", "Open to the outside", "对外开放"),
     ("open.none", "Nothing is open", "没有开放任何连接"),
     ("open.off", "Switch off {name}", "关闭 {name}"),
@@ -51,6 +59,11 @@ pub struct Surfaces {
     listening: bool,
     rows: Vec<Value>,
     seen: Option<std::time::Instant>,
+    /// The keymap that the commands were told of, and the keys of profiles that the toolkit was told of: (what is kept, page).
+    keymap: Option<u64>,
+    keys: Option<(u64, &'static str)>,
+    /// A control was learnt at the last pass.
+    learning: bool,
 }
 impl Surfaces {
     /// A gesture of a device goes on.
@@ -177,11 +190,28 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
             });
         }
     }
-    ui.cmds.set_on("surface.learn", app.control.learning());
+    keys(s, ui);
+    let learning = app.control.learning();
+    ui.cmds.set_on("surface.learn", learning);
+    // (a learning that ended, by Esc, by what was learnt, by Stop or by its time, takes away its notice: "Press a key" is not so any more, and its button
+    // would begin another)
+    if std::mem::replace(&mut s.win.surfaces.learning, learning) && !learning {
+        ui.drop_toasts_of("surface.learn");
+        // (a key that macOS keeps as it comes and that people free for a macro pad is told so: F11, Show Desktop; F14 and F15, the brightness of the
+        // display. Apple, "Mac keyboard shortcuts", Fn-F11; KeyboardSettings.appex, DefaultShortcutsTable.xml)
+        let learnt = app.control.learnt().and_then(|b| b.control.strip_prefix(keys::DEVICE).map(|k| k.trim_start_matches('/').to_uppercase()));
+        let kept = match learnt.as_deref() {
+            Some("F11") => Some(tr("surface.f11").text.to_string()),
+            Some(k @ ("F14" | "F15")) => Some(trf("surface.bright", &[("key", k)])),
+            _ => None,
+        };
+        if let Some(t) = kept {
+            s.toast(ui, Toast::new(ToastKind::Info, t))
+        }
+    }
+    // (a key is learnt as every control is, and keys need no switch: the Mac gives them to the window)
     let able = if app.control.learning() {
         Ok(())
-    } else if !(app.doors.open(Door::Surfaces) || app.doors.open(Door::Osc)) {
-        Err(tr("surface.off").text)
     } else if !learnable(ui.subject()) {
         Err(tr("surface.no_param").text)
     } else {
@@ -192,16 +222,64 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         return;
     }
     // what the hand at this Mac does now is a step of its own; what a device says meanwhile waits
-    if ui.input.peek_key().is_some() || ui.pointer_busy() {
+    // (a key of a profile is a control itself: held, it goes on with its gesture)
+    let key = ui.input.peek_key().is_some_and(|k| ui.device_key(Shortcut { mods: k.mods, key: k.key }).is_none());
+    if key || ui.pointer_busy() {
         settle(s, ui)
     }
     if ui.pointer_busy() {
         return ui.repaint_after(0.1);
     }
     app.control.frame(&app, &mut Window { s, ui });
+    // (what was learnt ends the learning: the next key is the keymap's again)
+    ui.set_learn_keys(app.control.learns_keys());
     asks(s, ui);
     if app.control.busy() {
         ui.repaint_after(0.1)
+    }
+}
+/// Keys of the keyboard and of macro pads that type keys (hw-hid): those that profiles have on the page that is shown go to them, and not to the keymap
+/// (`Ui::set_device_keys`); what they did comes as from a device, `hid:keys`. No device is opened: the Mac gives the window these keys as every other. The
+/// commands are told the keymap, to say what a key is mapped over.
+fn keys(s: &mut Session, ui: &mut Ui) {
+    let app = s.app.clone();
+    // Esc ended the learning (G-26): nothing is learnt, and it is said
+    if ui.take_learn_end() && app.control.forget_learn() {
+        s.toast(ui, Toast::new(ToastKind::Info, tr("surface.learn_ended").text))
+    }
+    // while the person learns a control, the next key that is pressed is one too
+    ui.set_learn_keys(app.control.learns_keys());
+    let rev = ui.cmds.revision();
+    if s.win.surfaces.keymap != Some(rev) {
+        s.win.surfaces.keymap = Some(rev);
+        let mut k = keys::Keymap::new();
+        for d in ui.cmds.iter() {
+            for sc in ui.cmds.shortcuts(d.id) {
+                k.entry(key_text(sc)).or_insert_with(|| keys::Has { id: d.id.into(), en: d.en.into(), zh: d.zh.into() });
+            }
+        }
+        app.control.set_keymap(k);
+    }
+    let want = (app.control.changes(), s.page.id());
+    if s.win.surfaces.keys != Some(want) {
+        s.win.surfaces.keys = Some(want);
+        let all = app.control.keys_on(want.1).into_iter().filter_map(|o| {
+            let key = Shortcut::parse(&o.key)?;
+            Some(DeviceKey { key, own: o.own, repeat: o.repeat, does: does(ui, &o.does), profile: o.profile })
+        });
+        let all = all.collect();
+        ui.set_device_keys(all);
+    }
+    for (k, down) in ui.take_device_keys() {
+        let m = sys::hid::Moved { device: "keys".into(), control: key_text(&k), value: down as i64, range: (0, 1), relative: false };
+        app.control.feed(Event::now(keys::DEVICE, Raw::Hid(m)));
+    }
+}
+/// What a control does, as the window names it: a command of the interface by its name.
+pub fn does(ui: &Ui, what: &str) -> String {
+    match ui.cmds.get(what) {
+        Some(_) => ui.cmds.label(what),
+        None => what.to_string(),
     }
 }
 /// A device that could be a control is there for the first time: the person is asked, by the name that it gives itself. It stays closed until then.
@@ -240,21 +318,23 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
             ui.bring_section("app/surfaces");
             crate::bars::show_setting(s, ui, "control_surfaces")
         }
-        // a desk is taught by a desk, and by nothing that a program sends: OSC is asked for (where both are on, by the next press)
+        // a desk is taught by a desk or a key, and by nothing that a program sends: OSC is asked for (where both are on, by the next press). A key needs
+        // no switch: with none on, the next key is learnt
         "surface.learn" => {
-            let (desk, both) = (s.app.doors.open(Door::Surfaces), s.app.doors.open(Door::Surfaces) && s.app.doors.open(Door::Osc));
+            let (desk, osc_on) = (s.app.doors.open(Door::Surfaces), s.app.doors.open(Door::Osc));
+            let both = desk && osc_on;
             let osc = match s.app.control.learns_osc() {
                 Some(osc) if osc || !both => {
                     s.app.control.forget_learn();
                     return true;
                 }
                 Some(_) => true,
-                None => !desk,
+                None => !desk && osc_on,
             };
             let a = ui.subject().split('@').next().unwrap_or("").to_string();
             if s.run(ui, "device", json!({"op": if osc { "osc_map" } else { "midi_map" }, "learn": true, "param": a})).is_some() {
                 let next = tr(if both && !osc { "surface.osc_instead" } else { "surface.stop" }).text;
-                let text = tr(if osc { "surface.learning_osc" } else { "surface.learning" }).text;
+                let text = tr(if osc { "surface.learning_osc" } else if desk { "surface.learning" } else { "surface.learning_key" }).text;
                 s.toast(ui, Toast::new(ToastKind::Info, text).action(next, "surface.learn"))
             }
         }
@@ -339,15 +419,21 @@ pub fn section(ui: &mut Ui, s: &mut Session) {
                 s.run(ui, "device", json!({"op": "unmap", "control": control, "profile": profile}));
                 s.win.surfaces.seen = None
             }
-            let mut text = format!("{control} → {what}");
-            for more in [if page == "all" { "" } else { page }, &by] {
+            // a key by its signs, and what it is had instead of, or not
+            let key = control.strip_prefix("hid:keys/").and_then(Shortcut::parse).map(|k| trf("surface.key", &[("key", &k.label())]));
+            let mut text = format!("{} → {}", key.as_deref().unwrap_or(&control), does(ui, &what));
+            let over = |k: &'static str, id: &Value| id.as_str().map(|id| trf(k, &[("name", &ui.cmds.label(id))]));
+            let keymap = over("surface.instead", &c["instead_of"])
+                .or_else(|| over("surface.shortcut_stays", &c["keymap_first"]))
+                .unwrap_or_default();
+            for more in [if page == "all" { "" } else { page }, &by, &keymap] {
                 if !more.is_empty() {
                     text += &format!(" · {more}")
                 }
             }
             ui.draw.text_elided(b, &text, T11, t.promote_if(t.text_1, lit), Align::Left, Elide::Middle);
             ui.node(id, ("control", &*format!("{profile}/{control}")), r, Role::Row, &control, |n| {
-                n.value(what.clone());
+                n.value(text.clone());
             });
         }
     }

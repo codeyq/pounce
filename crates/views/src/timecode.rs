@@ -1,6 +1,7 @@
 //! Time code in the window (aud-chase): Play › Timecode sync… opens a popover of the bottom bar with the fields of `device op=timecode`; while code is
 //! chased or sent, a light there says what holds (held, running free, no code) and opens the same popover.
 use crate::audio::routing::row;
+use crate::number_field::Number;
 use crate::session::Session;
 use parking_lot::Mutex;
 use pn_ui::i18n::{Entry, trf};
@@ -29,6 +30,9 @@ pub const STRINGS: &[Entry] = &[
     ("tc.sending", "Sending to {device}", "正在发送到 {device}"),
     ("tc.no_midi", "No MIDI device: switch on control surfaces (Connections)", "没有 MIDI 设备：请在“连接”中开启控制设备"),
 ];
+/// What a chase has that says nothing else, as the command has it.
+const OFFSET: i64 = 0;
+const FREEWHEEL: i64 = 15;
 /// What the popover holds between frames.
 #[derive(Clone, Default)]
 pub struct Timecode {
@@ -37,8 +41,9 @@ pub struct Timecode {
     source: usize,
     device: String,
     channel: usize,
-    offset: String,
-    freewheel: String,
+    /// Frames of the timeline; None: as it comes (0, and 15).
+    offset: Option<i64>,
+    freewheel: Option<i64>,
     /// Input devices (identifier, name), asked off the interface.
     inputs: Arc<Mutex<Option<Vec<(String, String)>>>>,
     asked: bool,
@@ -96,12 +101,6 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
             (v.mode, v.device) = (2, now["generate"]["device"].as_str().unwrap_or("").into());
         }
     }
-    if v.freewheel.is_empty() {
-        v.freewheel = "15".into();
-    }
-    if v.offset.is_empty() {
-        v.offset = "0".into();
-    }
     let mut apply = false;
     let modes = [Choice::new("off", tr("tc.off").text), Choice::new("chase", tr("tc.chase").text), Choice::new("generate", tr("tc.generate").text)];
     let r = row(ui, tr("tc.mode").text);
@@ -146,11 +145,14 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
         apply |= Dropdown::new(Caption::keyed("channel", tr("tc.channel").text), &items).at(r).show(ui, &mut v.channel).changed;
     }
     if v.mode == 1 {
-        for (key, label) in [("offset", "tc.offset"), ("freewheel", "tc.freewheel")] {
+        for (key, label, soft) in [("offset", "tc.offset", (-250.0, 250.0)), ("freewheel", "tc.freewheel", (0.0, 250.0))] {
             let r = row(ui, tr(label).text);
-            let text = if key == "offset" { &mut v.offset } else { &mut v.freewheel };
-            let e = TextField::new(Caption::keyed(key, tr(label).text)).at(r).show(ui, text);
-            apply |= (e.ended || e.focus_lost) && !e.cancelled;
+            let (now, usual) = if key == "offset" { (&mut v.offset, OFFSET) } else { (&mut v.freewheel, FREEWHEEL) };
+            let frames = Number::of(key, tr(label).text, "device", key).soft(soft.0, soft.1).usual(usual as f64);
+            if let Some(x) = frames.show(ui, r, Some(now.unwrap_or(usual) as f64)) {
+                *now = x.v.map(|x| x as i64);
+                apply |= x.done
+            }
         }
     }
     // what holds
@@ -181,8 +183,8 @@ pub fn popover(s: &mut Session, ui: &mut Ui) {
             if v.source == 0 {
                 a["channel"] = json!(v.channel + 1)
             }
-            a["offset"] = json!(v.offset.trim().parse::<i64>().unwrap_or(0));
-            a["freewheel"] = json!(v.freewheel.trim().parse::<i64>().unwrap_or(15));
+            a["offset"] = json!(v.offset.unwrap_or(OFFSET));
+            a["freewheel"] = json!(v.freewheel.unwrap_or(FREEWHEEL));
         }
         if v.mode > 0 && !v.device.is_empty() {
             a["device"] = json!(v.device)

@@ -360,7 +360,7 @@ fn a_speed_that_ripples_says_so() {
         (q.clip(14).unwrap().start, q.clip(13).unwrap().start)
     };
     let before = starts(&r);
-    r.run("dblclick clip∕speed/speed/value\nkey cmd+a\ntype 50\nkey enter");
+    r.run("click clip∕speed/speed/value\nkey cmd+a\ntype 50\nkey enter");
     r.settle();
     let after = starts(&r);
     assert!(after.0 > before.0 && after.1 == before.1, "{before:?} {after:?}");
@@ -370,7 +370,7 @@ fn a_speed_that_ripples_says_so() {
     // one that moves nothing says nothing of the kind
     r.run("wait 6");
     r.choose(&Obj::Clip(12), &None);
-    r.run("dblclick clip∕composite/opacity/value\nkey cmd+a\ntype 50\nkey enter");
+    r.run("click clip∕composite/opacity/value\nkey cmd+a\ntype 50\nkey enter");
     assert!(toast(&r).is_empty(), "{:?}", toast(&r));
 }
 /// [pk/loh]: a name is no handle and does not say so; the number and the slider are and do. Both languages.

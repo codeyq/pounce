@@ -102,16 +102,24 @@ fn rule_of<'a>(p: &'a Project, m: &MediaItem) -> Option<&'a ColorPipeline> {
 }
 /// Clips that a choice at a level would reach.
 fn reach(p: &Project, l: Level, c: &ClipRef, m: Option<&MediaItem>) -> usize {
-    let all = || p.sequences.values().flat_map(|s| s.video.iter()).flat_map(|t| t.clips.iter()).filter(|c| c.media != 0);
+    // (the clips of timelines that are not read, at a glance: none is read for it)
+    let mut n = 0;
     match l {
-        Level::Clip => 1,
-        Level::Media => all().filter(|x| x.media == c.media).count(),
+        Level::Clip => n = 1,
+        Level::Media => p.sequences.pictures(&mut |x, _| n += (x == c.media) as usize),
         Level::Rule => {
             let sp = m.map(|m| m.color_space().to_string()).unwrap_or_default();
-            all().filter(|x| p.read_by(x).is_some_and(|m| m.color_space() == sp)).count()
+            // (a clip that reads its medium as the medium says: the same for every clip of it)
+            let mut plain: std::collections::HashMap<pn_base::Id, bool> = Default::default();
+            let mut of = |x: pn_base::Id| *plain.entry(x).or_insert_with(|| p.media.get(&x).is_some_and(|m| m.color_space() == sp));
+            p.sequences.pictures(&mut |x, clip| match clip {
+                Some(k) if k.input.is_own() => n += p.read_by(k).is_some_and(|m| m.color_space() == sp) as usize,
+                _ => n += of(x) as usize,
+            })
         }
-        _ => all().count(),
+        _ => p.sequences.pictures(&mut |_, _| n += 1),
     }
+    n
 }
 /// Looks and LUT files offered in the popover, read when it opens.
 #[derive(Default)]

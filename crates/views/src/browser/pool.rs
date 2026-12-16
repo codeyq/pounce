@@ -327,7 +327,7 @@ impl Pool {
                 }
             }
             Obj::Timeline(i) => {
-                if let Some(q) = s.f.p.seq(*i) {
+                if let Some(q) = s.f.p.sequences.glance(i) {
                     self.open = q.bin;
                 }
             }
@@ -566,7 +566,7 @@ impl Pool {
         let p = s.f.p.clone();
         let fits = |d: &ObjDrag| match d.kind() {
             Some(Kind::Media) => real && d.media().iter().any(|i| p.media.get(i).is_some_and(|m| m.bin != bin)),
-            Some(Kind::Timeline) => real && d.0.iter().any(|o| if let Obj::Timeline(i) = o { p.seq(*i).is_some_and(|q| q.bin != bin) } else { false }),
+            Some(Kind::Timeline) => real && d.0.iter().any(|o| if let Obj::Timeline(i) = o { p.sequences.glance(i).is_some_and(|q| q.bin != bin) } else { false }),
             Some(Kind::Bin) => real && d.0.iter().any(|o| if let Obj::Bin(i) = o { *i != bin && p.bins.iter().any(|b| b.id == *i && b.parent != bin) } else { false }),
             Some(Kind::File) => true,
             _ => false,
@@ -807,7 +807,7 @@ impl Pool {
             // into the timeline, as from the library
             Obj::Preset(_) => super::apply::open(s, ui, &o),
             // an album opens on the Photo page
-            Obj::Timeline(id) if s.f.p.seq(id).is_some_and(|q| q.album) => {
+            Obj::Timeline(id) if s.f.p.sequences.glance(&id).is_some_and(|q| q.album) => {
                 crate::verbs::view::go_page(s, ui, crate::session::Page::Photo);
                 if s.seq().is_none_or(|q| q.id != id) {
                     let now = s.put_aside();
@@ -1006,15 +1006,16 @@ fn other_card(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it:
     let name = bin_or_name(s, cat, o);
     match o {
         Obj::Timeline(id) => {
-            let q = s.f.p.seq(*id)?.clone();
+            // (seen at a glance: a card in sight is no reason to read a timeline)
+            let q = s.f.p.sequences.glance(id)?;
             let h = card::px(ui, r.w * 9.0 / 16.0);
             let tex = timeline_picture(ui, s, &q, h);
             // an album is its photos
             if q.album {
-                return card::plain(ui, r, "gallery", &name, &crate::photo_parts::photos(photos_of(s, &q)), tex.as_ref(), it, rename);
+                return card::plain(ui, r, "gallery", &name, &crate::photo_parts::photos(photos_of(s, *id)), tex.as_ref(), it, rename);
             }
-            let frames = q.rate.to_frame_round(q.duration());
-            let meta = format!("{} · {} · {}", q.rate.timecode(frames, q.drop_frame), q.rate, crate::bars::frame_text(&q));
+            let frames = q.rate.to_frame_round(q.duration);
+            let meta = format!("{} · {} · {}", q.rate.timecode(frames, q.drop_frame), q.rate, crate::bars::frame_text(q.stored(), q.pixels));
             card::plain(ui, r, if q.multicam { "multicam" } else { "timeline" }, &name, &meta, tex.as_ref(), it, rename)
         }
         Obj::Bin(id) => {
@@ -1056,15 +1057,53 @@ struct Rest {
     next: SequenceRef,
     since: f64,
 }
-/// A frame of a timeline: the one a third in.
 /// The photos of an album.
-fn photos_of(s: &Session, q: &pn_model::Sequence) -> usize {
-    q.video.iter().flat_map(|t| &t.clips).filter(|c| s.f.p.media.get(&c.media).is_some_and(|m| m.info.is_still())).count()
+fn photos_of(s: &Session, album: Id) -> usize {
+    let still = |m: Id| s.f.p.media.get(&m).is_some_and(|m| m.info.is_still());
+    match s.f.p.sequences.is_read(&album) {
+        true => s.f.p.seq(album).map_or(0, |q| q.video.iter().flat_map(|t| &t.clips).filter(|c| still(c.media)).count()),
+        false => s.f.p.sequences.clip_uses(&album).iter().filter(|u| u.picture && still(u.media)).count(),
+    }
 }
-pub fn timeline_picture(ui: &mut Ui, s: &Session, q: &SequenceRef, h: u32) -> Option<pn_gpu::Tex> {
-    if q.duration() <= Time::ZERO {
+/// What the files are that one shows, also within what it shows (`reached::used`), of one that is as its file has it.
+fn files_of(p: &Project, id: Id, seen: &mut Vec<Id>, files: &mut u64) {
+    if seen.contains(&id) {
+        return;
+    }
+    seen.push(id);
+    let mut one = |m: Id| if let Some(m) = p.media.get(&m) { *files = hash64(&m.info.stamp().to_le_bytes(), *files) };
+    let uses = p.sequences.clip_uses(&id);
+    let mut inside = vec![];
+    for u in uses.iter().filter(|u| u.picture) {
+        u.all.iter().for_each(|m| one(*m));
+        for g in u.comps.iter().filter_map(|i| p.comp(*i)) {
+            let (media, timelines) = g.sources();
+            media.into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().for_each(&mut one);
+            inside.extend(timelines);
+        }
+        inside.extend((u.nests != 0).then_some(u.nests));
+    }
+    inside.sort_unstable();
+    inside.into_iter().for_each(|i| files_of(p, i, seen, files))
+}
+/// A frame of a timeline: the one a third in. One that is as its file has it is read apart for it, where the picture is made, and stays unread here.
+fn timeline_picture(ui: &mut Ui, s: &Session, g: &pn_model::timelines::Glance, h: u32) -> Option<pn_gpu::Tex> {
+    if g.duration <= Time::ZERO {
         return None;
     }
+    if let Some(mark) = s.f.p.sequences.mark(&g.id) {
+        let mut files = 0;
+        files_of(&s.f.p, g.id, &mut vec![], &mut files);
+        let mut k = StableHasher::default();
+        std::hash::Hash::hash(&("as its file has it", g.id, mark, files), &mut k);
+        let (p, id, t) = (s.f.p.clone(), g.id, g.duration / 3);
+        return s.app.engine.thumbs.draft(std::hash::Hasher::finish(&k), h, Prio::Ahead, move || {
+            let p = Arc::new(Project { sequences: p.sequences.detached(), ..(*p).clone() });
+            let q = p.seq(id).cloned().context("the timeline is gone")?;
+            Ok((p, q, t, None))
+        });
+    }
+    let q = &s.f.p.seq(g.id)?.clone();
     // made again when the timeline has been left alone for a moment, not with every step of a drag
     let now = ui.time();
     let wait = s.dragging() || s.f.playing;
@@ -1131,7 +1170,7 @@ fn name_cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, it: 
             }
         }
         Obj::Timeline(id) => {
-            let q = s.f.p.seq(*id)?.clone();
+            let q = s.f.p.sequences.glance(id)?;
             let h = card::px(ui, 20.0);
             let tex = timeline_picture(ui, s, &q, h);
             match &tex {
@@ -1168,14 +1207,14 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
     let m = match o {
         Obj::Media(id) => s.f.p.media.get(id)?.clone(),
         Obj::Timeline(id) => {
-            let q = s.f.p.seq(*id)?;
+            let q = s.f.p.sequences.glance(id)?;
             match col {
-                "dur" if q.album => num(ui, &crate::photo_parts::photos(photos_of(s, q))),
+                "dur" if q.album => num(ui, &crate::photo_parts::photos(photos_of(s, *id))),
                 "rate" | "res" if q.album => {}
                 "kind" if q.album => text(ui, pn_ui::i18n::tr("gallery.album").text),
-                "dur" => num(ui, &q.rate.timecode(q.rate.to_frame_round(q.duration()), q.drop_frame)),
+                "dur" => num(ui, &q.rate.timecode(q.rate.to_frame_round(q.duration), q.drop_frame)),
                 "rate" => num(ui, &q.rate.to_string()),
-                "res" => num(ui, &crate::bars::frame_text(q)),
+                "res" => num(ui, &crate::bars::frame_text(q.stored(), q.pixels)),
                 "kind" => text(ui, Kind::Timeline.name()),
                 _ => {}
             }

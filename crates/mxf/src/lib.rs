@@ -10,6 +10,7 @@
 //! pack follows, and the header is written again, closed and complete, in the same bytes. A track file of a package (`header_only`) has its
 //! metadata in the header alone (ST 429-3 6.3.5, 9.1).
 #![forbid(unsafe_code)]
+pub mod cut;
 pub mod j2k;
 pub mod labels;
 pub mod prores;

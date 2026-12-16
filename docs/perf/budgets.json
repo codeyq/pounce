@@ -748,6 +748,97 @@
    "group": "Files"
   },
   {
+   "id": "model.memory.later",
+   "metric": "bytes_read_later.median",
+   "max": "21.5 MB",
+   "reason": "core-scale: what the model holds of a film of 10,128 clips in 100 timelines once it is open, its other timelines read when they are first used. 19.2 MB on 12-14.",
+   "group": "Files"
+  },
+  {
+   "id": "model.memory.later",
+   "metric": "bytes_read_whole.median",
+   "max": "27 MB",
+   "reason": "The same film read whole (a file of another version): 24.1 MB on 12-14.",
+   "group": "Files"
+  },
+  {
+   "id": "command.memory.later",
+   "metric": "bytes_read_later.median",
+   "max": "24.1 MB",
+   "reason": "core-scale: what the application holds of the same film once File > Open has opened it, read later. 23.5 MB on 12-14; read whole it is 24.4, which is over.",
+   "group": "Files"
+  },
+  {
+   "id": "system.memory.later",
+   "metric": "timelines_read.median",
+   "max": "1",
+   "reason": "core-scale, lazy timeline loading in the program itself, with its server and all that listens to a film: after opening and an edit the timeline that is open is read, and none of the 99 others (100 of 100 until 12-15, when the server went through all of them at every change).",
+   "group": "Files"
+  },
+  {
+   "id": "command.memory.later",
+   "metric": "bytes_read_whole.median",
+   "max": "27.5 MB",
+   "reason": "The same read whole: 24.4 MB on 12-14.",
+   "group": "Files"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "ripple_trim.instr.median",
+   "max": "58000000",
+   "reason": "core-scale: a ripple trim in the large film that File > Open has just opened, the whole call: 46.5 M a person, 52.2 M an agent (77 M while the keys of every clip that moved were compared by the names of all its parts).",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "ripple_delete.instr.median",
+   "max": "45000000",
+   "reason": "The same of a ripple delete: 35.6 M a person, 40.3 M an agent.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "insert.instr.median",
+   "max": "59000000",
+   "reason": "The same of an insert: 47.1 M a person, 53.4 M an agent.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "split.instr.median",
+   "max": "14000000",
+   "reason": "The same of a split: 10.6 M a person, 12.3 M an agent.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "parameter.instr.median",
+   "max": "9000000",
+   "reason": "The same of a parameter: 6.3 M a person, 7.9 M an agent.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "ripple_trim.cpu.median",
+   "max": "8 ms",
+   "reason": "core-scale: edit commit below 8 ms, of a person and of an agent: 5.8 and 6.6 ms at a load of 108.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "ripple_delete.cpu.median",
+   "max": "8 ms",
+   "reason": "core-scale: edit commit below 8 ms, of a person and of an agent: 4.1 and 5.3 ms at a load of 108.",
+   "group": "Interaction"
+  },
+  {
+   "id": "command.edits.later.*",
+   "metric": "insert.cpu.median",
+   "max": "8 ms",
+   "reason": "core-scale: edit commit below 8 ms, of a person and of an agent: 5.2 and 6.4 ms at a load of 108.",
+   "group": "Interaction"
+  },
+  {
    "id": "model.history.memory",
    "metric": "bytes_per_step.median",
    "max": "20 kB",
@@ -1240,7 +1331,7 @@
    "id": "model.edit.5k.split",
    "metric": "instr.median",
    "max": "4500000",
-   "reason": "3.4 M; a clip that is moved about for every clip of a track is 2 M more.",
+   "reason": "3.4 M; a clip that is moved about for every clip of a track is 2 M more. 4.1 M on 12-14 (5.2 while what hands moved looked for the pieces of a split in a table of all clips, and what a copy names of its maker was asked of every node with a slow table).",
    "group": "Interaction"
   },
   {
@@ -1261,7 +1352,7 @@
    "id": "model.memory.20k",
    "metric": "bytes_per_clip.median",
    "max": "1.95 kB",
-   "reason": "1.73 kB a clip of an open project (2.20 while what is read kept the room that it grew with).",
+   "reason": "1.73 kB a clip of an open project (2.20 while what is read kept the room that it grew with). 1.97 kB on 12-14 (2.11 while every clip held room for a stabilisation, for parameters switched off in each of its sets and for the light of its grade beside it, which hardly any has).",
    "group": "Files"
   },
   {
@@ -1282,7 +1373,7 @@
    "id": "model.edit.5k.move",
    "metric": "instr.median",
    "max": "2000000",
-   "reason": "1.07 M; a table of all clips for one that came from another track is 1.6 M more (4.9 M before, 2.4 in version 1).",
+   "reason": "1.07 M; a table of all clips for one that came from another track is 1.6 M more (4.9 M before, 2.4 in version 1). 1.27 M on 12-14 (2.5 M while what hands moved made that table twice in every edit).",
    "group": "Interaction"
   },
   {

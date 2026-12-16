@@ -43,7 +43,7 @@ pub fn rich() -> (Project, Id) {
         TextRun { font: "Songti SC".into(), weight: Some(900.0), italic: Some(true), size: Some(1.5), color: Some([1.0, 0.5, 0.0, 1.0]), stroke_color: Some([0.0, 0.0, 0.0, 1.0]), highlight: Some([1.0, 1.0, 0.0, 0.5]), tracking: Some(40.0), baseline: Some(0.2), features: "palt".into(), underline: Some(true), strike: Some(false), emphasis: Some(true), combine: Some(true), image: "/pictures/logo.png".into(), ..TextRun::over(0, 2) },
         TextRun { ruby: "xìngmíng".into(), ..TextRun::over(0, 2) },
     ];
-    add_marker(&mut g.p, s, Marker { t: f(10), dur: f(5), name: "标记".into(), chapter: Some(Chapter { title: "One".into(), thumb: f(2) }), cue: Some(Cue { character: "ANNA".into(), of: 0 }), ..Default::default() }).unwrap();
+    add_marker(&mut g.p, s, Marker { t: f(10), dur: f(5), name: "标记".into(), chapter: Some(Box::new(Chapter { title: "One".into(), thumb: f(2) })), cue: Some(Box::new(Cue { character: "ANNA".into(), of: 0 })), ..Default::default() }).unwrap();
     add_subtitle(&mut g.p, s, None, f(10), f(50), "字幕").unwrap();
     make_compound(&mut g.p, s, &[b.0, b.1], "nested").unwrap();
     let mc = make_multicam(&mut g.p, &[g.m, g.m], &[Time::ZERO, Time(7)], "cam", R24).unwrap();
@@ -163,7 +163,7 @@ fn settings(p: &mut Project, s: Id) {
     (m.sound_in, m.sound_out) = (Some(f(2)), Some(f(8)));
     m.channel_order = vec![2, 1];
     m.info.video[0].tags = ColorTags { log_transfer: "x".into(), max_cll: 1000.0, max_fall: 400.0, master_max: 1000.0, master_min: 0.005, ..Default::default() };
-    let develop = Develop { space: RawSpace::Slog3, gamut: pn_model::decode::RawGamut::Ap1, exposure: 50, iso: 800, kelvin: 5600, tint: -5, clip_highlights: true, noise: Some(20), sharpness: Some(30), lens: Some(false), reduce: 2, demosaic: pn_model::decode::Demosaic::Fine, curve_out: true };
+    let develop = Develop { space: RawSpace::Slog3, gamut: pn_model::decode::RawGamut::Ap1, exposure: 50, iso: 800, kelvin: 5600, tint: -5, clip_highlights: true, noise: Some(20), sharpness: Some(30), lens: Some(false), reduce: 2, demosaic: pn_model::decode::Demosaic::Fine, curve_out: true, processor: pn_model::decode::RawProcessor::System };
     let m = p.media_mut(*p.media.keys().next().unwrap()).unwrap();
     m.decode = Decode { pictures: Pictures::Auto, numbered: Numbered::Run, rate: Some(R24), alpha: AlphaMode::Straight, par: 13_333, long_side: 4000, part: 2, turn: 90, start_tc: Some(90_000), conform: Some(R24), raw: develop, deinterlace: pn_model::decode::Deinterlace::Blend, field_order: pn_model::decode::FieldOrder::Top, pulldown: 3, over: Default::default(), around: pn_model::around::Around::Fisheye, eye: 0, gain: false, field: pn_model::SoundField::Fuma, fisheye_fov: 1900, right_eye: Some(pn_model::around::RightEye { media: m.id, offset: Time(3) }) };
     m.mattes = vec![pn_model::mattes::Attached { media: m.id, channel: "red".into(), offset: Some(-3) }];
@@ -193,7 +193,7 @@ fn settings(p: &mut Project, s: Id) {
     a1.afx.push(Effect::new(fx, "reverb"));
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
-    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), who: vec![(1, [0.5, 0.5])] };
+    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), who: vec![(1, [0.5, 0.5])], listed: true };
     let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], press: vec![0.5], kept: "1".into(), flow: 0.5, ..Default::default() })], on_picture: 2.5, ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
@@ -226,7 +226,7 @@ fn settings(p: &mut Project, s: Id) {
     c.off_with = c.id;
     c.by_ai = [("an agent".to_string(), ["cut".to_string()].into())].into();
     c.tail = Some(Transition { dur: f(4), align: 1.0, off: true, ..Default::default() });
-    c.stabilization = Some(Stabilize { first: 1, last: 90, measured: StabModel::Perspective, readout: StabReadout::Ms(9.5), focal: Some(24.5), sync: Some(-3.25), model: StabModel::Translation, smooth: 0.5, lock: true, max_zoom: 1.3, adaptive: true, rolling_shutter: false });
+    c.stabilization = Some(Box::new(Stabilize { first: 1, last: 90, measured: StabModel::Perspective, readout: StabReadout::Ms(9.5), focal: Some(24.5), sync: Some(-3.25), model: StabModel::Translation, smooth: 0.5, lock: true, max_zoom: 1.3, adaptive: true, rolling_shutter: false }));
     (c.grade, c.versions) = (Some(Arc::new(grade)), vec![version]);
     c.fx.push(Effect { enabled: false, ..Effect::new(e, "glow") });
     let c = Arc::make_mut(&mut Arc::make_mut(&mut q.audio[0]).clips[0]);

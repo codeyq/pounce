@@ -189,6 +189,8 @@ fn project(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             o
         }
         "open" => {
+            // (what opening takes, for perf_stats scope=project)
+            let _took = pn_base::perf::scope("project.open");
             let path = abs_path(a.need("path")?);
             let (besides, reading) = (a.bool("beside") == Some(true), a.bool("readonly") == Some(true));
             if let Some(code) = a.str("recovery") {
@@ -577,7 +579,8 @@ fn project_get(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         o["color"] = json!(p.color)
     }
     if on("timelines", true) {
-        o["timelines"] = json!(p.sequences.values().map(|s| { let mut o = json!({"id": format!("timeline:{}", s.id), "name": s.name, "active": s.id == p.active_sequence, "rate": s.rate, "size": [s.width, s.height], "frames": s.frame_count(), "duration_s": s.duration().secs(), "tracks": format!("V{} A{} S{}", s.video.len(), s.audio.len(), s.subs.len()), "clips": s.tracks().map(|t| t.clips.len()).sum::<usize>()}); if let Some(x) = s.pixels { (o["size"], o["pixel_aspect"], o["seen"]) = (json!(s.stored()), json!(x.name()), json!([s.width, s.height])) } let u = crate::shared::showing(&p, s.id); if !u.is_empty() { o["shown_in"] = json!(crate::shared::users_json(&u)) } o }).collect::<Vec<_>>())
+        // (at a glance: this is what an agent asks first, and no timeline is read for it)
+        o["timelines"] = json!(p.sequences.glances().map(|s| { let [v, a, u] = s.tracks; let mut o = json!({"id": format!("timeline:{}", s.id), "name": s.name, "active": s.id == p.active_sequence, "rate": s.rate, "size": [s.width, s.height], "frames": s.frame_count(), "duration_s": s.duration.secs(), "tracks": format!("V{v} A{a} S{u}"), "clips": s.clips}); if let Some(x) = s.pixels { (o["size"], o["pixel_aspect"], o["seen"]) = (json!(s.stored()), json!(x.name()), json!([s.width, s.height])) } let u = crate::shared::showing(&p, s.id); if !u.is_empty() { o["shown_in"] = json!(crate::shared::users_json(&u)) } o }).collect::<Vec<_>>())
     }
     if on("media", true) {
         let mut spaces: std::collections::BTreeMap<&str, u32> = Default::default();

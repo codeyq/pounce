@@ -373,6 +373,21 @@ pub const BLUE: [f64; 2] = [-0.17364817766693, -0.98480775301221];
 pub const BLUE_NEAR: f64 = 0.86602540378444;
 pub const BLUE_FROM: [f64; 2] = [0.02, 0.2];
 pub const BLUE_LATER: f64 = 6.0;
+/// Light of the brightest channel (display RGB of the scene, grey 0.18) that the tone of each channel takes at most, smoothly: there `a` times the
+/// share of a channel is what makes it white, and of light thousands of times above white a share next to nothing would make it white at once where the
+/// gamut compression gives none (a step). Below a tenth of it the light is the same to a part in 10⁷; SDR is white from 128 on.
+pub const PER_CHANNEL_LIGHT: f64 = 400.0;
+/// How sharply light comes to `PER_CHANNEL_LIGHT`.
+pub const PER_CHANNEL_POWER: f64 = 6.0;
+/// The light that the tone of each channel takes of `a`: `a` far below `PER_CHANNEL_LIGHT`, at most that far above it.
+pub fn per_channel_light(a: f64) -> f64 {
+    bounded(a, PER_CHANNEL_LIGHT)
+}
+/// `a` far below `most`, `most` far above it, smoothly.
+pub(crate) fn bounded(a: f64, most: f64) -> f64 {
+    let x = (a / most).min(1e6); // (as the GPU, whose floats have no sixth power of more)
+    most * x / (1.0 + x.powf(PER_CHANNEL_POWER)).powf(1.0 / PER_CHANNEL_POWER)
+}
 /// A channel has at least about half of this share of the brightest one: what the display cannot show has the hue of what it shows instead.
 pub const VIVID_FLOOR: f64 = 0.01;
 /// From this share of the way from grey to what the display can show on, colours come nearer to it without reaching it.
@@ -551,8 +566,9 @@ impl DrtParams {
             let x = ((d[0].min(d[1]).min(d[2]) / s.clip - 0.75) / 0.23).clamp(0.0, 1.0);
             x * x * (3.0 - 2.0 * x)
         });
+        let lit = per_channel_light(a);
         let o = std::array::from_fn(|c| {
-            let pc = self.ts.plain(a * n[c]) / self.peak;
+            let pc = self.ts.plain(lit * n[c]) / self.peak;
             let hp = n[c] * t;
             let hp = hp + (t - hp) * w[c];
             let o = (hp + (pc - hp) * k) * gain;
@@ -989,5 +1005,25 @@ mod tests {
                 assert!(sat(b) < sat(a) * 0.9, "{d:?} {c:?} {a:?} {b:?}");
             }
         }
+    }
+    /// Light of any number that a file of floats may hold, every channel alone, above and below zero: the colour that it has at a million, where every tone is at its top.
+    #[test]
+    fn enormous_light_is_a_colour() {
+        for d in [Drt::Pounce, Drt::Pounce2, Drt::Filmic, Drt::Aces, Drt::Aces2, Drt::Hue] {
+            for (out, peak) in [("rec709", 100.0), ("pq", 1000.0), ("hlg", 1000.0)] {
+                let p = DrtParams::new(d, Gamut::DavinciWide, space(out), peak).clip(Transfer::SLog3.sensor_clip());
+                for c in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, -0.4, 0.2], [-1.0, 0.3, -0.2], [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]] {
+                    let same = p.apply(c.map(|x| x * 1e6));
+                    for e in 3..=39 {
+                        let k = if e == 39 { 3e38 } else { 10f64.powi(e) };
+                        let v = p.apply(c.map(|x| x * k));
+                        assert!(v.iter().all(|x| (0.0..=1.0 + 1e-9).contains(x)), "{d:?} {out}: {c:?} times {k:e} is {v:?}");
+                        assert!(e < 6 || (0..3).all(|i| (v[i] - same[i]).abs() < 1e-3), "{d:?} {out}: {c:?} times {k:e} is {v:?} and {same:?} at a million");
+                    }
+                }
+            }
+        }
+        // (PQ has no light from code 1.985 on: it stays at the most that it has before, and is a number)
+        assert!([1.5, 1.9, 1.98, 1.99, 2.5, 100.0, 1e30].windows(2).all(|w| pq_to_nits(w[0]) <= pq_to_nits(w[1]) && pq_to_nits(w[1]).is_finite()));
     }
 }

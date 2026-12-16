@@ -799,7 +799,10 @@ impl Project {
     /// Clips and effects that use a composition: (timeline, clip).
     pub fn comp_users(&self, id: Id) -> Vec<(Id, Id)> {
         let uses = |c: &Clip| (c.kind == ClipKind::Comp && c.comp == id) || c.fx.iter().any(|f| f.comp == id) || c.transition_comps().any(|i| i == id);
-        self.sequences.values().flat_map(|s| s.video.iter().flat_map(|t| &t.clips).filter(|c| uses(c)).map(|c| (s.id, c.id))).collect()
+        // (of timelines that are not read, only those whose clips use it at a glance are read for it)
+        let may: Vec<Id> = self.sequences.unread_lights().filter(|(_, l)| l.clips.iter().any(|u| u.comps.contains(&id))).map(|(k, _)| *k).collect();
+        let all = self.sequences.all_keys().filter(|k| self.sequences.is_read(k) || may.contains(k)).filter_map(|k| self.sequences.get(k));
+        all.flat_map(|s| s.video.iter().flat_map(|t| &t.clips).filter(|c| uses(c)).map(|c| (s.id, c.id))).collect()
     }
 }
 /// The compositions of a clip and of its effects.
@@ -819,9 +822,26 @@ pub fn timelines_of(p: &Project, c: &Clip) -> Vec<Id> {
     comps_of(p, c).for_each(|g| v.extend(g.sources().1));
     v
 }
+/// The same of a clip of a timeline that is not read, of its text (`timelines::Glance`).
+pub(crate) fn timelines_of_use(p: &Project, u: &crate::timelines::ClipUse) -> Vec<Id> {
+    let mut v = vec![];
+    if u.nests != 0 {
+        v.push(u.nests)
+    }
+    u.comps.iter().filter_map(|i| p.comps.get(i)).for_each(|g| v.extend(g.sources().1));
+    v
+}
 /// A timeline is one of them.
 pub fn shows_timeline(p: &Project, c: &Clip, q: Id) -> bool {
     (c.is_nested() && c.sequence == q) || (!p.comps.is_empty() && comps_of(p, c).any(|g| g.sources().1.contains(&q)))
+}
+/// Which timelines show a timeline, with their names and the clips that do, in the order of the timelines; of one that is not read by what its text says.
+pub fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
+    let of = p.sequences.seen_having(&["\"sequence\": ", "\"comp\": "]).map(|(id, s)| match s {
+        Ok(s) => (id, s.name.to_string(), s.tracks().flat_map(|t| &t.clips).filter(|c| shows_timeline(p, c, q)).map(|c| c.id).collect::<Vec<Id>>()),
+        Err(l) => (id, l.glance.name.clone(), l.clips.iter().filter(|u| timelines_of_use(p, u).contains(&q)).map(|u| u.id).collect()),
+    });
+    of.filter(|x| !x.2.is_empty()).collect()
 }
 /// Media a clip shows, plays or can show: its own, those of its takes, the pictures of its transitions, those its compositions load.
 pub fn media_of(p: &Project, c: &Clip) -> Vec<Id> {
@@ -829,39 +849,57 @@ pub fn media_of(p: &Project, c: &Clip) -> Vec<Id> {
     comps_of(p, c).for_each(|g| v.extend(g.sources().0));
     v
 }
+/// A clip uses nothing but its medium: no takes, transitions, grades, versions or second pictures of effects (what nearly every clip is).
+pub(crate) fn uses_its_medium_alone(c: &Clip) -> bool {
+    c.takes.is_empty() && c.head.is_none() && c.tail.is_none() && c.grade.is_none() && c.versions.is_empty() && !c.fx.iter().any(|f| crate::mattes::second(f).is_some())
+}
 /// How often every media item is used: by what clips show, also in their takes, transitions and compositions (a picture and the sound linked to it are
 /// one use), by what was rendered from it, and by the picture that its sound was recorded for. What is not in it is unused.
 pub fn use_counts(p: &Project) -> HashMap<Id, u32> {
     use crate::ids::{HashMap as Table, HashSet as Set};
     use std::collections::hash_map::Entry;
-    let clips: usize = p.sequences.values().flat_map(|q| q.tracks()).map(|t| t.clips.len()).sum();
+    // (of timelines that are not read, what their text says: `timelines::Glance`)
+    // (each asked once whether it is read: one that is read meanwhile is counted one way or the other, never neither)
+    let parts = p.sequences.parted();
+    let read: Vec<&Sequence> = parts.read.iter().map(|(_, s)| &***s).collect();
+    let unread: Vec<&crate::timelines::Light> = parts.unread_lights().map(|x| x.1).collect();
+    let clips: usize = read.iter().flat_map(|q| q.tracks()).map(|t| t.clips.len()).sum::<usize>() + unread.iter().map(|l| l.clips.len()).sum::<usize>();
     let mut count: Table<Id, u32> = Table::with_capacity_and_hasher(p.media.len(), Default::default());
     // a picture and its sound are one use: what a link uses first, and what else (hardly any does)
     let mut first: Table<Id, Id> = Table::with_capacity_and_hasher(clips / 2 + 1, Default::default());
     let mut more: Set<(Id, Id)> = Default::default();
-    for c in p.sequences.values().flat_map(|q| q.tracks()).flat_map(|t| t.clips.iter()) {
-        let mut one = |m: Id| {
-            let new = c.link == 0
-                || match first.entry(c.link) {
-                    Entry::Vacant(e) => {
-                        e.insert(m);
-                        true
-                    }
-                    Entry::Occupied(e) => *e.get() != m && more.insert((c.link, m)),
-                };
-            if new {
-                *count.entry(m).or_default() += 1
-            }
-        };
-        // (what nearly every clip is)
-        if c.takes.is_empty() && c.head.is_none() && c.tail.is_none() && c.grade.is_none() && c.versions.is_empty() && p.comps.is_empty() {
+    let mut one = |link: Id, m: Id| {
+        let new = link == 0
+            || match first.entry(link) {
+                Entry::Vacant(e) => {
+                    e.insert(m);
+                    true
+                }
+                Entry::Occupied(e) => *e.get() != m && more.insert((link, m)),
+            };
+        if new {
+            *count.entry(m).or_default() += 1
+        }
+    };
+    for c in read.iter().flat_map(|q| q.tracks()).flat_map(|t| t.clips.iter()) {
+        if uses_its_medium_alone(c) && p.comps.is_empty() {
             if c.media != 0 {
-                one(c.media)
+                one(c.link, c.media)
             }
             continue;
         }
-        c.all_media().chain(crate::transition::pictures(c)).for_each(&mut one);
-        comps_of(p, c).for_each(|g| g.sources().0.into_iter().for_each(&mut one));
+        c.all_media().chain(crate::transition::pictures(c)).for_each(|m| one(c.link, m));
+        comps_of(p, c).for_each(|g| g.sources().0.into_iter().for_each(|m| one(c.link, m)));
+    }
+    for u in unread.iter().flat_map(|l| &l.clips) {
+        if u.plain && p.comps.is_empty() {
+            if u.media != 0 {
+                one(u.link, u.media)
+            }
+            continue;
+        }
+        u.all.iter().for_each(|m| one(u.link, *m));
+        u.comps.iter().filter_map(|i| p.comps.get(i)).for_each(|g| g.sources().0.into_iter().for_each(|m| one(u.link, m)));
     }
     let mut used: HashMap<Id, u32> = count.into_iter().collect();
     // a clip is not rendered from itself: the numbers of media fall on the way back

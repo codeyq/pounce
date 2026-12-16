@@ -17,7 +17,7 @@ struct GamU { float4 thr; float4 lim; /* w = power */ };
 kernel void cl_gamut(texture2d<float, access::write> o [[texture(0)]], texture2d<float> t [[texture(4)]], constant GamU& u [[buffer(0)]], constant EncU& e [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
     float4 s = t.read(g); if (s.a <= 1e-5f) { o.write(s, g); return; }
     float3 l = enc_decode(e, s.rgb / s.a); float a = max3(l.r, l.g, l.b); if (a <= 0) { o.write(s, g); return; }
-    float3 d = (a - l) / a, th = u.thr.rgb, p = float3(u.lim.w), sc = (u.lim.rgb - th) / pow(pow((1 - th) / (u.lim.rgb - th), -p) - 1, 1 / p), x = max(d - th, 0.0f) / sc, c = th + sc * x / pow(1 + pow(x, p), 1 / p);
+    float3 d = min((a - l) / a, FAR_MOST), th = u.thr.rgb, p = float3(u.lim.w), sc = (u.lim.rgb - th) / pow(pow((1 - th) / (u.lim.rgb - th), -p) - 1, 1 / p), x = max(d - th, 0.0f) / sc, c = th + sc * x / pow(1 + pow(x, p), 1 / p);
     if (all(d <= th)) { o.write(s, g); return; }
     o.write(float4(enc_encode(e, a - select(d, c, d > th) * a) * s.a, s.a), g);
 }

@@ -124,6 +124,8 @@ pub(crate) fn known(b: &Sequence, n: &Sequence) -> bool {
     }
     counts(b) && counts(n) && b.rate == n.rate && b.went.from(&n.went)
 }
+/// How many clips that came from another track (or are new) are looked for one by one before a table of all clips is made.
+const STRAYS: usize = 16;
 /// An edit has made `s` of `b`: what lies elsewhere and did not go along with a ripple was moved by a hand.
 pub(crate) fn note(b: &Sequence, s: &mut Sequence, r: &Ripples) {
     if !counts(s) || !counts(b) || s.went.of.is_none() {
@@ -132,7 +134,8 @@ pub(crate) fn note(b: &Sequence, s: &mut Sequence, r: &Ripples) {
     }
     let (mut hand, mut lost): (Vec<(Id, Time)>, bool) = (vec![], false);
     let mut along: Option<HashMap<Id, Time>> = None;
-    let mut all: Option<HashMap<Id, &ClipRef>> = None;
+    // (one that came from another track is looked for there; a table of all clips is made only for many of them)
+    let (mut all, mut sought): (Option<HashMap<Id, &ClipRef>>, usize) = (None, 0);
     let mut tracks: Vec<(&TrackRef, bool)> = s.tracks().map(|t| (t, true)).collect();
     while let Some((t, quick)) = tracks.pop() {
         let was = b.track(t.id);
@@ -163,13 +166,20 @@ pub(crate) fn note(b: &Sequence, s: &mut Sequence, r: &Ripples) {
                     k += i + 1;
                     &old[k - 1]
                 }
-                None => match all.get_or_insert_with(|| b.tracks().flat_map(|t| &t.clips).map(|c| (c.id, c)).collect()).get(&c.id) {
-                    Some(o) => {
-                        stray = true;
-                        *o
+                None => {
+                    sought += 1;
+                    let o = match sought <= STRAYS && all.is_none() {
+                        true => b.find(c.id).map(|x| x.2),
+                        false => all.get_or_insert_with(|| b.tracks().flat_map(|t| &t.clips).map(|c| (c.id, c)).collect()).get(&c.id).copied(),
+                    };
+                    match o {
+                        Some(o) => {
+                            stray = true;
+                            o
+                        }
+                        None => continue,
                     }
-                    None => continue,
-                },
+                }
             };
             if Arc::ptr_eq(o, c) {
                 continue;
@@ -212,9 +222,13 @@ fn only(s: &Sequence, t: &Table) -> Table {
 }
 /// The same of a whole project, for what did not go through an edit of a timeline (`transaction`), which notes it itself.
 pub(crate) fn note_rest(b: &Project, p: &mut Project) {
-    for (id, s) in &mut p.sequences {
-        match b.sequences.get(id) {
-            Some(b) => if !Arc::ptr_eq(b, s) && b.went.same(&s.went) && moved(b, s) { note(b, Arc::make_mut(s), &Ripples::default()) },
+    let ids: Vec<Id> = p.sequences.changed(&b.sequences).map(|s| s.id).collect();
+    // (what has a number that was not given before the edit was made by it: nobody moved it)
+    let made = Ripples { made: Some(b.next_id), ..Default::default() };
+    for id in ids {
+        let Some(s) = p.sequences.get_mut(&id) else { continue };
+        match b.sequences.get(&id) {
+            Some(b) => if !Arc::ptr_eq(b, s) && b.went.same(&s.went) && moved(b, s) { note(b, Arc::make_mut(s), &made) },
             None => if s.went.of.is_none() { start(s) },
         }
     }
@@ -347,6 +361,12 @@ pub(crate) fn from_file(s: &mut Sequence) {
 /// A film that was read: timelines of which it says nothing count from here.
 pub(crate) fn begin(p: &mut Project) {
     p.sequences.values_mut().filter(|s| s.went.of.is_none()).for_each(start)
+}
+/// The same of one timeline (read later: `timelines`).
+pub(crate) fn begin_one(s: &mut SequenceRef) {
+    if s.went.of.is_none() {
+        start(s)
+    }
 }
 /// A timeline that is new here.
 pub(crate) fn start(s: &mut SequenceRef) {

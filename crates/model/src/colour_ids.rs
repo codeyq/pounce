@@ -126,6 +126,24 @@ pub fn known_drt(id: &str) -> bool {
 }
 /// The texts of nodes and effects that name a space; nothing stands in for the one a node works in.
 const NAMED: [(&str, &str); 3] = [("in_space", "input colour space"), ("out_space", "output colour space"), ("node_space", "colour space of a node")];
+/// The keys under which a timeline names a colour space (`unknown`): what it is shown in, the LUTs of a grade, what nodes and effects work in, how a clip
+/// reads its recording.
+const KEYS: [&str; 7] = ["output", "lut_input", "lut_output", "in_space", "out_space", "node_space", "space"];
+/// The text of a timeline (as this version writes it) may name a colour space that this version does not know: it has a text under one of `KEYS`
+/// (or under the object of one, as a value that is off) that is no space that is known.
+pub(crate) fn may_be_unknown(text: &str) -> bool {
+    // (nearly every timeline has none of these keys at all)
+    if !KEYS.iter().any(|k| text.contains(&format!("\"{k}\""))) {
+        return false;
+    }
+    crate::timelines::any_text(text, &mut |key, around, s| {
+        if !(KEYS.contains(&key) || KEYS.contains(&around)) || s.is_empty() {
+            return false;
+        }
+        let s = if s.contains('\\') { serde_json::from_str::<String>(&format!("\"{s}\"")).unwrap_or_default() } else { s.to_string() };
+        s != "native" && s != LAB && !known_input(&s) && !known_drt(&s)
+    })
+}
 /// What a node may work on that is no colour space: CIE L*a*b*.
 pub const LAB: &str = "lab";
 pub const OWN: &str = "the space it works in";

@@ -34,7 +34,7 @@ impl Rig {
         self.settle();
     }
     fn typed(&mut self, path: &str, v: &str) {
-        self.run(&format!("dblclick {path}\nkey cmd+a\ntype {v}\nkey enter"));
+        self.run(&format!("click {path}\nkey cmd+a\ntype {v}\nkey enter"));
     }
     fn call(&mut self, tool: &str, a: Value) -> Value {
         let r = self.sh.s.app.call(&Ctx::none(), tool, a.clone()).unwrap_or_else(|e| panic!("{tool} {a}: {e:#}")).json;

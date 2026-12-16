@@ -337,7 +337,12 @@ fn node(
                 if o.drag_started || pulled != 0.0 {
                     *ui.state::<(f32, f32)>(id) = (kids[i].0, kids[i + 1].0);
                 }
-                if o.dragging || pulled != 0.0 {
+                // (Esc in the middle: as wide as before)
+                if ui.taken_back(&o) {
+                    if o.dragging {
+                        (kids[i].0, kids[i + 1].0) = *ui.state::<(f32, f32)>(id);
+                    }
+                } else if o.dragging || pulled != 0.0 {
                     let (a, b) = *ui.state::<(f32, f32)>(id);
                     let d = match pulled {
                         0.0 if horizontal => o.total.x,

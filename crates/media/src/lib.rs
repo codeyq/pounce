@@ -1054,6 +1054,53 @@ pub struct DecoderInfo {
 pub fn decoders() -> Vec<DecoderInfo> {
     imp::decoders()
 }
+/// The media extension that decodes a codec on this Mac (`VideoStream::codec` and its `fourcc`); None: the system's own decoders, or Pounce's.
+pub fn decoder_extension(codec: &str, fourcc: &str) -> Option<String> {
+    imp::decoder_extension(codec, fourcc)
+}
+/// Who makes pictures of the RAW of a format on this Mac: a RAW processor of macOS (VideoToolbox, macOS 15), which a media extension of the camera's
+/// maker brings, or the system's own.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ProcessorInfo {
+    pub format: &'static str,
+    pub fourcc: String,
+    /// extension, off (one is installed and switched off), system or none.
+    pub by: &'static str,
+    /// The media extension that is active for it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub extension: String,
+    /// Pounce develops it itself.
+    pub pounce: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+pub fn processors() -> Vec<ProcessorInfo> {
+    imp::processors::list()
+}
+pub use imp::processors::{Parameter as ProcessorParameter, WHERE_FROM as PROCESSOR_FROM};
+/// The RAW processor of macOS for a movie of a sensor, as it is now.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Processing {
+    /// extension or system.
+    pub by: &'static str,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub extension: String,
+    /// The colour space of what it makes, and why.
+    pub space: String,
+    pub space_reason: String,
+    pub parameters: Vec<ProcessorParameter>,
+}
+/// Who processes the RAW of a codec, by `VideoStream::fourcc`: (extension, off, system or none; the extension). Asked of the system once a process.
+pub fn processor_of_codec(fourcc: &str) -> (&'static str, String) {
+    let code = fourcc.as_bytes().try_into().map_or(0, |b: [u8; 4]| u32::from_be_bytes(b));
+    let w = imp::processors::who_of(code);
+    (w.by(), if let imp::processors::Who::Extension(e) = &w { e.clone() } else { String::new() })
+}
+/// The RAW processor of macOS for the movie of a sensor in a file: who it is, its settings and what it makes. An error where there is none, which says
+/// where one comes from.
+pub fn processing(path: &Path) -> Result<Processing> {
+    imp::processing(path)
+}
 /// Chapters and subtitle streams of a movie.
 #[derive(Clone, Debug, Default)]
 pub struct Words {
@@ -1494,11 +1541,18 @@ pub use pn_demux::flight;
 pub mod moving_photo;
 /// Encrypted packages and what opens them.
 pub use pn_dcp::{Id as CinemaId, crypt::ContentKey, kdm, sign::Signer};
-/// Who signs an encrypted package, and where its keys go when it is whole: what the first says, keys must be kept, or there is no package.
+/// Who signs an encrypted package, and where its keys go when it is whole: what the first says, keys must be kept, or there is no package. Where they are
+/// had again: the keys of a package to supplement, by its playlist.
 pub struct Vault {
     pub signer: Signer,
     #[allow(clippy::type_complexity)]
     pub keep: Box<dyn Fn(CinemaId, &str, &[ContentKey]) -> Result<()> + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    pub keys_of: Box<dyn Fn(CinemaId) -> Result<Vec<ContentKey>> + Send + Sync>,
+}
+/// The package in this folder has pictures or sound that open with keys alone.
+pub fn dcp_encrypted(dir: &std::path::Path) -> bool {
+    pn_dcp::dcp::read(dir).is_ok_and(|reels| reels.iter().any(|r| r.picture_key.is_some() || r.sound_key.is_some()))
 }
 impl PartialEq for Vault {
     fn eq(&self, o: &Vault) -> bool {

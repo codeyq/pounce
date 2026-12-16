@@ -152,14 +152,14 @@ fn follows(d: &'static ParamDef, was: &ParamSet, now: &ParamSet, other: &mut Par
 pub fn spread(before: &Project, p: &mut Project) -> Vec<Left> {
     let mut left = vec![];
     let loose = |s: &SequenceRef| !s.folders.is_empty() || s.audio.iter().any(|t| t.feed.layer_of != 0);
-    let ids: Vec<Id> = p.sequences.values().filter(|s| loose(s) && before.sequences.get(&s.id).is_none_or(|b| !Arc::ptr_eq(b, s))).map(|s| s.id).collect();
+    let ids: Vec<Id> = p.sequences.changed(&before.sequences).filter(|s| loose(s) && before.sequences.get(&s.id).is_none_or(|b| !Arc::ptr_eq(b, s))).map(|s| s.id).collect();
     for id in ids {
         if let Ok(s) = p.seq_mut(id) {
             crate::mixing::settle(s)
         }
     }
     let touched = |s: &&SequenceRef| !s.linked.is_empty() && before.sequences.get(&s.id).is_some_and(|b| !Arc::ptr_eq(b, s));
-    let ids: Vec<Id> = p.sequences.values().filter(touched).map(|s| s.id).collect();
+    let ids: Vec<Id> = p.sequences.changed(&before.sequences).filter(touched).map(|s| s.id).collect();
     for id in ids {
         let (Some(old), Ok(s)) = (before.sequences.get(&id), p.seq_mut(id)) else { continue };
         let here: Vec<Id> = s.feeds().map(|f| f.0).collect();

@@ -172,7 +172,7 @@ fn the_quick_strip() {
     assert_eq!(why(&r).as_deref(), Some("It has no sound"));
     pick(&mut r, 0);
     let p = field(&r, "rotation").unwrap();
-    r.run(&format!("dblclick {p}\nkey cmd+a\ntype 12\nkey enter"));
+    r.run(&format!("click {p}\nkey cmd+a\ntype 12\nkey enter"));
     assert_eq!(value(&r, "rotation")[0], 12.0);
     r.run("command edit.undo");
     assert_eq!(value(&r, "rotation")[0], 0.0);
@@ -287,11 +287,11 @@ fn the_quick_strip_has_what_it_names() {
     let x = r.h.tree().nodes.iter().filter(|n| n.path.contains("quick/group/")).nth(5).map(|n| n.path.clone()).unwrap();
     r.run(&format!("click {x}"));
     let v = field(&r, "volume").unwrap();
-    r.run(&format!("dblclick {v}\nkey cmd+a\ntype -6\nkey enter"));
+    r.run(&format!("click {v}\nkey cmd+a\ntype -6\nkey enter"));
     assert_eq!(r.p().active().unwrap().clip(a).unwrap().audio.float(schemas::clip_audio(), "volume", Time::ZERO), -6.0);
     let x = r.h.tree().nodes.iter().filter(|n| n.path.contains("quick/group/")).nth(2).map(|n| n.path.clone()).unwrap();
     r.run(&format!("click {x}"));
     let v = field(&r, "speed").unwrap();
-    r.run(&format!("dblclick {v}\nkey cmd+a\ntype 50\nkey enter"));
+    r.run(&format!("click {v}\nkey cmd+a\ntype 50\nkey enter"));
     assert_eq!(r.p().active().unwrap().clip(c).unwrap().speed, 0.5);
 }

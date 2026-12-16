@@ -129,7 +129,7 @@ fn run(app: &App, ctx: &Ctx, a: &Args) -> Result<Out> {
     };
     let q = a.f64("quality").unwrap_or(0.95);
     ensure!((0.05..=1.0).contains(&q), "'quality' is out of range: 0.05 to 1");
-    let o = RenderOpts { quality: Quality::High, bypass_grades: a.bool("bypass_grades").unwrap_or(false), ..RenderOpts::new(w, h) };
+    let o = RenderOpts { quality: Quality::High, bypass_grades: a.bool("bypass_grades").unwrap_or(false), beyond: format(a).1 == ImageFormat::Exr, ..RenderOpts::new(w, h) };
     let (mut rows, mut warnings, mut left) = (vec![], vec![], vec![]);
     for (i, s) in v.iter().enumerate() {
         if (ctx.cancelled)() {

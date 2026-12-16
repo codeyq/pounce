@@ -52,7 +52,8 @@ fn range_of(t: &str) -> Result<Option<[f32; 2]>, ()> {
         return Ok(None);
     }
     let t = t.replace("..", " ").replace([',', '–', '~'], " ");
-    let v: Vec<f32> = t.split_whitespace().map(|x| x.parse().map_err(|_| ())).collect::<Result<_, _>>()?;
+    // (each of them as every number: 1920/2)
+    let v: Vec<f32> = t.split_whitespace().map(|x| pn_ui::core::value::parse_number(x, 0.0, "").map(|x| x as f32).ok_or(())).collect::<Result<_, _>>()?;
     match v[..] {
         [a, b] if a < b => Ok(Some([a, b])),
         _ => Err(()),

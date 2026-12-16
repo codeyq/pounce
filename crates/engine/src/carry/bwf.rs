@@ -98,16 +98,25 @@ fn write(m: &MediaItem, assets: &[std::sync::Arc<dyn pn_media::AudioAsset>], rat
     // (what lies before the recording and behind it is silence: what a transition plays there)
     ensure!(b > a && b > 0 && a < whole, "{} has no sound there", m.name);
     let frames = b - a;
-    let reference = (match (m.info.start_tc, m.info.tc_rate.or(m.info.video.first().map(|v| v.rate))) {
-        (Some(tc), Some(r)) => r.from_frame(tc).to_scale(rate as i64).max(0),
-        _ => 0,
-    } + a)
-        .max(0) as u64;
+    let tc = m.info.start_tc.zip(m.tc_rate());
+    let reference = (tc.map_or(0, |(tc, r)| r.from_frame(tc).to_scale(rate as i64).max(0)) + a).max(0) as u64;
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    // the rate that its timecode counts at, and whether labels are dropped (iXML 1.61, SPEED): without it the time reference is read in milliseconds
+    let speed = tc.map_or(String::new(), |(_, r)| {
+        let flag = if m.info.drop_frame && r.has_drop_frame() { "DF" } else { "NDF" };
+        format!(
+            "<SPEED><TIMECODE_RATE>{}/{}</TIMECODE_RATE><TIMECODE_FLAG>{flag}</TIMECODE_FLAG><FILE_SAMPLE_RATE>{rate}</FILE_SAMPLE_RATE><AUDIO_BIT_DEPTH>{}</AUDIO_BIT_DEPTH><TIMESTAMP_SAMPLE_RATE>{rate}</TIMESTAMP_SAMPLE_RATE><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI>{}</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_HI><TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO>{}</TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO></SPEED>",
+            r.num,
+            r.den,
+            if d == Depth::Int24 { 24 } else { 32 },
+            reference >> 32,
+            reference & 0xffff_ffff
+        )
+    });
     let tracks: String = (0..channels).map(|c| format!("<TRACK><CHANNEL_INDEX>{0}</CHANNEL_INDEX><INTERLEAVE_INDEX>{0}</INTERLEAVE_INDEX><NAME>{1} {0}</NAME></TRACK>", c + 1, "Channel")).collect();
     let field = |k: &str| esc(m.field(k));
     let ixml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><BWFXML><IXML_VERSION>1.61</IXML_VERSION><SCENE>{}</SCENE><TAKE>{}</TAKE><TAPE>{}</TAPE><NOTE>{}</NOTE><TRACK_LIST><TRACK_COUNT>{channels}</TRACK_COUNT>{tracks}</TRACK_LIST></BWFXML>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><BWFXML><IXML_VERSION>1.61</IXML_VERSION><SCENE>{}</SCENE><TAKE>{}</TAKE><TAPE>{}</TAPE><NOTE>{}</NOTE>{speed}<TRACK_LIST><TRACK_COUNT>{channels}</TRACK_COUNT>{tracks}</TRACK_LIST></BWFXML>",
         field("scene"),
         field("take"),
         field("reel"),

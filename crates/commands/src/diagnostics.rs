@@ -335,19 +335,19 @@ fn settings(app: &App) -> Value {
 /// Counts, and the kinds of media by codec.
 fn project(app: &App) -> Value {
     let p = app.project();
-    let tracks = || p.sequences.values().flat_map(|s| s.tracks());
-    let clips = || tracks().flat_map(|t| &t.clips);
+    // (a timeline that is not read is counted in its text and seen at a glance: the window asks for this with its first frame)
+    let of: Vec<pn_model::timelines::Counts> = p.sequences.counts().collect();
     let mut codecs: BTreeMap<&str, u64> = BTreeMap::new();
     for m in p.media.values() {
         let c = m.info.video.first().map(|v| v.codec.as_str()).or(m.info.audio.first().map(|a| a.codec.as_str())).unwrap_or("other");
         *codecs.entry(CODECS.iter().find(|k| **k == c).copied().unwrap_or("other")).or_default() += 1;
     }
     json!({
-        "timelines": p.sequences.len(), "tracks": tracks().count(), "clips": clips().count(),
-        "effects": clips().map(|c| c.fx.len() + c.afx.len()).sum::<usize>(),
-        "nodes": clips().filter_map(|c| c.grade.as_ref()).map(|g| g.nodes.len()).sum::<usize>(),
+        "timelines": p.sequences.len(), "tracks": of.iter().map(|n| n.tracks).sum::<usize>(), "clips": of.iter().map(|n| n.clips).sum::<usize>(),
+        "effects": of.iter().map(|n| n.effects).sum::<usize>(),
+        "nodes": of.iter().map(|n| n.nodes).sum::<usize>(),
         "media": p.media.len(), "offline": p.media.values().filter(|m| m.offline).count(), "jobs": p.queue.len(),
-        "longest_s": p.sequences.values().map(|s| s.duration().secs().round() as i64).max().unwrap_or(0),
+        "longest_s": p.sequences.glances().map(|s| s.duration.secs().round() as i64).max().unwrap_or(0),
         "repairs": p.foreign.repaired(), "codecs": codecs,
     })
 }

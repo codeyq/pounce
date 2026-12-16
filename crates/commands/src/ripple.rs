@@ -33,7 +33,8 @@ pub(crate) fn tell(a: &Args, info: &mut Value, r: &RippleReport, before: &Projec
     if none && !ripples(a) {
         return left_apart(a, info, before, after);
     }
-    let home = |id: Id| after.sequences.values().chain(before.sequences.values()).find(|s| s.track(id).is_some());
+    // (a track that an edit moved lies in a timeline that it changed: the others are looked at, and read, only when it is not there)
+    let home = |id: Id| after.sequences.changed(&before.sequences).find(|s| s.track(id).is_some()).or_else(|| after.sequences.having_id(id).chain(before.sequences.having_id(id)).find(|s| s.track(id).is_some()));
     let label = |id: Id| home(id).map_or(String::new(), |s| s.track_label(id));
     let by = |id: Id, t: Time| home(id).map_or(json!(t.secs()), |s| json!(format!("{:+}f", s.rate.to_frame_round(t))));
     let moved: Vec<Value> = r.moved.iter().map(|m| json!({"track": label(m.track), "by": by(m.track, m.by), "clips": m.clips})).collect();
@@ -51,7 +52,7 @@ pub(crate) fn tell(a: &Args, info: &mut Value, r: &RippleReport, before: &Projec
         o["captions"] = json!({"shortened": r.shortened.len(), "removed": r.gone.len()});
     }
     let (mut black, mut sync) = (vec![], vec![]);
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !std::sync::Arc::ptr_eq(w, s)) else { continue };
         if a.op() != "insert_gap" {
             black.extend(new_black(was, s, after).into_iter().map(|x| x.tell(s, after, info)));
@@ -79,7 +80,7 @@ pub(crate) fn tell(a: &Args, info: &mut Value, r: &RippleReport, before: &Projec
 /// The same of an edit that opens and closes no time, and what an edit of one clip alone (linked=false) has left to itself.
 fn left_apart(a: &Args, info: &mut Value, before: &Project, after: &Project) {
     let (mut apart, mut alone) = (vec![], vec![]);
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(was) = before.sequences.get(id).filter(|w| !std::sync::Arc::ptr_eq(w, s)) else { continue };
         apart.extend(lost_sync(was, s));
         if a.bool("linked") == Some(false) {

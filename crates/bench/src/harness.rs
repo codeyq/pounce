@@ -144,6 +144,19 @@ fn sample<R>(f: impl FnOnce() -> R) -> (R, Sample) {
     let (c, a) = (sys::counters() - c0, alloc::thread() - a0);
     (r, Sample { wall, c, a })
 }
+/// Events of several kinds in one sequence (a film opened, then its first edit, ...): each is timed and counted where it happens and reported under its
+/// own name (`Cx::steps`).
+pub struct Steps(Vec<Vec<Sample>>);
+impl Steps {
+    pub fn new(kinds: usize) -> Steps {
+        Steps((0..kinds).map(|_| vec![]).collect())
+    }
+    pub fn time<R>(&mut self, kind: usize, f: impl FnOnce() -> R) -> R {
+        let (r, s) = sample(f);
+        self.0[kind].push(s);
+        r
+    }
+}
 /// Allocations traced per benchmark with `--sites`.
 const TRACED: u32 = 600;
 /// Traces the allocations of one extra call.
@@ -309,6 +322,12 @@ impl Cx {
         let key = if name.is_empty() { "cpu_all".to_string() } else { format!("{name}.cpu_all") };
         self.value(&key, Kind::Cpu, u.cpu_ns as f64 / n.max(1) as f64);
         Ok(())
+    }
+    /// What `Steps` timed, each kind under its name.
+    pub fn steps(&mut self, names: &[&str], s: Steps) {
+        for (n, v) in names.iter().zip(&s.0) {
+            self.report(n, v, 1.0)
+        }
     }
     /// GPU work: `f` encodes and commits one frame. One frame at a time: a command buffer's time includes whatever overlaps it, and buffers
     /// in flight overlap each other. A GPU that idles between frames lowers its clock, so the minimum is the cost. Reports GPU time, wall

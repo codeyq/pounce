@@ -166,7 +166,8 @@ const C3: f64 = 2392.0 / 4096.0 * 32.0;
 /// PQ code -> nits
 pub fn pq_to_nits(e: f64) -> f64 {
     let p = e.max(0.0).powf(1.0 / M2);
-    10000.0 * ((p - C1).max(0.0) / (C2 - C3 * p)).powf(1.0 / M1)
+    // (from code 1.985 on the curve has no light; it ends at the most that it has before)
+    10000.0 * ((p - C1).max(0.0) / (C2 - C3 * p).max(1e-4)).powf(1.0 / M1)
 }
 pub fn nits_to_pq(n: f64) -> f64 {
     let y = (n.max(0.0) / 10000.0).powf(M1);
@@ -336,6 +337,22 @@ impl Transfer {
         }
         self.scene_referred() && !matches!(self, Linear | Rec709Oetf | Hlg)
     }
+    /// Codes of a log that cameras record: a signal from 0 to 1, where a file of whole numbers and a monitor end. The logs of work (DaVinci
+    /// Intermediate, ACEScct, ACEScc) are numbers that go on.
+    pub fn signal(self) -> bool {
+        self.is_log() && !matches!(self, Transfer::DavinciIntermediate | Transfer::ACEScct | Transfer::ACEScc)
+    }
+    /// What a signal (`signal`) holds of light (linear RGB of its gamut), as files of whole numbers and monitors have it: light above the top of its codes is bounded first, with the shares of
+    /// its channels, at `LOG_MOST` times the top, smoothly; then each channel is cut at the ends of the codes. Codes.
+    pub fn ended(self, light: [f64; 3]) -> [f64; 3] {
+        let (top, m) = (self.decode(1.0), light[0].max(light[1]).max(light[2]));
+        let k = if m > top { crate::drt::bounded(m, LOG_MOST * top) / m } else { 1.0 };
+        light.map(|v| self.encode(v * k).clamp(0.0, 1.0))
+    }
+    /// Its published curve has no code for light below that of code 0 (`below`): codes under 0 are Pounce's own, and no file has them.
+    pub fn ends_at_zero(self) -> bool {
+        matches!(self, Transfer::AppleLog | Transfer::MiLog)
+    }
     /// A log that is not the one tones are told in (`tone_code`).
     pub fn other_log(self) -> bool {
         self.is_log() && self != Transfer::DavinciIntermediate
@@ -384,7 +401,7 @@ impl Transfer {
             NLog => mk(TF_NLOG, &[NL_CUT_LIN, NL_CUT_CODE]),
             AppleLog | MiLog => {
                 let p = if self == AppleLog { APPLE } else { MILOG };
-                mk(TF_APPLE, &[p[0], p[1], p[2], p[3], p[4], p[5], p[2] * (p[1] - p[0]).powi(2)])
+                mk(TF_APPLE, &[p[0], p[1], p[2], p[3], p[4], p[5], p[2] * (p[1] - p[0]).powi(2), below(&p)])
             }
             CLog => mk(TF_SYMLOG, &[10.1596 / 0.9, 0.45310179 / LOG2_10, 0.12512248]),
             CLog2 => mk(TF_SYMLOG, &[87.09937546 / 0.9, 0.24136077 / LOG2_10, 0.092864125]),
@@ -428,8 +445,17 @@ fn parabolic_decode(p: &[f64; 6], v: f64) -> f64 {
     } else if v >= 0.0 {
         (v / c).sqrt() + r0
     } else {
-        r0
+        r0 + v / below(p)
     }
+}
+/// How far above the top of a log light is still told apart by its shares when the log ends (`Transfer::ended`). Four times: near grey light that is white on a display has no channel below a
+/// quarter of its brightest and is white by way of the log (at three times an orange highlight of Apple Log stays tinted, up to 4 ΔE2000); farther up a channel goes from the top to nothing
+/// across fewer codes, and tables for log monitoring are farther off.
+pub const LOG_MOST: f64 = 4.0;
+/// The published curve of Apple Log (and of Mi-Log, which has its form) has code 0 for all light from `r0` down. It goes on below code 0 here, as steep as it is where there is no light: a
+/// channel that a grade or another gamut takes below `r0` comes back under what lies over it, and codes of a file or a monitor end at 0 as they do above 1.
+fn below(p: &[f64; 6]) -> f64 {
+    -2.0 * p[2] * p[0]
 }
 fn parabolic_encode(p: &[f64; 6], x: f64) -> f64 {
     let [r0, rt, c, beta, gamma, delta] = *p;
@@ -438,7 +464,7 @@ fn parabolic_encode(p: &[f64; 6], x: f64) -> f64 {
     } else if x >= r0 {
         c * (x - r0) * (x - r0)
     } else {
-        0.0
+        (x - r0) * below(p)
     }
 }
 

@@ -179,6 +179,20 @@ pub fn handles(ui: &mut Ui, s: &mut Session, q: &Sequence, g: &Gizmos, pic: &Pic
     let o = g.boxed(ui, "crop", &now, &BoxOpts { anchor: false, line: true, land: true, across: true, ..BoxOpts::transform(look, vec2(0.0, 0.0)) });
     let round = |r: [f64; 4]| r.map(|v| (v * 1e6).round() / 1e6);
     let angle = |v: f64| ((v.clamp(-45.0, 45.0)) * 100.0).round() / 100.0;
+    // a double-click on a handle puts back what it changes (G-31): the angle, or all that was cut off
+    if let Some(p) = o.back {
+        let (what, values) = if p == OscPart::Rotate {
+            (tr("photo.straighten").text, json!({"straighten": 0.0, "crop": round(room.turned(crop, room.turn(), 0.0))}))
+        } else {
+            (name, json!({"crop": round(room.towards(crop, [0.0, 0.0, 1.0, 1.0]))}))
+        };
+        let by = match values["straighten"].as_f64() {
+            Some(to) => json!({"straighten": {"add": to - room.turn()}}),
+            None => more(crop, &values),
+        };
+        change(ui, s, &c, EditPhase::Once, what, values, by);
+        return o.busy;
+    }
     if let Some(e) = &o.edit {
         if e.phase.starts() || ui.state::<State>(key).from.is_none() {
             ui.state::<State>(key).from = Some((crop, room.turn(), ui.input.mouse))

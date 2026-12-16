@@ -55,7 +55,7 @@ impl Full {
         x.group = group;
         x.fx.push(Effect::new(fx, "glow"));
         x.markers.push(Marker { id: mark, t: f(2), ..Default::default() });
-        x.stabilization = Some(Stabilize::default());
+        x.stabilization = Some(Box::new(Stabilize::default()));
         (x.fade_in, x.fade_out) = (f(5), f(6));
         x.video.add_key(schemas::clip_video(), "opacity", Keyframe::new(f(1), 10.0)).unwrap();
         x.video.add_key(schemas::clip_video(), "opacity", Keyframe::new(f(9), 90.0)).unwrap();

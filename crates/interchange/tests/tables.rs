@@ -92,7 +92,7 @@ fn cue_lists_come_and_go() {
     // beside markers that are none; a cue of nobody yet
     let mut q = (*s).clone();
     q.markers.push(Marker { id: 900, t: Time::SECOND * 9, name: "plain".into(), ..Default::default() });
-    q.markers.push(Marker { id: 901, t: Time::SECOND * 10, name: "103".into(), note: "Hm.".into(), cue: Some(Cue::default()), ..Default::default() });
+    q.markers.push(Marker { id: 901, t: Time::SECOND * 10, name: "103".into(), note: "Hm.".into(), cue: Some(Box::new(Cue::default())), ..Default::default() });
     let mut p2 = Project { default_rate: q.rate, ..Default::default() };
     let id2 = p2.add_sequence(q.clone());
     let (files, w) = export(&p2, id2, Format::MarkerCsv, &ExportOptions::default()).unwrap();
@@ -101,9 +101,9 @@ fn cue_lists_come_and_go() {
     assert!(csv.lines().next().unwrap().ends_with(",Character"), "{csv}");
     let (mut back, b) = timeline(FrameRate::new(25, 1), 90_000);
     read(&mut back, csv.as_bytes(), "csv");
-    let was: Vec<(Time, &str, Option<&Cue>)> = q.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_ref())).collect();
+    let was: Vec<(Time, &str, Option<&Cue>)> = q.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_deref())).collect();
     let bs = back.seq(b).unwrap();
-    let is: Vec<(Time, &str, Option<&Cue>)> = bs.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_ref())).collect();
+    let is: Vec<(Time, &str, Option<&Cue>)> = bs.markers.iter().map(|m| (m.t, m.name.as_str(), m.cue.as_deref())).collect();
     assert_eq!(is, was);
 }
 fn rows(p: &Project, s: &Sequence) -> Vec<String> {

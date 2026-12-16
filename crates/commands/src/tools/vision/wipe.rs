@@ -3,7 +3,7 @@
 use super::*;
 use pn_media::{Image, ImageFormat};
 use std::path::PathBuf;
-use pn_vision::mask::{Mask, MaskTrack, SegmentOptions, Subject, chosen, file, segment, subject_at};
+use pn_vision::mask::{Mask, MaskTrack, Subject, file, find, subject_at};
 
 /// Longest side of the picture.
 const SIZE: u32 = 960;
@@ -82,9 +82,8 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Ok(t) => t,
         Err(_) => {
             let part = Part { c, what: "segmenting".into(), from: 0.0, to: 0.95 };
-            let set = SegmentOptions { subject, size, ..Default::default() };
-            let tracks = part.run(|ctl| segment(&s.f.src, s.f.media.pictured(), s.f.stream, lo, hi, s.f.view(), &set, ctl))?;
-            let t = chosen(tracks, &o).context("nothing that passes was recognised in these frames; subject and point say what it is")?;
+            let t = part.run(|ctl| find(&s.f.src, s.f.media.pictured(), s.f.stream, s.f.view(), &o, None, ctl))?;
+            let t = t.context("nothing that passes was recognised in these frames; subject and point say what it is")?;
             s.f.src.unchanged()?;
             t.keep(&o)?;
             t

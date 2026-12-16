@@ -130,6 +130,7 @@ capture	live_grade	cmd capture.liveGrade	changes
 capture	tape_out	reads
 capture	tether	cmd photo.tether	changes
 capture	cards	in edit inspector	changes
+capture	scan	only program
 capture	deck	in edit inspector	changes
 capture	batch	in edit inspector	changes
 capture	mark	cmd multicam.markReplay	adds
@@ -1034,7 +1035,7 @@ speed	freeze	cmd clip.freeze	changes
 speed	reset	value | cmd clip.freeze	changes
 speed	quality	value | in edit inspector	adds
 speed	beats	cmd beat.ramp	changes
-stabilize	analyze	cmd clip.stabilize | cmd clip.stabilizeRecorded	adds
+stabilize	analyze	cmd clip.stabilize | cmd clip.stabilizeRecorded | cmd clip.stabilizeFilm	adds
 stabilize	set	value | in edit inspector	adds
 stabilize	remove	cmd clip.unstabilize	changes
 stabilize	get	reads

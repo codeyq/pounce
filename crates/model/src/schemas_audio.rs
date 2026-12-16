@@ -113,7 +113,8 @@ static PITCH_CORRECT: [ParamDef; 6] = [
     on("formant", "Preserve Formants", "保留共振峰", true, "tune"),
     MIX,
 ];
-const HARMONIES: &[&str] = &["third_up", "fifth_up", "third_fifth_up", "octave_up", "third_down", "octave_down"];
+// (a new one at the end: projects keep the number of the one they chose)
+const HARMONIES: &[&str] = &["third_up", "fifth_up", "third_fifth_up", "octave_up", "third_down", "octave_down", "fifth_down"];
 static HARMONY: [ParamDef; 5] = [
     ch("tonic", "Key", "调", TUNE_KEYS, 0, "harmony"),
     ch("scale", "Musical Scale", "音阶", TUNE_SCALES, 1, "harmony"),

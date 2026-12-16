@@ -356,13 +356,13 @@ impl Query {
                 "rating" => number() || word(&["reject", "rejected", "x"]),
                 "used" => number() || word(&["yes", "true", "no", "false"]),
                 "kind" => word(&["video", "audio", "sound", "still", "image"]),
-                "offline" | "proxy" | "log" | "edited" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]),
+                "offline" | "proxy" | "log" | "edited" | "good" | "sub" => yes(v).is_some(),
                 "group" => number() || word(&["yes", "no"]),
                 "sound" => SOUNDS.iter().any(|s| *s == v),
                 "date" => date_like(v),
                 "meta" => v.contains('='),
                 "label" => v == "any" || serde_json::from_value::<LabelColor>(serde_json::json!(v)).is_ok(),
-                "place" => word(&["yes", "no", "1", "0", "true", "false", "是", "否"]) || near(v).is_some(),
+                "place" => yes(v).is_some() || near(v).is_some(),
                 _ => true,
             };
             (!good).then(|| format!("{f}:{v} can match nothing: {f} is {}", FIELDS[t.field.unwrap_or(0)].1))
@@ -512,8 +512,17 @@ pub fn bin_paths(p: &Project) -> std::collections::HashMap<pn_base::Id, String> 
 fn share_of(heard: &str, kind: &str) -> Option<f64> {
     heard.split(", ").find_map(|p| p.strip_prefix(kind)?.trim().strip_suffix('%')?.trim().parse().ok())
 }
-fn yes(v: &str) -> bool {
-    !matches!(v, "no" | "0" | "false" | "否")
+/// Yes or no, as a search says it; None: neither, and such a term matches nothing (`Query::unknown` says so).
+fn yes(v: &str) -> Option<bool> {
+    match v {
+        "yes" | "1" | "true" | "是" => Some(true),
+        "no" | "0" | "false" | "否" => Some(false),
+        _ => None,
+    }
+}
+/// It is so, as asked: `place:yes` of what has a place.
+fn so(it: bool, v: &str) -> bool {
+    yes(v) == Some(it)
 }
 fn label(m: &MediaItem) -> String {
     serde_json::to_value(m.label).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -672,15 +681,15 @@ impl Term {
             "note" => has(&m.notes, v),
             "key" => m.keywords.iter().any(|k| has(k, v)),
             "bin" => has(a.bin, v) || self.op == Op::Same && a.bin.rsplit('/').next().is_some_and(|b| b.to_lowercase() == v),
-            "offline" => a.offline == yes(v),
+            "offline" => so(a.offline, v),
             "place" => match near(v) {
                 Some((at, km)) => m.located().is_some_and(|p| apart(p, at) <= km),
-                None => m.located().is_some() == yes(v),
+                None => so(m.located().is_some(), v),
             },
-            "proxy" => m.proxy().is_empty() != yes(v),
-            "log" => (m.info.has_video() && pn_color::space(m.color_space()).scene_referred()) == yes(v),
+            "proxy" => so(!m.proxy().is_empty(), v),
+            "log" => so(m.info.has_video() && pn_color::space(m.color_space()).scene_referred(), v),
             "seen" => match v {
-                "yes" | "no" => m.seen.iter().any(|s| s.is_of(m)) == yes(v),
+                "yes" | "no" => so(m.seen.iter().any(|s| s.is_of(m)), v),
                 v => match a.text {
                     Some(t) => t.split_once(SEEN).is_some_and(|t| t.1.contains(v)),
                     None => seen_in(m).contains(v),
@@ -688,20 +697,20 @@ impl Term {
             },
             // kept by `media_analyze op=sound`: "speech 82 %, music 12 %"
             "sound" => match v {
-                "yes" | "no" => !meta("sound.kind").is_empty() == yes(v),
+                "yes" | "no" => so(!meta("sound.kind").is_empty(), v),
                 v => meta("sound.kind") == v || share_of(meta("sound.heard"), v).is_some_and(|s| s >= 25.0),
             },
-            "good" => m.good == yes(v),
-            "edited" => a.edited == yes(v),
+            "good" => so(m.good, v),
+            "edited" => so(a.edited, v),
             "group" => match v {
-                "yes" | "no" => (a.set > 1) == yes(v),
+                "yes" | "no" => so(a.set > 1, v),
                 v => num(self.op, a.set as f64, v),
             },
             "album" => match v {
-                "yes" | "no" => !a.albums.is_empty() == yes(v),
+                "yes" | "no" => so(!a.albums.is_empty(), v),
                 v => a.albums.lines().any(|n| has(n, v)),
             },
-            "sub" => m.limit.is_some() == yes(v),
+            "sub" => so(m.limit.is_some(), v),
             // a scene is the whole word: "1" is not "12"
             k @ ("scene" | "shot" | "take") => match (self.op, m.field(k)) {
                 (Op::Is | Op::Same, x) => x.to_lowercase() == v,
@@ -720,7 +729,7 @@ impl Term {
                 let seen = m.info.meta.get("faces.people").into_iter().flat_map(|s| s.split(", "));
                 let mut named = heard.chain(seen).filter(|s| !s.trim().is_empty());
                 match v {
-                    "yes" | "no" => named.next().is_some() == yes(v),
+                    "yes" | "no" => so(named.next().is_some(), v),
                     v => named.any(|s| has(s, v)),
                 }
             }
@@ -829,6 +838,11 @@ mod tests {
         assert!(is(&m, "place:-33.86,151.21") && !is(&m, "place:48.8606,2.3376"));
         assert!((apart([48.8584, 2.2945], [48.8606, 2.3376]) - 3.16).abs() < 0.05, "{}", apart([48.8584, 2.2945], [48.8606, 2.3376]));
         assert!(Query::parse("place:paris place:91,0 place:yes place:1,2,0").unknown().len() == 3, "{:?}", Query::parse("place:paris place:91,0").unknown());
+        // and what is said to match nothing matches nothing, of a photo with a place and of one without
+        let bare = zf();
+        for q in ["place:paris", "place:91,0", "place:48.85,2.35,0", "place:48.85,2.35,-5", "place:0,0", "good:maybe", "offline:paris", "sub:x"] {
+            assert!(!Query::parse(q).unknown().is_empty() && !is(&m, q) && !is(&bare, q), "{q}")
+        }
     }
     /// A question that nobody means is read all the same, and ends.
     #[test]

@@ -20,13 +20,15 @@ While one is on, a sign in the bottom bar says how many are. Press it to see wha
 
 Look for new versions stands there too. It opens Pounce to nobody: once a week at most the public list of releases is read ([New versions](index.md#new-versions)).
 
+Apple Maps on the photo map also stands there. It opens Pounce to nobody: the [Map](photos.md#map) of an album asks Apple for the part of the world that is seen, so Apple learns roughly where those photos were taken. While it is off, the Map draws lines of latitude and longitude.
+
 ## Control surfaces
 
 1. Switch Control surfaces on. The section Control surfaces of the settings lists the devices.
 2. For a desk, choose what it speaks: Mackie Control or HUI. Its faders, knobs and transport then move those of Pounce, and its displays and lamps follow.
-3. For every other control: press a parameter, choose **Learn a control** (menu Edit), and move the control. One movement is one step of undo.
+3. For every other control: press a parameter, choose **Learn a control** (menu Edit), and move the control or press the key. One movement is one step of undo. A key needs no switch. Esc ends the learning and learns nothing.
 
-- A control can belong to a thing (the volume of A1), or to what is chosen at that moment, and to one page of the window. This is set by command, as are controls that run a command:
+- A control can belong to a thing (the volume of A1), or to what is chosen at that moment, and to one page of the window (Media, Quick, Edit, Comp, Colour, Audio, Deliver or Photo: `media`, `cut`, `edit`, `compose`, `color`, `audio`, `deliver`, `photo`). This is set by command, as are controls that run a command:
 
 ```sh
 pounce call device '{"op":"midi_map","control":"midi:*/cc/1/16","param":"selected.opacity"}'
@@ -36,6 +38,7 @@ pounce call device '{"op":"hid_map","control":"hid:ShuttleXpress/button/3","comm
 - What a command on a control, or a step of a macro, does with files is done with the files that you meant when you made it. Where an item of the project is another file by then, nothing is done, and it says so.
 - Faders and keys of a desk, and the addresses below, work without being set. Only you can put something else there.
 - Jog wheels, shuttles, macro pads, game controllers and 3D mice are asked about once, by their name, before Pounce opens them. Keyboards, mice and headsets are never opened.
+- Keys of the keyboard, and of macro pads that type keys, are controls too: Learn a control and press the key, and a page or a command is set as for any control (`hid:keys/f13`). On the page of its profile the key does what the profile says, also where it is a shortcut, and menus and tooltips there do not show it beside that command; on other pages it is the key it always is. While you type into a field, the field gets the keys that it takes, and a key of a profile that it does not take does nothing. Pounce opens no device for this, and Control surfaces need not be on. Keys that never reach the window cannot be used: those of macOS and of the menu bar (such as `⌘Q`, `⌘H`, `⌥⌘H`, `⌘M`, `⌃⌘Q`, `⌘Tab`, `⌘Space`, `⌥⌘Space`, `⌥⌘D`, `⌘F5`, `⇧⌘3`, `⌃⇧⌘3`, `⌃F1` to `⌃F8`), Esc, and F21 to F24. macOS uses `F11` for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control, and `F14` and `F15` for the brightness of the display unless that is turned off there under Display. Agents can use only keys that are no shortcut. A profile that is imported belongs to nobody: where one of its keys is a shortcut, the shortcut stays, and where a profile of yours has the key on the same page, yours stays; the import says which keys these are. The keyboard overview (`⌘/`) and the section Control surfaces of the settings show these keys.
 - Faders that write automation do so while it plays, as those of the mixer do.
 - **MIDI time code** goes through this switch too: [Audio](audio.md#timecode).
 

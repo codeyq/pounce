@@ -76,7 +76,7 @@ fn params(s: &mut Suite) {
     });
 }
 /// Nothing is given back any more on other threads (what rows before this one held).
-fn settled() {
+pub(crate) fn settled() {
     for _ in 0..200 {
         let b = crate::alloc::live_bytes();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -305,6 +305,33 @@ fn edits(s: &mut Suite) {
             Ok(())
         });
     }
+    s.add(Weight::Cpu, "model.memory.later", "what a film of 10,128 clips in 100 timelines holds once it is open: its other timelines read later, and read whole", |c| {
+        let dir = std::env::temp_dir().join(format!("pounce-bench-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let f = dir.join("large.pounce");
+        Document::new(large_film()).save(Some(&f))?;
+        let whole = dir.join("whole.pounce");
+        std::fs::write(&whole, std::fs::read(&f)?)?;
+        let mut held = |g: &std::path::Path| -> Result<(f64, usize)> {
+            settled();
+            let b0 = crate::alloc::live_bytes();
+            let p = serialize::load_project(g)?;
+            let n = p.sequences.glances().count() + use_counts(&p).len();
+            let held = (crate::alloc::live_bytes() - b0) as f64;
+            let unread = p.sequences.unread();
+            drop(black_box((p, n)));
+            Ok((held, unread))
+        };
+        let (later, unread) = held(&f)?;
+        let (all, none) = held(&whole)?;
+        let _ = std::fs::remove_file(&f);
+        let _ = std::fs::remove_file(&whole);
+        let _ = std::fs::remove_dir(&dir);
+        ensure!(unread == 99 && none == 0, "read later: {unread} unread; read whole: {none}");
+        c.value("bytes_read_later", Kind::Bytes, later);
+        c.value("bytes_read_whole", Kind::Bytes, all);
+        Ok(())
+    });
     s.add(Weight::Cpu, "model.history.memory", "memory of 500 undo steps on 5,000 clips", |c| {
         let d = Document::new(scene::project(5_000));
         let (seq, clip) = scene::middle(&d.snapshot());
@@ -319,4 +346,40 @@ fn edits(s: &mut Suite) {
         c.value("bytes_per_step", Kind::Bytes, (crate::alloc::live_bytes() - b0) as f64 / 499.0);
         Ok(())
     });
+}
+/// A large film: 1,000 shots with their sound and titles in the open timeline, about 24 in each of 99 others, 5,000 media.
+pub(crate) fn large_film() -> Project {
+    let r = FrameRate::new(25, 1);
+    let mut p = Project::default();
+    let d = r.from_frame(100_000);
+    let m: Vec<Id> = (0..5_000)
+        .map(|i| {
+            let v = VideoStream { codec: "h264".into(), rate: r, duration: d, width: 3840, height: 2160, frames: 100_000, par: 1.0, ..Default::default() };
+            let a = AudioStream { codec: "aac".into(), sample_rate: 48000, channels: 2, duration: d, ..Default::default() };
+            let info = MediaInfo { duration: d, video: vec![v], audio: vec![a], ..Default::default() };
+            p.add_media(MediaItem { name: format!("C{i:04}.MP4"), path: format!("/no/such/disk/C{i:04}.MP4"), info, offline: true, ..Default::default() })
+        })
+        .collect();
+    let mut film = 0;
+    for t in 0..100usize {
+        let n = if t == 0 { 1000i64 } else { 24 };
+        let (mut v, mut a, mut o) = (vec![], vec![], vec![]);
+        for i in 0..n {
+            let link = p.new_id();
+            let x = Clip { id: p.new_id(), link, media: m[(t * 37 + i as usize) % m.len()], name: format!("shot {i}"), start: r.from_frame(50 * i), dur: r.from_frame(50), src_in: r.from_frame(1000 + i), ..Default::default() };
+            a.push(Arc::new(Clip { id: p.new_id(), ..x.clone() }));
+            v.push(Arc::new(x));
+            let mut c = Clip { id: p.new_id(), kind: ClipKind::Title, name: format!("title {i}"), start: r.from_frame(50 * i + 5), dur: r.from_frame(20), ..Default::default() };
+            c.gen_params.set_text("text", &format!("title {i}"));
+            o.push(Arc::new(c));
+        }
+        let mut track = |kind, clips| Arc::new(Track { id: p.new_id(), kind, clips, ..Default::default() });
+        let (video, audio) = (vec![track(TrackKind::Video, v), track(TrackKind::Video, o)], vec![track(TrackKind::Audio, a)]);
+        let s = p.add_sequence(Sequence { name: format!("Reel {t}"), rate: r, width: 1920, height: 1080, video, audio, ..Default::default() });
+        if t == 0 {
+            film = s
+        }
+    }
+    p.active_sequence = film;
+    p
 }

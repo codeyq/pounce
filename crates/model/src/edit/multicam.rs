@@ -211,7 +211,8 @@ pub fn add_angle(p: &mut Project, id: Id, a: &Angle) -> Result<usize> {
 /// Clips of other timelines that show or play this angle.
 pub fn angle_users(p: &Project, id: Id, angle: usize) -> Vec<(Id, Id)> {
     let uses = |c: &ClipRef| c.kind == ClipKind::Multicam && c.sequence == id && c.angle as usize == angle;
-    p.sequences.values().flat_map(|s| s.tracks().flat_map(|t| &t.clips).filter(|c| uses(c)).map(|c| (s.id, c.id))).collect()
+    // (of timelines that are not read, those that show it at a glance)
+    p.sequences.showing(&[id]).flat_map(|s| s.tracks().flat_map(|t| &t.clips).filter(|c| uses(c)).map(|c| (s.id, c.id))).collect()
 }
 /// Takes an angle out of the multicam timeline; clips that show it keep it from going.
 pub fn remove_angle(p: &mut Project, id: Id, angle: usize) -> Result<()> {

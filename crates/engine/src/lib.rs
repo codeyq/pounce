@@ -2,7 +2,7 @@
 pub mod adaptive;
 pub mod analysis;
 pub mod angles;
-mod asleep;
+pub mod asleep;
 pub mod background;
 pub mod burnin;
 pub mod drawn;
@@ -274,6 +274,13 @@ impl Engine {
             frames,
         });
         engine.playback.set_cache(engine.cache.clone());
+        // whoever resumes a render is there: everything wakes, not only the render (a program, once the clocks say so: `Engine::resumed`)
+        let w = Arc::downgrade(&engine);
+        engine.exporter.set_waker(move |how| {
+            if let Some(e) = w.upgrade() {
+                e.resumed(how);
+            }
+        });
         background::connect(&engine);
         proxies::connect(&engine);
         health::connect(&engine);

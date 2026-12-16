@@ -234,6 +234,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("'{}' has no automation mode; {}", "It has no automation mode", "它没有自动化模式"),
     // sound
     ("'{}' has no media of its own", "{0} has no recording of its own", "{0} 没有自己的录音"),
+    ("'{}' has no sound: give a clip of sound, or one of a picture whose sound is linked to it", "{0} has no sound: choose a clip of sound, or a picture whose sound is linked to it", "{0} 没有声音：请选声音片段，或声音与之链接的画面片段"),
     ("the range is too short for a spectrum {}", "The range is too short for a spectrum", "范围太短，无法计算频谱"),
     ("{}: {} is not within the media, {}", "Not within the recording", "不在录音范围内"),
     ("longer than an hour; give from and to", "Longer than an hour: set an in and an out mark", "超过一小时，请设置入点和出点"),
@@ -290,6 +291,6 @@ pub(crate) const REFUSED: &[Line] = &[
     ("'{}' is of {}, and none of the clips is", "The preset does not fit the clips that are chosen", "预设不适用于所选片段"),
     ("there is nothing long and straight in the picture of clip:{} that says how its lens bends: at= a moment with walls, frames or a horizon, or param_set distort by eye", "Nothing long and straight is in the picture: choose a moment with walls, frames or a horizon", "画面中没有足够长的直线：请选有墙、框或地平线的时刻"),
     ("the file of {} '{}' names neither a lens nor a camera: a profile would fit nothing (library op=save, kind=section, section=lens keeps the values)", "The file names neither a lens nor a camera", "文件没有注明镜头或摄影机"),
-    ("{} '{}' has nothing to keep: no distort and no chromatic_correction", "The clip has no lens correction to keep", "片段没有可保存的镜头校正"),
+    ("{} '{}' has nothing to keep: no distort, no distort_edge and no chromatic_correction", "The clip has no lens correction to keep", "片段没有可保存的镜头校正"),
     ("none of the clips has a profile: {}", "There is no profile for the lens of these clips", "没有适合这些片段的镜头配置"),
 ];

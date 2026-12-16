@@ -327,10 +327,13 @@ pub fn effects(ui: &mut Ui, s: &mut Session, list: &[Effect], owner: Id) {
         let a = format!("fx:{}", e.id);
         ui.push_scope(("fx", e.id as usize));
         let o = Obj::Fx(owner, e.id);
-        let out = Section::new(Caption::keyed(sc.id, schema_name(sc))).addr(&a).enable(Some(e.enabled)).modified(sc.defs.iter().any(|d| !e.params.is_default(d.id))).show(ui);
+        let out = Section::new(Caption::keyed(sc.id, schema_name(sc))).addr(&a).enable(Some(e.enabled)).modified(sc.defs.iter().any(|d| !e.params.is_default(d.id))).object(true).show(ui);
         reveal(ui, &a, out.resp.rect);
         if out.resp.pressed {
             s.set_sub(o.clone());
+        }
+        if out.opened {
+            crate::verbs::object::open_object(s, ui, &o);
         }
         if out.toggled {
             s.run(ui, "fx", json!({"op": if e.enabled { "disable" } else { "enable" }, "fx": a, "label": switch_word(e.enabled, schema_name(sc))}));

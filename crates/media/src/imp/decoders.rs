@@ -7,7 +7,7 @@ use objc2_video_toolbox::*;
 use std::ptr::NonNull;
 
 /// Codecs that are asked for: (name, how the system calls it, a picture format it makes, can a session be opened without a stream).
-const CODECS: &[(&str, &[u8; 4], &[u8; 4], bool)] = &[
+pub const CODECS: &[(&str, &[u8; 4], &[u8; 4], bool)] = &[
     ("H.264", b"avc1", b"420v", false),
     ("H.265", b"hvc1", b"x420", false),
     ("ProRes 422", b"apcn", b"sv22", true),
@@ -53,16 +53,11 @@ fn one(c: &(&'static str, &'static [u8; 4], &'static [u8; 4], bool)) -> DecoderI
     // SAFETY: valid format description and out pointer.
     let r = unsafe { VTCopyVideoDecoderExtensionProperties(&fd, NonNull::from(&mut p)) };
     if let Some(d) = own(p as *mut CFDictionary).filter(|_| r == 0) {
-        let d = typed(&d);
-        // SAFETY: constant keys.
-        let words = unsafe { [kVTExtensionProperties_ExtensionNameKey, kVTExtensionProperties_ContainingBundleNameKey, kVTExtensionProperties_ExtensionIdentifierKey] };
-        let words: Vec<String> = words.iter().filter_map(|k| get_str(d, k)).filter(|s| !s.is_empty()).collect();
-        (o.by, o.extension) = ("extension", words.join(" · "));
+        (o.by, o.extension) = ("extension", extension_words(&d));
         return o;
     }
-    // the status that says that an extension is there and switched off
-    if r == -17697 {
-        o.note = "a media extension for it is installed but switched off (System Settings, General, Login Items & Extensions)".into();
+    if r == SWITCHED_OFF {
+        o.note = OFF.into();
     }
     if vt::hardware_supported(code) {
         o.by = "hardware";
@@ -81,6 +76,35 @@ fn one(c: &(&'static str, &'static [u8; 4], &'static [u8; 4], bool)) -> DecoderI
         o.note = "no decoder; a media extension or Apple's Pro Video Formats may add one".into();
     }
     o
+}
+/// The status that says that a media extension for it is there and switched off (VTErrors.h, kVTExtensionDisabledErr).
+pub const SWITCHED_OFF: i32 = -17697;
+pub const OFF: &str = "a media extension for it is installed but switched off (System Settings, General, Login Items & Extensions)";
+/// An extension by what the system says of it (VTUtilities.h, VTExtensionPropertiesKey): its name, the application that brought it, its identifier.
+pub fn extension_words(d: &CFDictionary) -> String {
+    let d = typed(d);
+    // SAFETY: constant keys.
+    let words = unsafe { [kVTExtensionProperties_ExtensionNameKey, kVTExtensionProperties_ContainingBundleNameKey, kVTExtensionProperties_ExtensionIdentifierKey] };
+    let words: Vec<String> = words.iter().filter_map(|k| get_str(d, k)).filter(|s| !s.is_empty()).collect();
+    words.join(" · ")
+}
+/// The media extension that decodes a codec; asked once a process, as extensions are registered once.
+pub fn decoder_extension(codec: &str, fourcc: &str) -> Option<String> {
+    static KNOWN: parking_lot::Mutex<Option<std::collections::HashMap<u32, Option<String>>>> = parking_lot::Mutex::new(None);
+    let entry: [u8; 4] = fourcc.as_bytes().try_into().ok()?;
+    let code = format::codec_type(codec, entry);
+    if let Some(e) = KNOWN.lock().get_or_insert_default().get(&code) {
+        return e.clone();
+    }
+    vt::register_for(codec);
+    let e = format::describe(code, 1920, 1080, &[], false).ok().and_then(|fd| {
+        let mut p: *const CFDictionary = std::ptr::null();
+        // SAFETY: valid format description and out pointer; a dictionary that comes is +1.
+        let r = unsafe { VTCopyVideoDecoderExtensionProperties(&fd, NonNull::from(&mut p)) };
+        own(p as *mut CFDictionary).filter(|_| r == 0).map(|d| extension_words(&d))
+    });
+    KNOWN.lock().get_or_insert_default().insert(code, e.clone());
+    e
 }
 /// A decoder for DNx that came with Apple's Pro Video Formats or an extension.
 pub fn system_has_dnx() -> bool {

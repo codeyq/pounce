@@ -562,6 +562,8 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     ui.cmds.enable("clip.decompose", target.and(if one.as_ref().is_some_and(|c| c.is_nested()) { Ok(()) } else { why("cut.not_compound") }));
     ui.cmds.enable("clip.multicam", if s.ids(Kind::Media).len() > 1 { Ok(()) } else { why("cut.need_media") });
     let angles = one.as_ref().filter(|c| c.kind == ClipKind::Multicam).and_then(|c| s.f.p.seq(c.sequence)).map_or(0, |n| n.video.len());
+    // (a number is for what carries it; where nothing does it says so. Asked once: in an album of 2,000 chosen photos it is a list of them)
+    let carries = !crate::photo_grid::meant(s).is_empty() || !s.ids(Kind::Media).is_empty();
     for n in 1..=9usize {
         let id = format!("angle.{n}");
         if n <= angles {
@@ -572,8 +574,6 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
             let r = trf("cut.no_angle", &[("n", &n.to_string())]);
             ui.cmds.enable(&id, Err(&r));
         }
-        // (a number is for what carries it; where nothing does it says so)
-        let carries = !crate::photo_grid::meant(s).is_empty() || !s.ids(Kind::Media).is_empty();
         let why = if carries { None } else { ui.cmds.reason(&format!("angle.{n}")).map(str::to_string) };
         ui.cmds.enable(&format!("number.{n}"), why.as_deref().map_or(Ok(()), Err));
         for k in ["v", "a"] {

@@ -1,6 +1,7 @@
 //! Capture cards in the settings: the section Capture cards has their plug-ins, which the person allows and looks for; their inputs are then sources like cameras in Screen and camera recording,
 //! where the deck behind the one that is ticked is driven, and a list of places of its tape is recorded. Everything is `capture op=cards|deck|batch`, by the person's hand alone.
 use crate::allowed;
+use crate::number_field::Number;
 use crate::outside::{ask, line};
 use crate::session::Session;
 use pn_media::card;
@@ -40,8 +41,8 @@ pub struct Cards {
     seen: Option<Instant>,
     cue: String,
     /// What a batch is begun with: seconds before every place, frames more on each side, and what it is written in.
-    preroll: String,
-    handles: String,
+    preroll: Option<f64>,
+    handles: Option<f64>,
     codec: usize,
     list: Option<Ticket<Vec<PathBuf>>>,
     /// The batch that was said to be done.
@@ -169,20 +170,25 @@ pub fn ui(ui: &mut Ui, s: &mut Session, one: Option<&str>) {
         tell(s, ui, json!({"op": "deck", "action": "cue", "source": x.id, "timecode": cue.trim()}))
     }
     s.win.outside.cards.cue = cue;
-    let (mut before, mut more, mut codec) = (std::mem::take(&mut s.win.outside.cards.preroll), std::mem::take(&mut s.win.outside.cards.handles), s.win.outside.cards.codec);
-    let at = crate::outside::beside(ui, tr("cards.preroll").text);
-    TextField::new(Caption::keyed("cards.preroll", tr("cards.preroll").text)).placeholder("5").at(at).show(ui, &mut before);
-    let at = crate::outside::beside(ui, tr("cards.handles").text);
-    TextField::new(Caption::keyed("cards.handles", tr("cards.handles").text)).placeholder("0").at(at).show(ui, &mut more);
+    let (mut before, mut more, mut codec) = (s.win.outside.cards.preroll, s.win.outside.cards.handles, s.win.outside.cards.codec);
+    // (with what a batch has that says nothing else, as the command has it)
+    for (key, arg, now, usual, decimals) in [("cards.preroll", "preroll", &mut before, 5.0, 1), ("cards.handles", "handles", &mut more, 0.0, 0)] {
+        let name = tr(STRINGS.iter().find(|x| x.0 == key).map_or("", |x| x.0)).text;
+        let at = crate::outside::beside(ui, name);
+        let n = Number::of(key, name, "capture", arg).usual(usual).decimals(decimals);
+        if let Some(x) = n.show(ui, at, Some(now.unwrap_or(usual))) {
+            *now = x.v
+        }
+    }
     let at = crate::outside::beside(ui, tr("cards.codec").text);
     let items = CODECS.map(|c| Choice::new(c.0, c.1));
     Dropdown::new(Caption::keyed("cards.codec", tr("cards.codec").text), &items).at(at).show(ui, &mut codec);
     let mut begin = json!({"op": "batch", "action": "start", "source": x.id, "codec": CODECS[codec.min(CODECS.len() - 1)].0});
-    if let Ok(n) = before.trim().replace(',', ".").parse::<f64>() {
+    if let Some(n) = before {
         begin["preroll"] = json!(n)
     }
-    if let Ok(n) = more.trim().parse::<i64>() {
-        begin["handles"] = json!(n)
+    if let Some(n) = more {
+        begin["handles"] = json!(n as i64)
     }
     (s.win.outside.cards.preroll, s.win.outside.cards.handles, s.win.outside.cards.codec) = (before, more, codec.min(CODECS.len() - 1));
     ui.row(28.0, |ui| {

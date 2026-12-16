@@ -94,6 +94,10 @@ pub fn touched(p: &Picture, points: &[[f32; 2]], radius: f32) -> Result<Option<T
 type Part = (Box2, Picture, Vec<f32>);
 /// How much of the edge of what is looked at a thing may be over that is whole.
 const WHOLE: f32 = 0.06;
+/// A press is on a thing that comes so near its middle (of its radius), however little of the press it covers.
+const NEAR: f32 = 1.0 / 3.0;
+/// So many times what the pieces around a stroke show cut off (pressed on the tip of a tail) is looked at again around all that is seen of it.
+const AGAIN: usize = 2;
 /// A smaller picture.
 fn small(p: &Picture) -> Picture {
     let k = p.w.max(p.h).div_ceil(1024).max(1);
@@ -119,7 +123,7 @@ fn colours(p: &Picture, t: &kept::Kept) -> Vec<[f32; 3]> {
     v
 }
 /// Two things of which most has the same colours.
-fn look_alike(a: &[[f32; 3]], b: &[[f32; 3]]) -> bool {
+pub(super) fn look_alike(a: &[[f32; 3]], b: &[[f32; 3]]) -> bool {
     if a.len() < 24 || b.len() < 24 {
         return false;
     }
@@ -181,8 +185,22 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
     let size = (b.w * o.aspect).max(b.h);
     let mut best: Option<(f32, Box2, Picture, Mask, bool)> = None;
     let mut seen: Vec<Box2> = vec![];
-    for k in [0.3, 0.9, 2.4, 9.0] {
-        let area = wider(&b, (size * k).max(0.04), o.aspect);
+    // (pieces around the stroke, and whether people are looked for there)
+    let mut areas: Vec<(Box2, bool)> = [0.3, 0.9, 2.4, 9.0].iter().map(|k| (wider(&b, (size * k).max(0.04), o.aspect), *k > 1.0)).collect();
+    let (mut next, mut again, mut cut_off) = (0, 0, None::<Box2>);
+    while next < areas.len() {
+        let people = areas[next].1;
+        next += 1;
+        if next == areas.len() && again < AGAIN {
+            again += 1;
+            areas.push((b, true))
+        }
+        if next > 4 {
+            // (around all that was seen cut off by its piece, where the best so far is not whole)
+            let Some(t) = cut_off.filter(|_| best.as_ref().is_some_and(|x| !x.4)) else { break };
+            areas[next - 1].0 = wider(&t, (t.w * o.aspect).max(t.h) * 0.5, o.aspect);
+        }
+        let area = areas[next - 1].0;
         if seen.contains(&area) {
             continue;
         }
@@ -193,7 +211,7 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
         }
         let area = lies(p, &area, &part);
         let mut list = apple::instance_masks(&part, Instances::Foreground)?;
-        if k > 1.0 {
+        if people {
             list.extend(apple::instance_masks(&part, Instances::Person)?)
         }
         for m in list.iter().map(|m| Mask::of(m, part.w, part.h)) {
@@ -202,6 +220,8 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
             let m = under(m, &area, o, step);
             let (mut own, mut both, mut all, mut edge) = (0f32, 0f32, 0f32, 0f32);
             let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            // (of a press, how near it comes to its middle)
+            let mut close = f32::MAX;
             for y in (0..part.h as usize).step_by(step) {
                 for x in (0..part.w as usize).step_by(step) {
                     let q = [area.x + (x as f32 + 0.5) / part.w as f32 * area.w, area.y + (y as f32 + 0.5) / part.h as f32 * area.h];
@@ -210,7 +230,10 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
                     all += c;
                     both += v * c;
                     if v > 0.5 {
-                        (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(q[k]), hi[k].max(q[k])))
+                        (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(q[k]), hi[k].max(q[k])));
+                        if o.dot {
+                            close = close.min(((q[0] - o.points[0][0]) * o.aspect).hypot(q[1] - o.points[0][1]))
+                        }
                     }
                     let cut = (x < step && area.x > 0.0) || (y < step && area.y > 0.0) || (x + step >= part.w as usize && area.x + area.w < 1.0) || (y + step >= part.h as usize && area.y + area.h < 1.0);
                     if cut { edge += v }
@@ -219,7 +242,9 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
             if own < 12.0 || all < 1.0 || hi[0] <= lo[0] {
                 continue;
             }
-            let (over, of_it) = (both / all, both / own);
+            // (a press is on what comes near its middle, also where that is thinner than the press: the tip of a tail)
+            let on = o.dot && close <= o.radius * NEAR;
+            let (over, of_it) = (if on { 1.0 } else { both / all }, both / own);
             // most of the stroke is over it, and it over most of it; a press means all that is there
             let theirs = Box2::new(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
             // (a scribble has no width)
@@ -231,6 +256,9 @@ fn told(p: &Picture, o: &Over) -> Result<Option<(Part, bool)>> {
             let alike = both / (theirs.area() + b.area() - both).max(1e-9);
             // (what is cut off by the part that is looked at is not whole there; at the edge of the photo it is)
             let cut = edge * step as f32 / (part.w + part.h) as f32;
+            if cut > WHOLE {
+                cut_off = Some(cut_off.map_or(theirs, |c| c.union(&theirs)))
+            }
             if cut > 0.5 {
                 continue;
             }
@@ -265,39 +293,55 @@ fn under(m: Mask, area: &Box2, o: &Over, step: usize) -> Mask {
 }
 
 /// Colours that are near each other, some kinds of them (a mixture of Gaussians).
-struct Kinds(Vec<([f32; 3], [f32; 6], f32)>);
+pub(super) struct Kinds(Vec<([f32; 3], [f32; 6], f32)>);
 impl Kinds {
-    fn of(v: &[[f32; 3]]) -> Kinds {
+    pub(super) fn of(v: &[[f32; 3]]) -> Kinds {
         const N: usize = 6;
-        let d = |a: &[f32; 3], b: &[f32; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>();
         // the first in the middle, each other one where it is farthest from those
         let mut at: Vec<[f32; 3]> = vec![{ let n = v.len() as f32; let mut m = [0f32; 3]; v.iter().for_each(|c| (0..3).for_each(|k| m[k] += c[k] / n)); m }];
-        let mut near: Vec<f32> = v.iter().map(|c| d(c, &at[0])).collect();
+        let mut near: Vec<f32> = vec![f32::MAX; v.len()];
+        nearer(v, &at[0], &mut near);
         while at.len() < N {
-            // (not the very farthest: a single place is no kind)
-            let mut by: Vec<usize> = (0..v.len()).collect();
-            let k = v.len() * 95 / 100;
-            by.select_nth_unstable_by(k.min(v.len() - 1), |a, b| near[*a].total_cmp(&near[*b]));
-            let c = v[by[k.min(v.len() - 1)]];
-            near.iter_mut().zip(v).for_each(|(n, x)| *n = n.min(d(x, &c)));
+            // (not the very farthest: a single place is no kind; each distance beside its colour's number, which is as large as a number alone)
+            let mut by: Vec<(f32, u32)> = near.iter().zip(0..).map(|(n, i)| (*n, i)).collect();
+            let k = (v.len() * 95 / 100).min(v.len() - 1);
+            by.select_nth_unstable_by(k, |a, b| a.0.total_cmp(&b.0));
+            let c = v[by[k].1 as usize];
+            nearer(v, &c, &mut near);
             at.push(c)
         }
-        let mut of = vec![0usize; v.len()];
+        let mut of = vec![0u32; v.len()];
         for _ in 0..6 {
-            of.par_iter_mut().zip(v).for_each(|(o, c)| *o = (0..N).min_by(|a, b| d(c, &at[*a]).total_cmp(&d(c, &at[*b]))).unwrap_or(0));
-            let mut s = [([0f32; 3], 0f32); N];
-            of.iter().zip(v).for_each(|(o, c)| { (0..3).for_each(|k| s[*o].0[k] += c[k]); s[*o].1 += 1.0 });
-            (0..N).filter(|i| s[*i].1 > 0.0).for_each(|i| at[i] = s[i].0.map(|x| x / s[i].1))
+            // (the nearest, the first of those as near: some colours at once)
+            for (of, v) in of.chunks_mut(LANES).zip(v.chunks(LANES)) {
+                let c = lanes(v);
+                let (mut best, mut b) = ([f32::INFINITY; LANES], [0u32; LANES]);
+                for (i, at) in at.iter().enumerate() {
+                    let mut e = [0f32; LANES];
+                    (0..LANES).for_each(|j| e[j] = apart(&c, j, at));
+                    for j in 0..LANES {
+                        b[j] = if e[j] < best[j] { i as u32 } else { b[j] };
+                        best[j] = if e[j] < best[j] { e[j] } else { best[j] }
+                    }
+                }
+                of.copy_from_slice(&b[..of.len()])
+            }
+            // (the sums of each kind, and how many it has)
+            let mut s = [[0f32; 4]; N];
+            of.iter().zip(v).for_each(|(o, c)| { let (s, c) = (&mut s[*o as usize], [c[0], c[1], c[2], 1.0]); (0..4).for_each(|k| s[k] += c[k]) });
+            (0..N).filter(|i| s[*i][3] > 0.0).for_each(|i| at[i] = [s[i][0] / s[i][3], s[i][1] / s[i][3], s[i][2] / s[i][3]])
+        }
+        // (every kind in one pass: each adds its own colours in their order, as a pass of its own did)
+        let mut sums = [([0f32; 6], 0f32); N];
+        for (c, i) in v.iter().zip(of.iter().map(|i| *i as usize)) {
+            let (s, n) = &mut sums[i];
+            let e = [c[0] - at[i][0], c[1] - at[i][1], c[2] - at[i][2]];
+            [e[0] * e[0], e[1] * e[1], e[2] * e[2], e[0] * e[1], e[0] * e[2], e[1] * e[2]].iter().enumerate().for_each(|(k, x)| s[k] += x);
+            *n += 1.0
         }
         Kinds((0..N)
             .filter_map(|i| {
-                let mut s = [0f32; 6];
-                let mut n = 0f32;
-                for c in v.iter().zip(&of).filter(|x| *x.1 == i).map(|x| x.0) {
-                    let e = [c[0] - at[i][0], c[1] - at[i][1], c[2] - at[i][2]];
-                    [e[0] * e[0], e[1] * e[1], e[2] * e[2], e[0] * e[1], e[0] * e[2], e[1] * e[2]].iter().enumerate().for_each(|(k, x)| s[k] += x);
-                    n += 1.0
-                }
+                let (s, n) = sums[i];
                 if n < 4.0 {
                     return None;
                 }
@@ -311,12 +355,51 @@ impl Kinds {
             .collect())
     }
     /// How unlike them a colour is.
-    fn off(&self, c: &[f32; 3]) -> f32 {
+    pub(super) fn off(&self, c: &[f32; 3]) -> f32 {
         let one = |(m, s, l): &([f32; 3], [f32; 6], f32)| {
             let e = [c[0] - m[0], c[1] - m[1], c[2] - m[2]];
             0.5 * (e[0] * e[0] * s[0] + e[1] * e[1] * s[1] + e[2] * e[2] * s[2] + 2.0 * (e[0] * e[1] * s[3] + e[0] * e[2] * s[4] + e[1] * e[2] * s[5])) - l
         };
         self.0.iter().map(one).fold(f32::MAX, f32::min)
+    }
+    /// `off` of every colour, some at once.
+    pub(super) fn offs(&self, v: &[[f32; 3]]) -> Vec<f32> {
+        let mut out = vec![0f32; v.len()];
+        for (o, v) in out.chunks_mut(LANES).zip(v.chunks(LANES)) {
+            let c = lanes(v);
+            let mut least = [f32::MAX; LANES];
+            for (m, s, l) in &self.0 {
+                for j in 0..LANES {
+                    let e = [c[0][j] - m[0], c[1][j] - m[1], c[2][j] - m[2]];
+                    let x = 0.5 * (e[0] * e[0] * s[0] + e[1] * e[1] * s[1] + e[2] * e[2] * s[2] + 2.0 * (e[0] * e[1] * s[3] + e[0] * e[2] * s[4] + e[1] * e[2] * s[5])) - l;
+                    least[j] = least[j].min(x)
+                }
+            }
+            o.copy_from_slice(&least[..o.len()])
+        }
+        out
+    }
+}
+/// Colours that are worked on at once: each of their three numbers side by side.
+const LANES: usize = 16;
+fn lanes(v: &[[f32; 3]]) -> [[f32; LANES]; 3] {
+    let mut c = [[0f32; LANES]; 3];
+    v.iter().enumerate().for_each(|(j, v)| (0..3).for_each(|k| c[k][j] = v[k]));
+    c
+}
+/// How far colour `j` of some is from another, squared.
+#[inline(always)]
+fn apart(c: &[[f32; LANES]; 3], j: usize, o: &[f32; 3]) -> f32 {
+    let e = [c[0][j] - o[0], c[1][j] - o[1], c[2][j] - o[2]];
+    e[0] * e[0] + e[1] * e[1] + e[2] * e[2]
+}
+/// The distance of every colour to another one, where it is less than what is there.
+fn nearer(v: &[[f32; 3]], o: &[f32; 3], near: &mut [f32]) {
+    for (n, v) in near.chunks_mut(LANES).zip(v.chunks(LANES)) {
+        let c = lanes(v);
+        let mut d = [0f32; LANES];
+        (0..LANES).for_each(|j| d[j] = apart(&c, j, o));
+        n.iter_mut().zip(d).for_each(|(n, d)| *n = n.min(d))
     }
 }
 /// The longest side of what is cut, in cells.
@@ -426,12 +509,13 @@ fn cut_out(p: &Picture, o: &Over, k: f32) -> Option<(Part, f32)> {
     Some(((area, part, m), both as f32 / under.max(1) as f32))
 }
 /// What hangs together with a place of `core`, its small gaps filled.
-fn whole(on: &[bool], w: usize, h: usize, core: &dyn Fn(usize) -> bool) -> Vec<bool> {
-    let fill = |from: Vec<usize>, may: &dyn Fn(usize) -> bool| {
-        let mut seen = vec![false; w * h];
-        let mut list = from;
-        list.iter().for_each(|i| seen[*i] = true);
-        while let Some(i) = list.pop() {
+pub(super) fn whole(on: &[bool], w: usize, h: usize, core: &dyn Fn(usize) -> bool) -> Vec<bool> {
+    // (what hangs together with the places of `list`, which are in `seen`: they are put into both)
+    let fill = |list: &mut Vec<usize>, seen: &mut [bool], may: &dyn Fn(usize) -> bool| {
+        let mut k = 0;
+        while k < list.len() {
+            let i = list[k];
+            k += 1;
             let (x, y) = (i % w, i / w);
             for j in [(x + 1 < w).then_some(i + 1), (x > 0).then(|| i.wrapping_sub(1)), (y + 1 < h).then_some(i + w), (y > 0).then(|| i.wrapping_sub(w))].into_iter().flatten() {
                 if !seen[j] && may(j) {
@@ -440,21 +524,22 @@ fn whole(on: &[bool], w: usize, h: usize, core: &dyn Fn(usize) -> bool) -> Vec<b
                 }
             }
         }
-        seen
     };
-    let v = fill((0..w * h).filter(|i| on[*i] && core(*i)).collect(), &|i| on[i]);
-    let n = v.iter().filter(|v| **v).count();
+    let mut v = vec![false; w * h];
+    let mut list: Vec<usize> = (0..w * h).filter(|i| on[*i] && core(*i)).collect();
+    list.iter().for_each(|i| v[*i] = true);
+    fill(&mut list, &mut v, &|i| on[i]);
+    let n = list.len();
     // a gap that is small and has it all around
-    let mut out = v.clone();
-    let mut done = v.clone();
+    let (mut out, mut done) = (v.clone(), v.clone());
     for i in 0..w * h {
         if done[i] {
             continue;
         }
-        let gap = fill(vec![i], &|j| !v[j]);
-        let list: Vec<usize> = (0..w * h).filter(|j| gap[*j]).collect();
+        let mut list = vec![i];
+        done[i] = true;
+        fill(&mut list, &mut done, &|j| !v[j]);
         let edge = list.iter().any(|j| j % w == 0 || j % w == w - 1 || j / w == 0 || j / w == h - 1);
-        list.iter().for_each(|j| done[*j] = true);
         if !edge && list.len() * 50 < n {
             list.iter().for_each(|j| out[*j] = true)
         }
@@ -492,6 +577,120 @@ mod tests {
     use super::*;
     const W: u32 = 900;
     const H: u32 = 600;
+    /// The kinds of colours, as they were found before each distance was taken once and the kinds were summed in one pass.
+    fn kinds_before(v: &[[f32; 3]]) -> Kinds {
+        const N: usize = 6;
+        let d = |a: &[f32; 3], b: &[f32; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>();
+        let mut at: Vec<[f32; 3]> = vec![{ let n = v.len() as f32; let mut m = [0f32; 3]; v.iter().for_each(|c| (0..3).for_each(|k| m[k] += c[k] / n)); m }];
+        let mut near: Vec<f32> = v.iter().map(|c| d(c, &at[0])).collect();
+        while at.len() < N {
+            let mut by: Vec<usize> = (0..v.len()).collect();
+            let k = v.len() * 95 / 100;
+            by.select_nth_unstable_by(k.min(v.len() - 1), |a, b| near[*a].total_cmp(&near[*b]));
+            let c = v[by[k.min(v.len() - 1)]];
+            near.iter_mut().zip(v).for_each(|(n, x)| *n = n.min(d(x, &c)));
+            at.push(c)
+        }
+        let mut of = vec![0usize; v.len()];
+        for _ in 0..6 {
+            of.par_iter_mut().zip(v).for_each(|(o, c)| *o = (0..N).min_by(|a, b| d(c, &at[*a]).total_cmp(&d(c, &at[*b]))).unwrap_or(0));
+            let mut s = [([0f32; 3], 0f32); N];
+            of.iter().zip(v).for_each(|(o, c)| { (0..3).for_each(|k| s[*o].0[k] += c[k]); s[*o].1 += 1.0 });
+            (0..N).filter(|i| s[*i].1 > 0.0).for_each(|i| at[i] = s[i].0.map(|x| x / s[i].1))
+        }
+        Kinds((0..N)
+            .filter_map(|i| {
+                let mut s = [0f32; 6];
+                let mut n = 0f32;
+                for c in v.iter().zip(&of).filter(|x| *x.1 == i).map(|x| x.0) {
+                    let e = [c[0] - at[i][0], c[1] - at[i][1], c[2] - at[i][2]];
+                    [e[0] * e[0], e[1] * e[1], e[2] * e[2], e[0] * e[1], e[0] * e[2], e[1] * e[2]].iter().enumerate().for_each(|(k, x)| s[k] += x);
+                    n += 1.0
+                }
+                if n < 4.0 {
+                    return None;
+                }
+                let mut s = s.map(|x| x / n);
+                (0..3).for_each(|k| s[k] += 4e-4);
+                let [a, b, c, f, g, h] = s;
+                let i6 = [b * c - h * h, a * c - g * g, a * b - f * f, g * h - f * c, f * h - g * b, f * g - a * h];
+                let det = (a * i6[0] + f * i6[3] + g * i6[4]).max(1e-12);
+                Some((at[i], i6.map(|x| x / det), (n / v.len() as f32).ln() - 0.5 * det.ln()))
+            })
+            .collect())
+    }
+    /// How unlike some kinds many colours are, found some at once, is what it is of each colour, bit for bit.
+    #[test]
+    fn colours_at_once_are_told_as_each_is() {
+        let mut r = crate::fit::Rng::new(3);
+        for n in [90, 100, 1_001, 40_000] {
+            let v: Vec<[f32; 3]> = (0..n).map(|_| [r.unit() as f32, (r.unit() as f32 - 0.5) * 0.4, (r.unit() as f32 - 0.5) * 0.3]).collect();
+            let k = Kinds::of(&v[..n / 2]);
+            assert!(!k.0.is_empty() && k.offs(&v).iter().zip(&v).all(|(a, c)| a.to_bits() == k.off(c).to_bits()), "{n}");
+        }
+        assert!(Kinds(vec![]).offs(&[[0.5; 3]; 3]) == [f32::MAX; 3]);
+    }
+    /// What hangs together, its small gaps filled, is what the code before gave (2026-12-15, kept here), which looked at every place for every gap.
+    #[test]
+    fn what_hangs_together_is_what_it_was() {
+        fn before(on: &[bool], w: usize, h: usize, core: &dyn Fn(usize) -> bool) -> Vec<bool> {
+            let fill = |from: Vec<usize>, may: &dyn Fn(usize) -> bool| {
+                let mut seen = vec![false; w * h];
+                let mut list = from;
+                list.iter().for_each(|i| seen[*i] = true);
+                while let Some(i) = list.pop() {
+                    let (x, y) = (i % w, i / w);
+                    for j in [(x + 1 < w).then_some(i + 1), (x > 0).then(|| i.wrapping_sub(1)), (y + 1 < h).then_some(i + w), (y > 0).then(|| i.wrapping_sub(w))].into_iter().flatten() {
+                        if !seen[j] && may(j) {
+                            seen[j] = true;
+                            list.push(j)
+                        }
+                    }
+                }
+                seen
+            };
+            let v = fill((0..w * h).filter(|i| on[*i] && core(*i)).collect(), &|i| on[i]);
+            let n = v.iter().filter(|v| **v).count();
+            let (mut out, mut done) = (v.clone(), v.clone());
+            for i in 0..w * h {
+                if done[i] {
+                    continue;
+                }
+                let gap = fill(vec![i], &|j| !v[j]);
+                let list: Vec<usize> = (0..w * h).filter(|j| gap[*j]).collect();
+                let edge = list.iter().any(|j| j % w == 0 || j % w == w - 1 || j / w == 0 || j / w == h - 1);
+                list.iter().for_each(|j| done[*j] = true);
+                if !edge && list.len() * 50 < n {
+                    list.iter().for_each(|j| out[*j] = true)
+                }
+            }
+            out
+        }
+        let mut r = crate::fit::Rng::new(8);
+        for (w, h, full) in [(1, 1, 0.5), (40, 30, 0.5), (90, 70, 0.7), (90, 70, 0.93), (121, 64, 0.6)] {
+            for _ in 0..4 {
+                let on: Vec<bool> = (0..w * h).map(|_| r.unit() < full).collect();
+                let core: Vec<bool> = (0..w * h).map(|_| r.unit() < 0.02).collect();
+                assert!(whole(&on, w, h, &|i| core[i]) == before(&on, w, h, &|i| core[i]), "{w}x{h} {full}");
+            }
+        }
+    }
+    /// The kinds of colours of what is held and of who holds it are what they were, bit for bit: few colours and many, colours that come again
+    /// (ties between kinds), a picture's cells.
+    #[test]
+    fn the_kinds_of_colours_are_what_they_were_bit_for_bit() {
+        let bits = |k: &Kinds| k.0.iter().map(|(m, s, l)| (m.map(f32::to_bits), s.map(f32::to_bits), l.to_bits())).collect::<Vec<_>>();
+        let mut r = crate::fit::Rng::new(11);
+        for (n, levels) in [(24, 0), (100, 0), (999, 4), (5_000, 0), (40_000, 0), (40_000, 3), (12_345, 16)] {
+            let v: Vec<[f32; 3]> = (0..n)
+                .map(|_| {
+                    let c = [r.unit() as f32, (r.unit() as f32 - 0.5) * 0.4, (r.unit() as f32 - 0.5) * 0.3];
+                    if levels > 0 { c.map(|x| (x * levels as f32).round() / levels as f32) } else { c }
+                })
+                .collect();
+            assert_eq!(bits(&Kinds::of(&v)), bits(&kinds_before(&v)), "{n} colours, {levels} levels");
+        }
+    }
     fn drawn(px: impl Fn(f32, f32) -> Option<[f32; 3]>, behind: impl Fn(f32, f32) -> [f32; 3]) -> Picture {
         let rgb: Vec<u8> = (0..W * H)
             .flat_map(|i| {

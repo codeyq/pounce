@@ -31,12 +31,12 @@ pub fn shown(s: &Session) -> Option<SequenceRef> {
     let own = s.seq().map_or(0, |q| q.id);
     s.f.p.seq(id).filter(|q| q.id != own).cloned()
 }
-/// Those that can be shown above.
-pub fn others(s: &Session) -> Vec<SequenceRef> {
+/// Those that can be shown above, with their names: at a glance (those that are not read stay so).
+pub fn others(s: &Session) -> Vec<(Id, String)> {
     let own = s.seq().map_or(0, |q| q.id);
     let gone = s.f.p.trashed_bins();
-    let mut v: Vec<SequenceRef> = s.f.p.sequences.values().filter(|q| q.id != own && !gone.contains(&q.bin)).cloned().collect();
-    v.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut v: Vec<(Id, String)> = s.f.p.sequences.glances().filter(|q| q.id != own && !gone.contains(&q.bin)).map(|q| (q.id, q.name)).collect();
+    v.sort_by(|a, b| a.1.cmp(&b.1));
     v
 }
 /// Shown above, and in the source viewer; None: no more.
@@ -113,7 +113,7 @@ fn header(ui: &mut Ui, s: &mut Session, r: Rect, q: &SequenceRef) {
     let b = c.cut_l(w);
     let o = Button::new(Caption::keyed("choose", &q.name)).at(b).show(ui);
     ui.tooltip(&o, tr("stack.choose").text, None, None);
-    let menu = || items.iter().fold(Menu::new(), |m, x| m.item(&format!("timeline.{}", x.id), &x.name));
+    let menu = || items.iter().fold(Menu::new(), |m, x| m.item(&format!("timeline.{}", x.0), &x.1));
     if let Some(v) = ui.menu_button(&o, menu)
         && let Some(id) = v.strip_prefix("timeline.").and_then(|v| v.parse::<Id>().ok())
     {

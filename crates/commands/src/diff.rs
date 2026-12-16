@@ -29,24 +29,27 @@ pub fn project(a: &Project, b: &Project) -> Value {
     if !ch.is_empty() {
         o.insert("media_changed".into(), json!(ch));
     }
-    for (id, s) in &b.sequences {
-        match a.sequences.get(id) {
-            None => {
-                o.insert(format!("timeline:{id}"), json!({"created": s.name, "frames": s.frame_count()}));
-            }
-            Some(x) if !Arc::ptr_eq(x, s) => {
-                let d = sequence(x, s);
-                if !d.as_object().is_none_or(|m| m.is_empty()) {
-                    o.insert(format!("timeline:{id}"), d);
-                }
-            }
-            _ => {}
+    for id in b.sequences.others(&a.sequences) {
+        // (one that came is told at a glance)
+        if !a.sequences.contains_key(id) {
+            let Some(g) = b.sequences.glance(id) else { continue };
+            o.insert(format!("timeline:{id}"), json!({"created": g.name, "frames": g.frame_count()}));
+            continue;
+        }
+        // (a film that was opened again is made of other objects throughout: one that is not read is known by what it is, and where that is something else it
+        // is read apart for the words)
+        let read = a.sequences.is_read(id) && b.sequences.is_read(id);
+        if !read && a.sequences.said(id) == b.sequences.said(id) {
+            continue;
+        }
+        let d = a.sequences.apart(id, |x| b.sequences.apart(id, |s| sequence(x, s))).flatten();
+        if let Some(d) = d.filter(|d| !d.as_object().is_none_or(|m| m.is_empty())) {
+            o.insert(format!("timeline:{id}"), d);
         }
     }
-    for (id, s) in &a.sequences {
-        if !b.sequences.contains_key(id) {
-            o.insert(format!("timeline:{id}"), json!({"deleted": s.name}));
-        }
+    // (the name of one that went, at a glance: it is not read for it)
+    for id in a.sequences.all_keys().filter(|k| !b.sequences.contains_key(k)) {
+        o.insert(format!("timeline:{id}"), json!({"deleted": a.sequences.glance(id).map(|g| g.name).unwrap_or_default()}));
     }
     for (id, w) in crate::diff_comp::comps(a, b) {
         o.insert(format!("comp:{id}"), w);

@@ -107,6 +107,8 @@ pub struct Binding {
     /// Who made it: a command runs in that name, and is never the person's word (`doors::in_name`). ("person", "cli", "agent:x", "import:name (hash)")
     pub by: String,
 }
+/// The pages of the window, by their ids, as the window counts them (views `session::Page`): a profile holds on one of them, or on all.
+pub const PAGES: [&str; 8] = ["media", "edit", "color", "audio", "deliver", "photo", "cut", "compose"];
 /// Words that are no commands of their own.
 pub const WORDS: [&str; 14] = ["play", "stop", "play_stop", "rewind", "forward", "to_start", "to_end", "jog", "shuttle", "bank_left", "bank_right", "channel_left", "channel_right", "record"];
 impl Binding {
@@ -116,7 +118,11 @@ impl Binding {
             "osc" => ensure!(rest.starts_with('/') && rest.len() > 1 && !rest.contains(['*', '?', '[', ']', '{', '}', ' ', '#']), "an address of OSC begins with / and has none of * ? [ ] {{ }} (what is sent may have them)"),
             "midi" | "hid" => {
                 let (device, control) = rest.split_once('/').context("control: device/control, e.g. midi:*/cc/1/16")?;
-                ensure!(!device.is_empty() && !control.is_empty(), "control: device/control, e.g. midi:*/cc/1/16")
+                ensure!(!device.is_empty() && !control.is_empty(), "control: device/control, e.g. midi:*/cc/1/16");
+                if super::keys::is_key(&self.control) {
+                    let w = super::keys::written(control)?;
+                    ensure!(w == control, "a key is written as the keymap writes it: hid:keys/{w}")
+                }
             }
             k => bail!("control: midi, hid or osc, not '{k}'"),
         }
@@ -140,13 +146,18 @@ impl Binding {
     pub fn own(&self) -> bool {
         matches!(&*self.by, "person" | "cli")
     }
+    /// The person made it with their own hand in the window (not at a terminal, nor through an agent that operates the window: `doors::maker`).
+    pub fn by_hand(&self) -> bool {
+        self.by == "person"
+    }
     /// It is about this control. What was sent by OSC may be a pattern.
     pub fn hears(&self, control: &str) -> bool {
         if let (Some(p), Some(a)) = (control.strip_prefix("osc:"), self.control.strip_prefix("osc:")) {
             return super::osc::matches(p, a);
         }
-        if self.control == control {
-            return true;
+        // (a key is no control of every device: hid:*/x is an axis, not the key X)
+        if self.control == control || super::keys::is_key(control) || super::keys::is_key(&self.control) {
+            return self.control == control;
         }
         let any = |s: &str| s.split_once(':').and_then(|(k, r)| r.split_once('/').map(|(d, c)| (k.to_string(), d.to_string(), c.to_string())));
         matches!((any(&self.control), any(control)), (Some((k, d, c)), Some((k2, _, c2))) if d == "*" && k == k2 && c == c2)
@@ -219,6 +230,7 @@ impl File {
         }
         ensure!(!p.name.trim().is_empty() && p.bindings.len() <= MOST, "it is no profile of controls");
         for (i, x) in p.bindings.iter_mut().enumerate() {
+            x.control = super::keys::plain(&x.control);
             x.check().with_context(|| format!("bindings[{i}]"))?;
         }
         // whoever stands for it is this file

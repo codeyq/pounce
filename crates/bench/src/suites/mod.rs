@@ -10,6 +10,8 @@ mod cache;
 mod color;
 #[cfg(feature = "commands")]
 mod command;
+#[cfg(feature = "commands")]
+mod film;
 #[cfg(feature = "render")]
 mod fx;
 #[cfg(feature = "render")]
@@ -64,6 +66,7 @@ pub fn all() -> Suite {
     #[cfg(feature = "commands")]
     {
         command::add(&mut s);
+        film::add(&mut s);
         photo::add(&mut s);
     }
     #[cfg(feature = "mcp")]

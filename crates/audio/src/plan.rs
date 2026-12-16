@@ -466,7 +466,7 @@ fn source_len(p: &Project, s: &RunSource, rate: u32) -> Option<f64> {
 /// pair of frames, so that the words come at half the rate).
 fn ltc(p: &Project, c: &Clip) -> Option<RunSource> {
     let db = schemas::ltc_of(&c.generator, &c.gen_params)?;
-    let s = p.sequences.values().find(|s| s.audio.iter().any(|t| t.clips.iter().any(|x| x.id == c.id)))?;
+    let s = p.sequences.having_id(c.id).find(|s| s.audio.iter().any(|t| t.clips.iter().any(|x| x.id == c.id)))?;
     let pairs = s.rate.nominal() > 30;
     let rate = if pairs { crate::ltc::halved(s.rate) } else { s.rate };
     let drop = s.drop_frame && crate::ltc::drop_counts(rate);

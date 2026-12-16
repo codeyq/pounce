@@ -660,7 +660,7 @@ fn chapters_come_back() {
     // a title of its own is what is written, and the name that is not is said
     let mut rng = Rng(3);
     let (mut p, id) = project(&mut rng, Can { gaps: true, ..Can::default() });
-    let m = Marker { id: 99_999, name: "cut here".into(), t: Time::ZERO, chapter: Some(Chapter { title: "Arrival".into(), thumb: Time::ZERO }), ..Default::default() };
+    let m = Marker { id: 99_999, name: "cut here".into(), t: Time::ZERO, chapter: Some(Box::new(Chapter { title: "Arrival".into(), thumb: Time::ZERO })), ..Default::default() };
     p.seq_mut(id).unwrap().markers = vec![m];
     let (files, warnings) = export(&p, id, Format::Fcpxml, &ExportOptions::default()).unwrap();
     assert!(String::from_utf8_lossy(&files[0].1).contains("value=\"Arrival\""));

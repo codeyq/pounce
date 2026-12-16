@@ -63,7 +63,7 @@ struct LayerU {
     float3x3 lookIn, lookOut; // looks on HDR outputs: light of the output (1 = 203 nits) <-> linear Rec.709, 1 = paper white
     float4 stay, staySoft;    // a crop that stays in the frame: l, t, r, b in output pixels; width of its soft edge in x; y: pixels of the picture per pixel of the frame that it is sized in (0: it is not); zw: where the part of the frame begins that is drawn
     float3x3 apToNode;        // with FC_BITS & 131072: linear AP1 -> linear node gamut (srcToNode goes to AP1)
-    uint4 strip;              // x: the row of the target that the first one of what is drawn into is (`LayerDraw::encode_rows`); y: the image of the source alpha has it alone
+    uint4 strip;              // x: the row of the target that the first one of what is drawn into is (`LayerDraw::encode_rows`); y: the image of the source alpha has it alone; z: the second term of a lens (with FC_BITS & 256), the bits of a float
 };
 enum { SRC_YUV = 0, SRC_YUVA = 1, SRC_RGBA = 2, SRC_BAYER = 3, SRC_DST = 4, SRC_NODE = 5, SRC_SNAP = 6 /* processed copy of the target */, SRC_MOVED = 7 /* the same, moved: t1 is what was moved, t2 how much of every point it covers */ };
 enum { OUT_NONE = 0, OUT_DRT = 1, OUT_LUT = 2, OUT_CONVERT = 3 };
@@ -619,7 +619,9 @@ inline float3 look_hdr(float3 v, constant LayerU& u, texture3d<float> lut) {
 // output pixel -> layer uv; w <= 0: behind the camera
 inline float3 layer_point(float3 h, constant LayerU& u) {
     float2 uv = h.xy / h.z;
-    if (FC_BITS & 256) { float asp = u.layerSize.z; float2 c = (uv - 0.5f) * float2(asp, 1); float r2 = dot(c, c) * 4.0f / (1 + asp * asp); uv = 0.5f + (uv - 0.5f) / max(1.0f - u.ext.y * r2, 0.02f); }
+    // a lens: r = 1 at the corners; what lies at p (1 / (1 - k1 r²) + k2 r⁴) of the recording (`pn_vision::lens::Model`, of Brown and Conrady); with k2 = 0
+    // the second part is nothing, and the first is what it always was
+    if (FC_BITS & 256) { float asp = u.layerSize.z; float2 c = (uv - 0.5f) * float2(asp, 1); float r2 = dot(c, c) * 4.0f / (1 + asp * asp); float2 d = uv - 0.5f; uv = 0.5f + d / max(1.0f - u.ext.y * r2, 0.02f) + d * (as_type<float>(u.strip.z) * r2 * r2); }
     return float3(uv, h.z);
 }
 inline float3 layer_uv(float2 p, float3x3 m, constant LayerU& u) { return layer_point(m * float3(p, 1), u); }
@@ -726,7 +728,7 @@ inline float4 source_blurred(float2 p, constant LayerU& u, constant float3x3* pa
     return float4(tf_encode(FC_SRC_TF, u.srcTf.k, acc.rgb / acc.a), acc.a / float(n));
 }
 inline float3 to_node(float3 v, constant LayerU& u) {
-    if (FC_BITS & 1) { float3 l = u.srcToNode * (tf_decode(FC_SRC_TF, u.srcTf.k, v) * u.misc.x); if (FC_BITS & 131072) l = u.apToNode * gamut_compress_13(l); v = tf_encode(FC_NODE_TF, u.nodeTf.k, l); }
+    if (FC_BITS & 1) { float3 l = tf_decode(FC_SRC_TF, u.srcTf.k, v); if (FC_SRC_TF == TF_LINEAR) l = light_held(l); l = u.srcToNode * (l * u.misc.x); if (FC_BITS & 131072) l = u.apToNode * gamut_compress_13(l); v = tf_encode(FC_NODE_TF, u.nodeTf.k, l); }
     return v;
 }
 

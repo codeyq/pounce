@@ -321,8 +321,11 @@ impl Store {
         there
     }
     pub fn remove(&self, k: Key) {
-        self.index.lock().take(&k);
+        // the file goes first: a look that begins between the two would find it still there and list it again, having seen nothing taken away
         let _ = std::fs::remove_file(self.path(k));
+        #[cfg(test)]
+        BETWEEN.with(|b| b.borrow().as_ref().map(|f| f(self)));
+        self.index.lock().take(&k);
     }
     /// Makes room for `bytes` by removing what was not used since `since` (seconds since 1970).
     fn room(&self, bytes: u64, since: u32) -> Result<(), Full> {
@@ -420,6 +423,11 @@ pub fn clock() -> u32 {
     now()
 }
 
+/// What runs between the file going and the index forgetting it, in tests.
+#[cfg(test)]
+thread_local! {
+    static BETWEEN: std::cell::RefCell<Option<Box<dyn Fn(&Store)>>> = const { std::cell::RefCell::new(None) };
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +485,22 @@ mod tests {
         });
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(fewer, 0, "of {reads} readings");
+    }
+    /// A look that comes between the file going and the index forgetting it does not list it again: the order of `remove`.
+    #[test]
+    fn a_look_in_the_middle_of_a_removal_does_not_bring_it_back() {
+        let d = std::env::temp_dir().join(format!("pn-between-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let s = Store::new(d.clone(), 1 << 40, 0);
+        s.put_raw(nth(1), &raw(), 0).unwrap().unwrap();
+        s.look();
+        BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(|s: &Store| drop(s.look()))));
+        s.remove(nth(1));
+        BETWEEN.with(|b| *b.borrow_mut() = None);
+        assert!(!s.has(nth(1)) && !s.path(nth(1)).exists(), "it is listed again");
+        s.look();
+        assert!(!s.has(nth(1)), "and after another look");
+        let _ = std::fs::remove_dir_all(&d);
     }
     /// What is removed while the folder is looked at does not come back, and what is written meanwhile is not lost.
     #[test]

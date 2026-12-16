@@ -301,16 +301,16 @@ fn corners_of_a_large_box_stay_in_reach() {
     }
 }
 #[test]
-fn a_handle_reports_the_numbers_it_is_for() {
+fn a_handle_reports_the_numbers_it_is_for_and_what_it_puts_back() {
     let mut h = Headless::new(600.0, 400.0, 1.0);
     let g = BoxGeom { center: vec2(300.0, 200.0), size: vec2(200.0, 100.0), rotation: 0.0, anchor: vec2(300.0, 200.0), ..Default::default() };
-    let (mut typed, mut dragged) = (vec![], vec![]);
+    let (mut back, mut dragged) = (vec![], vec![]);
     let mut f = |ui: &mut Ui| {
         let r = ui.screen();
         let z = Gizmos::new(PictureMap::new(r, vec2(600.0, 400.0)), r);
         let look = OscLook { numbers: false, ..OscLook::new("Title", "clip:1") };
         let o = z.boxed(ui, "box", &g, &BoxOpts::transform(look, vec2(200.0, 100.0)));
-        typed.extend(o.typed);
+        back.extend(o.back);
         dragged.extend(o.dragged);
     };
     h.settle(0.1, &mut f);
@@ -318,7 +318,7 @@ fn a_handle_reports_the_numbers_it_is_for() {
     assert!(!h.ui.editing_text());
     h.run("drag box/bottomRight 30 15 4", &mut f).unwrap();
     drop(f);
-    assert_eq!(typed, vec![OscPart::Rotate, OscPart::Edge(3)]);
+    assert_eq!(back, vec![OscPart::Rotate, OscPart::Edge(3)]);
     assert!(!dragged.is_empty() && dragged.iter().all(|p| *p == OscPart::Corner(2)), "{dragged:?}");
 }
 #[test]

@@ -6,7 +6,9 @@
 //! motion of their own, so they are given one or none.
 //!
 //! Sessions live on one thread of their own (they are not made for several), every call waits for its picture, and one that does not come within `PATIENCE` is given
-//! up together with the thread: the caller falls back to what Pounce does itself. Every call is told as unrelated to the one before ("random"), so that a picture
+//! up together with the thread: the caller falls back to what Pounce does itself. The work goes into a command of ours, so that it is known when it is done: the call
+//! of the processor's own returns when it has handed its work over, and on a Mac with nothing else to do a picture was read before it was there (a frame of nothing
+//! but broken numbers, twice in three runs). Whatever it gives is looked at before it is used (`once`), and one that is not whole is asked for once more. Every call is told as unrelated to the one before ("random"), so that a picture
 //! depends on its own frames and on nothing that was asked earlier.
 use super::*;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
@@ -16,7 +18,7 @@ use objc2_core_foundation::CFDictionary;
 use objc2_core_video::CVPixelBufferCreate;
 use objc2_video_toolbox::*;
 use parking_lot::Mutex;
-use pn_gpu::{fourcc, fourcc_str};
+use pn_gpu::{Cmd, ComputePso, NewPixelBuffer, fmt, fourcc, fourcc_str, gpu};
 use std::time::Duration;
 
 /// A picture is enlarged by this.
@@ -260,8 +262,7 @@ impl Sessions {
                     )
                 }
                 .context("the frame processor refuses these pictures")?;
-                process(s, ProtocolObject::from_ref(&*p))?;
-                outs.into_iter().map(finished).collect()
+                process(s, ProtocolObject::from_ref(&*p), &outs)
             }
             Ask::Enlarge(x) => {
                 let i = self.session(Processor::Enlarge, x.width(), x.height())?;
@@ -283,8 +284,7 @@ impl Sessions {
                     )
                 }
                 .context("the frame processor refuses this picture")?;
-                process(s, ProtocolObject::from_ref(&*p))?;
-                Ok(vec![finished(out)?])
+                process(s, ProtocolObject::from_ref(&*p), &[out])
             }
         }
     }
@@ -305,10 +305,46 @@ impl Sessions {
         Ok(self.v.len() - 1)
     }
 }
-fn process(s: &Session, p: &ProtocolObject<dyn VTFrameProcessorParameters>) -> Result<()> {
+/// The pictures that the parameters name (`outs`), when they are there and whole.
+fn process(s: &Session, p: &ProtocolObject<dyn VTFrameProcessorParameters>, outs: &[CFRetained<CVPixelBuffer>]) -> Result<Vec<PixelBuffer>> {
     let _p = perf::scope("vision.processor");
-    // SAFETY: parameters of the class that belongs to the configuration of the session; waits until the pictures are there.
-    unsafe { s.run.processWithParameters_error(p) }.or_else(|e| failed("frame processor", e))
+    let mut r = once(s, p, outs);
+    if let Err(e) = &r {
+        logw!("processor", "{e:#}: asked once more");
+        r = once(s, p, outs)
+    }
+    r
+}
+/// In one command: the pictures are made into none, so that what the processor does not write is seen; it writes them; a colour that is no number is counted. They
+/// are opaque then, as what was given to it: the one that enlarges writes that as a whole number (65535), which is none of these halves.
+fn once(s: &Session, p: &ProtocolObject<dyn VTFrameProcessorParameters>, outs: &[CFRetained<CVPixelBuffer>]) -> Result<Vec<PixelBuffer>> {
+    let pso = |name: &str| gpu().compute_pipeline(&gpu().compile("vision.processor", include_str!("../shaders/processor.metal"))?, name, &[]);
+    let (none, whole) = (pso("pr_none")?, pso("pr_whole")?);
+    // SAFETY: buffers that were made here; nobody else has them before they are returned.
+    let pics: Vec<NewPixelBuffer> = outs.iter().map(|o| unsafe { NewPixelBuffer::from_cf(o.clone()) }).collect();
+    let tex = pics.iter().map(|b| b.texture(0, fmt::RGBA16F)).collect::<Result<Vec<_>>>()?;
+    let bad = gpu().main.buffer(4);
+    bad.write(0, &[0u32]);
+    let mut cmd = gpu().main.cmd("frame processor");
+    let mut each = |cmd: &mut Cmd, k: &ComputePso| {
+        for t in &tex {
+            cmd.compute("frame processor", |e| {
+                e.pipeline(k);
+                e.tex(0, t);
+                e.buf(0, &bad);
+                e.dispatch(t.width() as usize, t.height() as usize)
+            })
+        }
+    };
+    each(&mut cmd, &none);
+    // SAFETY: parameters of the class that belongs to the configuration of the session; everything they name lives until the command has been waited for.
+    cmd.by_others(|cb| unsafe { s.run.processWithCommandBuffer_parameters(cb, p) });
+    each(&mut cmd, &whole);
+    cmd.commit().wait()?;
+    let n = bad.read::<u32>(0, 1)[0];
+    ensure!(n == 0 && !pn_base::fault::take("processor.broken"), "the frame processor of the system gave a picture that is not whole ({n} pixels of it)");
+    drop(tex);
+    Ok(pics.into_iter().map(NewPixelBuffer::freeze).collect())
 }
 fn frame(b: &CVPixelBuffer, t: i64, rate: i32) -> Result<Retained<VTFrameProcessorFrame>> {
     // SAFETY: an IOSurface buffer of a format that the configuration names.
@@ -324,12 +360,4 @@ fn buffer(c: &Configuration, out: bool, w: u32, h: u32) -> Result<CFRetained<CVP
     let r = unsafe { CVPixelBufferCreate(None, w as usize, h as usize, format, Some(a), NonNull::from(&mut p)) };
     ensure!(r == 0, "no pixel buffer of {w} x {h} '{}' ({r})", fourcc_str(format));
     Ok(unsafe { CFRetained::from_raw(NonNull::new(p).context("null pixel buffer")?) })
-}
-/// Nobody writes it any more: the call returns when the work of the processor is handed to the GPU, not when that has written it (with other programs on the GPU
-/// the picture was read before; whoever locks it waits for that).
-fn finished(p: CFRetained<CVPixelBuffer>) -> Result<PixelBuffer> {
-    // SAFETY: the call that wrote it has returned, and this is the only reference.
-    let p = unsafe { PixelBuffer::from_cf(p) };
-    p.map_read(0, |_, _| ())?;
-    Ok(p)
 }

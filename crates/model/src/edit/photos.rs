@@ -125,7 +125,8 @@ pub fn photos_developed(p: &mut Project, edits: &[(Id, ClipRef)]) -> Result<usiz
         }
     }
     let mut n = 0;
-    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album).cloned().collect();
+    // (of films that are not read, those whose clips use one of them at a glance)
+    let films: Vec<SequenceRef> = p.sequences.using(|g| !g.album, |m| edits.iter().any(|e| e.0 == m)).filter(|q| !q.album).cloned().collect();
     for q in films {
         let mut new = Sequence::clone(&q);
         let mut any = false;
@@ -148,7 +149,7 @@ pub fn photos_developed(p: &mut Project, edits: &[(Id, ClipRef)]) -> Result<usiz
 /// A photo that comes into a film comes as it is developed: in an album, or as it was when it left the last one. A clip that has something of its own (a split, a copy, a paste)
 /// keeps it, and so does one that was there before.
 fn into_films(before: &Project, p: &mut Project) {
-    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album && !before.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
+    let films: Vec<SequenceRef> = p.sequences.changed(&before.sequences).filter(|q| !q.album && !before.sequences.get(&q.id).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
     for q in films {
         let old = before.sequences.get(&q.id);
         // (asked after every edit of a film: of its thousands of clips only those are looked at that the edit made, moved or changed)
@@ -212,7 +213,8 @@ fn follow_in_films(before: &Project, p: &mut Project, changed: &[(Id, ClipRef, C
     if changed.is_empty() {
         return;
     }
-    let films: Vec<SequenceRef> = p.sequences.values().filter(|q| !q.album).cloned().collect();
+    // (of films that are not read, those whose clips use one of them at a glance: what is not read is as it was before)
+    let films: Vec<SequenceRef> = p.sequences.using(|g| !g.album, |m| changed.iter().any(|x| x.0 == m)).filter(|q| !q.album).cloned().collect();
     for q in films {
         let mut n: Option<Sequence> = None;
         for (t, k) in q.video.iter().enumerate() {
@@ -238,7 +240,8 @@ fn follow_in_films(before: &Project, p: &mut Project, changed: &[(Id, ClipRef, C
 /// Where the clips of some photos are, in all albums: album, track and place.
 fn places(p: &Project, of: &dyn Fn(Id) -> bool) -> HashMap<Id, Vec<(Id, usize, usize)>> {
     let mut out: HashMap<Id, Vec<(Id, usize, usize)>> = HashMap::new();
-    for q in p.sequences.values().filter(|q| q.album) {
+    // (of albums that are not read, those whose clips use one of them at a glance)
+    for q in p.sequences.using(|g| g.album, of).filter(|q| q.album) {
         for (t, k) in q.video.iter().enumerate() {
             for (i, c) in k.clips.iter().enumerate().filter(|(_, c)| c.kind == ClipKind::Media && of(c.media)) {
                 out.entry(c.media).or_default().push((q.id, t, i))
@@ -270,7 +273,7 @@ fn reject(before: &Project, p: &mut Project) {
     }
     let out = |p: &Project, m: Id| p.media.get(&m).is_some_and(|m| m.rating < 0 && m.info.is_still());
     let (mut off, mut back): (Vec<(Id, usize, usize)>, Vec<Id>) = (vec![], vec![]);
-    for q in p.sequences.values().filter(|q| q.album) {
+    for q in p.sequences.changed(&before.sequences).filter(|q| q.album) {
         let old = before.sequences.get(&q.id);
         if old.is_some_and(|b| Arc::ptr_eq(b, q)) {
             continue;
@@ -313,8 +316,10 @@ pub fn spread_photos(before: &Project, p: &mut Project) {
     reject(before, p);
     into_films(before, p);
     let was = |q: &Sequence| before.sequences.get(&q.id);
-    let touched: Vec<SequenceRef> = p.sequences.values().filter(|q| q.album && !was(q).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
-    let gone: Vec<&SequenceRef> = before.sequences.values().filter(|b| b.album && p.sequences.get(&b.id).is_none_or(|q| !q.album)).collect();
+    // (a timeline that is one object in both is as it was: also one that neither has read, `timelines`)
+    let touched: Vec<SequenceRef> = p.sequences.changed(&before.sequences).filter(|q| q.album && !was(q).is_some_and(|b| Arc::ptr_eq(b, q))).cloned().collect();
+    // (a timeline that went or changed is read for it where it was an album at a glance)
+    let gone: Vec<&SequenceRef> = before.sequences.changed_where(&p.sequences, |g| g.album).filter(|b| b.album && p.sequences.get(&b.id).is_none_or(|q| !q.album)).collect();
     if touched.is_empty() && gone.is_empty() {
         return;
     }
@@ -494,7 +499,8 @@ impl PhotoLook {
 impl<'a> PhotoLooks<'a> {
     pub fn new(of: &'a Project) -> Self {
         let mut at: HashMap<Id, (ClipRef, (u32, u32))> = of.media.values().filter_map(|m| Some((m.id, (m.photo.clone()?, KEPT)))).collect();
-        for q in of.sequences.values().filter(|q| q.album) {
+        // (albums only: no other timeline is read for it)
+        for q in of.sequences.albums() {
             at.extend(q.video.iter().flat_map(|t| &t.clips).filter(|c| is_photo(of, c)).map(|c| (c.media, (c.clone(), frame(q)))))
         }
         PhotoLooks { of, at }

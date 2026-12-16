@@ -66,7 +66,7 @@ fn thing(app: &App, v: &Value) -> Result<(Thing, String)> {
         "bin" => p.bins.iter().find(|b| b.id == id && !b.trash).map(|b| b.name.clone()),
         "timeline" => p.sequences.get(&id).map(|q| q.name.clone()),
         "media" => p.media.get(&id).map(|m| m.name.clone()),
-        "clip" => p.sequences.values().find_map(|q| q.clip(id)).map(|c| c.name.clone()),
+        "clip" => p.sequences.having_id(id).find_map(|q| q.clip(id)).map(|c| c.name.clone()),
         _ => bail!("'{s}': {kind} cannot be locked; bin, timeline, clip and media can"),
     };
     Ok((Thing::of(&p, kind, id), name.with_context(|| format!("there is no {s}"))?))

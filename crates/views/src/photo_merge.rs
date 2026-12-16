@@ -29,7 +29,10 @@ pub fn menu() -> Menu {
 }
 /// The photos that are merged: those that are chosen, else those of the set of the one that is looked at, without what was made of them before.
 fn meant(s: &Session) -> Vec<ClipRef> {
-    let v = photo_grid::meant(s);
+    merged(s, photo_grid::meant(s))
+}
+/// Of the photos `v` that a key means, those that are merged.
+fn merged(s: &Session, v: Vec<ClipRef>) -> Vec<ClipRef> {
     let v = match (&v[..], s.seq()) {
         ([c], Some(q)) if c.group != 0 => q.video.iter().flat_map(|t| &t.clips).filter(|x| x.group == c.group && x.enabled).cloned().collect(),
         _ => v,
@@ -75,16 +78,19 @@ pub fn enable(s: &mut Session, ui: &mut Ui) {
     arrived(s, ui);
     let s = &*s;
     let album = s.seq().is_some_and(|q| q.album);
-    let few = album && meant(s).len() < 2;
+    // (what a key means, once a frame: in an album of 2,000 chosen photos it is a list of them)
+    let all = if album { photo_grid::meant(s) } else { vec![] };
     let raw = |c: &ClipRef| s.f.p.media.get(&c.media).is_some_and(|m| pn_commands::tools::photo_merge::stops(m).is_some() || m.is_raw_photo() && !pn_commands::tools::photo_merge::made(m));
-    let why = if !album { Some("day.not_album") } else if !photo_grid::meant(s).iter().any(raw) { Some("merge.no_raw") } else { None };
+    let why = if !album { Some("day.not_album") } else if !all.iter().any(raw) { Some("merge.no_raw") } else { None };
     ui.cmds.enable("photo.denoise", why.map_or(Ok(()), |w| Err(tr(w).text)));
-    let why = if !album { Some("day.not_album") } else if photo_grid::meant(s).is_empty() { Some("photo.none") } else { None };
+    let none = all.is_empty();
+    let few = album && merged(s, all).len() < 2;
+    let why = if !album { Some("day.not_album") } else if none { Some("photo.none") } else { None };
     ui.cmds.enable("photo.enlarge", why.map_or(Ok(()), |w| Err(tr(w).text)));
     let many = |q: &pn_model::Sequence| q.video.iter().flat_map(|t| &t.clips).filter(|c| c.enabled).count() > 1;
     let why = if !album { Some("day.not_album") } else if !s.seq().is_some_and(|q| many(q)) { Some("photo.none") } else { None };
     ui.cmds.enable("photo.film", why.map_or(Ok(()), |w| Err(tr(w).text)));
-    let why = if !album { Some("day.not_album") } else if photo_grid::meant(s).is_empty() { Some("photo.none") } else { None };
+    let why = if !album { Some("day.not_album") } else if none { Some("photo.none") } else { None };
     ui.cmds.enable("photo.negative", why.map_or(Ok(()), |w| Err(tr(w).text)));
     for (id, kind) in ALL {
         let why = if !album { Some("day.not_album") } else if few && !kind.is_empty() { Some("merge.few") } else { None };

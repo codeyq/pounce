@@ -389,6 +389,17 @@ pub struct Desk {
     hold: Hold,
     looks: crate::browser::looks::Looks,
     previews: crate::browser::previews::Previews,
+    waits: Option<Waits>,
+}
+/// A colour that was picked before the picture that it is picked from was there (a short press right after the button, a key): it is taken when that comes.
+struct Waits {
+    nodes: Vec<Obj>,
+    taker: Taker,
+    swept: Vec<Vec2>,
+    mode: Mode,
+    /// The press is over.
+    let_go: bool,
+    since: std::time::Instant,
 }
 impl Default for Desk {
     fn default() -> Self {
@@ -406,6 +417,7 @@ impl Default for Desk {
             hold: Default::default(),
             looks: Default::default(),
             previews: Default::default(),
+            waits: None,
         }
     }
 }
@@ -527,7 +539,7 @@ impl Desk {
             State::Empty(_) => None,
         };
         let aim = s.pick.aim;
-        let picking = s.pick.active(ui) || s.pick.phase.is_some();
+        let picking = s.pick.active(ui) || s.pick.phase.is_some() || self.waits.is_some();
         let input = if matches!(state, State::Ready(_)) && (tools.iter().any(|b| b.needs_input()) || picking || tab == Tab::Hdr) { self.input.get(ui, s) } else { None };
         // ---------------------------------------------------------------- primary bay
         let names: Vec<Choice> = [("wheels", "desk.wheels", "wheels"), ("log", "desk.log", "wheels_log"), ("hdr", "desk.hdr", "wheels_hdr"), ("bars", "desk.bars", "primaries_bars"), ("mixer", "desk.mixer", "rgb_mixer")]
@@ -665,16 +677,17 @@ impl Desk {
         }
         self.save(ui);
         // ---------------------------------------------------------------- what was done
-        if let (Some(phase), true, Taker::Warp) = (s.pick.phase, params.is_some(), s.pick.taker) {
+        let phase = self.in_time(ui, s, params.is_some(), input.is_some(), &nodes);
+        if let (Some(phase), true, Taker::Warp) = (phase, params.is_some(), s.pick.taker) {
             warp::take(ui, s, &mut self.warp, &nodes, phase)
-        } else if let (Some(phase), true, Some(n)) = (s.pick.phase, params.is_some(), &input) {
+        } else if let (Some(phase), true, Some(n)) = (phase, params.is_some(), &input) {
             match s.pick.taker {
                 Taker::Qualifier => qualifier::take(ui, s, &nodes, phase),
                 Taker::Curve => curves::take(ui, s, &mut self.curves, n, &nodes, phase),
                 Taker::Hue => curves::take_hue(ui, s, &mut self.curves, n, &nodes, phase),
                 Taker::Warp | Taker::Point | Taker::None => {}
             }
-        } else if s.pick.phase == Some(EditPhase::Begin) {
+        } else if self.waits.is_some() || phase == Some(EditPhase::Begin) {
             ui.set_hint(tr("desk.picture_coming").text);
         }
         if let Some(p) = params {
@@ -701,6 +714,34 @@ impl Desk {
                 }
             }
         }
+    }
+    /// The phase of a pick as the tools get it: one that began before the node's picture was there waits for it, and is handed on as if it had been made then.
+    fn in_time(&mut self, ui: &mut Ui, s: &mut Session, ready: bool, there: bool, nodes: &[Obj]) -> Option<EditPhase> {
+        let now = s.pick.phase;
+        if now == Some(EditPhase::Begin) {
+            let sees = matches!(s.pick.taker, Taker::Qualifier | Taker::Curve | Taker::Hue);
+            self.waits = (ready && !there && sees).then(|| Waits { nodes: nodes.to_vec(), taker: s.pick.taker, swept: vec![], mode: s.pick.mode, let_go: false, since: std::time::Instant::now() });
+        }
+        let Some(w) = &mut self.waits else { return now };
+        if !w.let_go {
+            (w.swept, w.mode) = (s.pick.swept.clone(), s.pick.mode)
+        }
+        w.let_go |= now == Some(EditPhase::End);
+        // (another node, a picture that does not come, or the person does not want it any more)
+        let no = now == Some(EditPhase::Cancel) || !ready || w.nodes != nodes || w.since.elapsed().as_secs() >= 10 || w.let_go && ui.input.take(Mods::NONE, Key::Escape);
+        if no {
+            self.waits = None;
+            return None;
+        }
+        if !there {
+            return None;
+        }
+        (s.pick.swept, s.pick.mode, s.pick.taker) = (w.swept.clone(), w.mode, w.taker);
+        // (a press that is over is one step at once; one that is still held goes on from here as every pick)
+        let phase = if w.let_go { EditPhase::Once } else { EditPhase::Begin };
+        self.waits = None;
+        ui.repaint();
+        Some(phase)
     }
     /// Who takes a colour picked in the viewer: the subject decides, else the bay that can.
     fn choose_taker(&mut self, ui: &Ui, s: &mut Session, tools: &[Second]) {

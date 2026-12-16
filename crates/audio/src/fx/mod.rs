@@ -302,7 +302,8 @@ impl FxChain {
     }
     /// What the effect `at` of these hears in the next quantum.
     pub fn give(&mut self, at: usize, key: &Block) {
-        self.slots[at].key = *key
+        self.slots[at].key = *key;
+        self.slots[at].key.sanitize()
     }
     /// Nobody is heard in the next quantum.
     pub fn hush(&mut self) {
@@ -345,6 +346,9 @@ impl FxChain {
         let zero = base;
         let base = if zero == Time::ZERO { 0 } else { zero.to_scale(self.rate as i64) };
         for s in &mut self.slots {
+            // a sample that is not a number (a broken file, an effect or plug-in before it) is silence to each, so that none keeps it in what it
+            // remembers and is silent from then on
+            b.sanitize();
             let at = sample + s.after as i64;
             if s.live.moving() {
                 s.live.tick(Time::from_scale(at + (s.fx.ahead() + Q) as i64, self.rate as i64) - zero);

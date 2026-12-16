@@ -48,7 +48,8 @@ fn credentials(app: &App, a: &Args) -> Result<Value> {
     }
     Ok(o)
 }
-/// "2027-03-01T10:00", "2027-03-01", with a zone or in the time of this Mac.
+/// "2027-03-01T10:00", "2027-03-01", with a zone or in the time of this Mac: the moment at which its clock shows that time, also on the days when summer time
+/// begins or ends. Of an hour that comes twice, the first; one that the clocks jump over, and a day or an hour that the calendar does not have, are said.
 fn moment(s: &str) -> Result<i64> {
     let t = s.trim().replace(' ', "T");
     let full = match t.len() {
@@ -57,8 +58,15 @@ fn moment(s: &str) -> Result<i64> {
         _ => t.clone(),
     };
     let zoned = full.len() > 19;
-    let u = pn_media::kdm::unix(&full).with_context(|| format!("window: '{s}' is no time; e.g. 2027-03-01T10:00"))?;
-    Ok(if zoned { u } else { u - sys::zone_offset(u) })
+    let u = pn_media::kdm::unix(&full).with_context(|| {
+        format!("window: '{s}' is no time of the calendar (days as the month has them, hours 0 to 23, minutes 0 to 59); e.g. 2027-03-01T10:00")
+    })?;
+    if zoned {
+        return Ok(u);
+    }
+    // (the offset of the zone at the moment itself, not at the time read as UTC: of those that hold a day before and after, the one that gives that time)
+    let at = [u - 86400, u, u + 86400].map(|t| u - sys::zone_offset(t)).into_iter().filter(|t| t + sys::zone_offset(*t) == u).min();
+    at.with_context(|| format!("window: '{s}' is no time on the clocks of this Mac: they jump over that hour when summer time begins; give an hour later"))
 }
 /// What a message is made of, as it is asked about: the device as its certificate names it (the name of the file is whoever asks's own, and stands beside it).
 pub(crate) fn kdm_for(a: &Value) -> String {

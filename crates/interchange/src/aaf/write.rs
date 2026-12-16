@@ -1441,7 +1441,7 @@ mod tests {
         (q, s, r.warnings.iter().map(|w| w.to_string()).collect())
     }
     /// The units that sound is written in: frames where every cut and every end of a transition (from and to nothing too) lies on one, else samples
-    /// (judge19's weak test: sound written in samples also where all is on frames was seen by nothing, as Pounce's own trip reads both).
+    /// (sound written in samples also where all is on frames is seen by no trip through Pounce alone, which reads both).
     #[test]
     fn sound_in_frames_where_all_is_on_frames() {
         let units = |tail: Time| {

@@ -246,6 +246,11 @@ impl Cmd {
         self.close();
         self.failed.get_or_insert_with(|| e.into());
     }
+    /// Work of the system goes in here, after everything before it: `f` is handed the command buffer itself, adds to it, and neither commits nor waits for it.
+    pub fn by_others(&mut self, f: impl FnOnce(&ProtocolObject<dyn MTLCommandBuffer>)) {
+        self.close();
+        f(&self.cb)
+    }
     /// Something else than a kernel comes.
     fn close(&mut self) {
         if let Some(e) = self.open.take() {

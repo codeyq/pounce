@@ -117,9 +117,18 @@ impl Lut {
     }
     /// As a file of this kind (`lut_text::WRITTEN`).
     pub fn write_as(&self, ext: &str) -> Result<String> {
+        self.write_noted(ext, &[])
+    }
+    /// The same with lines for whoever opens the file: comments of a .cube, descriptions of a .clf.
+    pub fn write_noted(&self, ext: &str, notes: &[String]) -> Result<String> {
+        let noted = |text: String, line: &dyn Fn(&str) -> String| {
+            // (behind what begins the file)
+            let head = text.lines().take(if ext == "clf" { 2 } else { 1 }).map(|l| l.len() + 1).sum::<usize>();
+            format!("{}{}{}", &text[..head], notes.iter().map(|n| line(&n.replace(['\n', '\r'], " "))).collect::<String>(), &text[head..])
+        };
         match ext {
-            "cube" => Ok(self.to_cube()),
-            "clf" => crate::clf::write(self),
+            "cube" => Ok(noted(self.to_cube(), &|n| format!("# {n}\n"))),
+            "clf" => Ok(noted(crate::clf::write(self)?, &|n| format!("  <Description>{}</Description>\n", n.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")))),
             e => bail!("LUT files are written as .cube and .clf, not as .{e}"),
         }
     }
@@ -161,8 +170,15 @@ impl Lut {
             }
         }
         line("", &[]);
+        s.reserve((shaper.len() + self.table.len()) * 33);
         for v in shaper.iter().chain(&self.table) {
-            let _ = writeln!(s, "{:.8} {:.8} {:.8}", v[0], v[1], v[2]);
+            for (k, x) in v.iter().enumerate() {
+                if k > 0 {
+                    s.push(' ')
+                }
+                eighths(&mut s, *x)
+            }
+            s.push('\n')
         }
         s
     }
@@ -525,8 +541,60 @@ pub fn guess_input(name: &str) -> Option<&'static str> {
     }
     Some(id)
 }
+/// `x` with eight decimals, the text that `{:.8}` gives (a table of 65 points has 824,000 of them, and the way of `fmt` for any precision is the most
+/// of writing it). For an f32 below 9·10⁷ its product with 10⁸ is exact in f64 (24 bits and 27), and rounding that half to even is what `fmt` does with
+/// the exact value; anything else goes to `fmt`.
+pub(crate) fn eighths(s: &mut String, x: f32) {
+    use std::fmt::Write;
+    let p = x as f64 * 1e8;
+    if !x.is_finite() || p.abs() >= 9.0e15 {
+        let _ = write!(s, "{x:.8}");
+        return;
+    }
+    let r = p.abs().round_ties_even() as u64;
+    let mut b = [0u8; 28];
+    let mut i = b.len();
+    let (mut whole, mut part) = (r / 100_000_000, r % 100_000_000);
+    for _ in 0..8 {
+        i -= 1;
+        b[i] = b'0' + (part % 10) as u8;
+        part /= 10;
+    }
+    i -= 1;
+    b[i] = b'.';
+    loop {
+        i -= 1;
+        b[i] = b'0' + (whole % 10) as u8;
+        whole /= 10;
+        if whole == 0 {
+            break;
+        }
+    }
+    if x.is_sign_negative() {
+        i -= 1;
+        b[i] = b'-';
+    }
+    s.push_str(std::str::from_utf8(&b[i..]).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
+    /// What a .cube says of every value is the text of `{:.8}`: every 4,099th f32 of both signs up to where fmt takes over, and the places where it
+    /// rounds (half a unit of the last decimal, beside it, zero of both signs, what is not finite).
+    #[test]
+    fn eight_decimals_are_those_of_fmt() {
+        let mut xs: Vec<f32> = (0..0x4CB0_0000u32).step_by(4099).flat_map(|b| [f32::from_bits(b), -f32::from_bits(b)]).collect();
+        for k in 0..2000 {
+            let h = (k as f64 + 0.5) * 1e-8;
+            xs.extend([h as f32, f32::from_bits((h as f32).to_bits() + 1), f32::from_bits((h as f32).to_bits().saturating_sub(1)), -(h as f32)]);
+        }
+        xs.extend([0.0, -0.0, 1.0, -1.0, 0.5, 9.0e7, -9.0e7, 1.0e9, f32::MAX, f32::MIN_POSITIVE, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1.0e-45]);
+        for x in xs {
+            let mut s = String::new();
+            eighths(&mut s, x);
+            assert_eq!(s, format!("{x:.8}"), "{x:e}");
+        }
+    }
     #[test]
     fn camera_lut_names() {
         for (n, want) in [

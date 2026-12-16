@@ -462,3 +462,41 @@ fn a_check_says_how_far_it_is_and_can_be_stopped() {
     assert!(n <= 4, "one look for each file at the most: {n}");
     common::clean(&dir);
 }
+
+/// A package whose subtitles are in a font of CFF outlines (ST 428-7: OpenType, of TrueType or CFF outlines) of more than 10 MB: the font in the
+/// timed text track file is the part that the DCP made of it, byte for byte, an OpenType font of CFF outlines that has every letter of the
+/// subtitles and is not larger than 10 MB; Pounce's own check and the validators at hand pass the package.
+#[test]
+fn a_package_carries_a_font_of_cff_outlines() {
+    let Ok(big) = std::fs::read("/System/Library/Fonts/Hiragino Sans GB.ttc") else { return pn_base_missing("the font Hiragino Sans GB of macOS") };
+    let words = ["字幕的第一行\nand its second", "跨越两卷"];
+    let used: std::collections::BTreeSet<char> = words.concat().chars().collect();
+    let font = pn_dcp::font::file(&pn_dcp::font::read(&big).unwrap(), &used).unwrap();
+    assert!(&font[..4] == b"OTTO" && font.len() <= pn_dcp::font::LARGEST, "{}", font.len());
+    let dir = common::scratch("cff-font");
+    let frames = common::frames(1998, 1080, 1);
+    let mut s = settings(Standard::Smpte, (1998, 1080), vec![120, 48], Some(font.clone()));
+    s.subtitles = vec![Cue::plain(4 * 24 + 2, 4 * 24 + 20, words[0]), Cue::plain(4 * 24 + 24, 5 * 24 + 18, words[1])];
+    write(&dir, s, &frames);
+    own_check(&dir, false);
+    schemas(&dir, true);
+    let mut found = 0;
+    for e in std::fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("sub_")) {
+        let b = std::fs::read(e.path()).unwrap();
+        let at = b.windows(64).position(|w| w == &font[..64]).expect("the font is in the file");
+        let inside = &b[at..at + font.len()];
+        assert!(inside == &font[..], "the font as it was made");
+        let t = pn_dcp::font::read(inside).unwrap();
+        assert!(pn_dcp::font::missing(&t, &used).is_empty() && pn_dcp::font::refused(&t).is_none());
+        if let Some(d) = std::env::var_os("DCP_FONT_KEEP") {
+            std::fs::write(std::path::Path::new(&d).join("cff-font.otf"), inside).unwrap();
+        }
+        found += 1
+    }
+    assert_eq!(found, 2, "a timed text track file a reel");
+    match common::verify(&dir, &[]) {
+        None => pn_base_missing("libdcp's verifier"),
+        Some((errors, _, out)) => assert!(errors.is_empty(), "libdcp's verifier:\n{out}"),
+    }
+    common::clean(&dir);
+}

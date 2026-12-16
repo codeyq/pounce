@@ -57,15 +57,15 @@ impl Ui {
             self.draw.stroke(r.inset(-1.0), R3 + 1.0, 1.0, t.line_strong);
         }
     }
-    /// Swatch with a picker popover.
-    /// The response tells the parameter row about presses; a double click opens the picker.
-    pub(crate) fn swatch_edit(&mut self, key: &str, name: &str, r: Rect, c: Color, mixed: bool) -> (Response, Option<(Color, EditPhase)>) {
+    /// Swatch with a picker popover; `def` is the colour that its numbers go back to.
+    /// The response tells the parameter row about presses; a click opens the picker, as one on a number opens it for typing.
+    pub(crate) fn swatch_edit(&mut self, key: &str, name: &str, r: Rect, c: Color, def: Color, mixed: bool) -> (Response, Option<(Color, EditPhase)>) {
         let t = self.theme;
         let id = self.make_id(key);
         let hit = r.centered(r.w.max(20.0), r.h.max(20.0));
         let o = self.interact(hit, id, Sense::PART | Sense::DRAG);
         let pid = id.child("picker");
-        if o.clicked && !o.released {
+        if o.clicked && o.clicks < 2 {
             self.toggle_popup(pid, id);
         }
         let open = self.popup_open(pid);
@@ -81,7 +81,7 @@ impl Ui {
         });
         let mut out = None;
         let po = PopupOpts::new(r, 264.0).side(Side::Below).align(1.0);
-        self.popup(pid, &po, |ui| out = ui.color_picker(c));
+        self.popup(pid, &po, |ui| out = ui.color_picker(c, def));
         (o, out)
     }
     /// Hex field of a color.
@@ -129,8 +129,8 @@ impl Ui {
         });
         out
     }
-    /// Contents of the picker.
-    pub fn color_picker(&mut self, c: Color) -> Option<(Color, EditPhase)> {
+    /// Contents of the picker. A click on one of its numbers types it, a double-click puts it back as it is in `def` (G-31).
+    pub fn color_picker(&mut self, c: Color, def: Color) -> Option<(Color, EditPhase)> {
         let t = self.theme;
         let id = self.make_id("picker");
         self.push_scope("picker");
@@ -235,8 +235,15 @@ impl Ui {
                 x.value(format!("{:.0}", v[i]));
                 x.reset = true;
             });
-            if o.resp.double_clicked {
-                self.open_number(nid)
+            if o.back {
+                let mut k = c.to_array();
+                k[i] = def.to_array()[i];
+                match k == c.to_array() {
+                    true => self.say_at_default(),
+                    false => out = Some((Color::from_array(k), EditPhase::Once)),
+                }
+            } else if o.resp.clicked && o.resp.clicks < 2 && !self.is_editing(nid) {
+                self.open_number_clicked(nid)
             }
             if let Some(ph) = o.phase {
                 let mut k = c.to_array();
@@ -259,8 +266,15 @@ impl Ui {
                 x.value(format!("{:.0}", v[i]));
                 x.reset = true;
             });
-            if o.resp.double_clicked {
-                self.open_number(nid)
+            if o.back {
+                let was = st.hsv[i];
+                st.hsv[i] = def.to_hsv()[i];
+                match st.hsv[i] == was {
+                    true => self.say_at_default(),
+                    false => out = Some((put(&mut st, c.a), EditPhase::Once)),
+                }
+            } else if o.resp.clicked && o.resp.clicks < 2 && !self.is_editing(nid) {
+                self.open_number_clicked(nid)
             }
             if let Some(ph) = o.phase {
                 st.hsv[i] = o.v / if i == 0 { 360.0 } else { 100.0 };

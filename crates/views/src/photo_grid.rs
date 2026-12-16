@@ -84,6 +84,11 @@ pub fn list(p: &Project, q: &Sequence, v: &View) -> (Vec<Found>, usize) {
     let (all, n) = cull::photos(p, at, &v.ask).unwrap_or_default();
     (cull::fold(all, &|g| v.folded.contains(&g)), n)
 }
+/// The name of what is shown: the album, the smart album whose search it is, or all albums.
+pub fn shown_name(s: &Session, q: &Sequence, v: &View) -> String {
+    let smart = s.f.p.bins.iter().find(|b| v.all && cull::smart(b).is_some_and(|t| t == v.ask.text.trim()));
+    smart.map_or(if v.all { tr("grid.all").to_string() } else { q.name.clone() }, |b| b.name.clone())
+}
 /// "1 photo", "5 photos".
 pub fn photos_of(n: usize) -> String {
     if n == 1 { tr("grid.photo").text.into() } else { trf("grid.photos", &[("n", &n.to_string())]) }
@@ -559,29 +564,36 @@ pub fn head(ui: &mut Ui, s: &mut Session, h: Rect) {
     }
     let v = view(ui).clone();
     let n = if v.all { *ui.state::<usize>(Id::new("photo.grid.count")) } else { q.video.iter().map(|t| t.clips.len()).sum::<usize>() };
-    let name = s.f.p.bins.iter().find(|b| v.all && cull::smart(b).is_some_and(|t| t == v.ask.text.trim())).map_or(if v.all { tr("grid.all").to_string() } else { q.name.clone() }, |b| b.name.clone());
-    let text = format!("{name} · {}", crate::photo_parts::photos(n));
+    let text = format!("{} · {}", shown_name(s, &q, &v), crate::photo_parts::photos(n));
     ui.draw.text_elided(r, &text, T11.weight(600), ui.theme.text_2, Align::Left, Elide::Middle);
     ui.node(pn_ui::core::Id::NONE, "title", r, Role::Text, &text, |_| {});
 }
+#[cfg(debug_assertions)]
+thread_local! { static LISTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) } }
+/// How often this thread has listed the photos that a key means; counted in debug builds only, for tests of cost.
+#[cfg(debug_assertions)]
+pub fn meant_lists() -> u64 {
+    LISTED.with(|n| n.get())
+}
 /// Photos of the open album that a key means: those that are chosen, else the one that is looked at.
 pub fn meant(s: &Session) -> Vec<ClipRef> {
+    #[cfg(debug_assertions)]
+    LISTED.with(|n| n.set(n.get() + 1));
     let Some(q) = s.seq().filter(|q| q.album) else { return vec![] };
     let mut v = s.target_video();
     // (those of other albums that a search of all of them found)
     if v.len() < s.sel.len() {
         let here: HashSet<Num> = v.iter().map(|c| c.id).collect();
         let mut ids: HashSet<Num> = s.ids(Kind::Clip).into_iter().filter(|i| !here.contains(i)).collect();
-        let others = s.f.p.sequences.values().filter(|o| o.album && o.id != q.id).flat_map(|o| o.video.iter().flat_map(|t| &t.clips));
+        let others = s.f.p.sequences.albums().filter(|o| o.id != q.id).flat_map(|o| o.video.iter().flat_map(|t| &t.clips));
         v.extend(others.filter(|c| ids.remove(&c.id)).cloned())
     }
     if v.is_empty() { s.clip_under_playhead().into_iter().collect() } else { v }
 }
 /// A photo is looked at, in whichever album it lies: that one is open then, and what is shown of photos stays.
 pub fn come_to(s: &mut Session, id: Num) {
-    if s.seq().is_some_and(|q| q.clip(id).is_none())
-        && let Some(q) = s.f.p.sequences.values().find(|q| q.album && q.clip(id).is_some()).cloned()
-    {
+    let other = s.seq().is_some_and(|q| q.clip(id).is_none()).then(|| s.f.p.sequences.albums().find(|q| q.clip(id).is_some()).cloned()).flatten();
+    if let Some(q) = other {
         let tiles = s.viewer.tiles;
         if s.take_up(q.id, None).is_err() {
             return;

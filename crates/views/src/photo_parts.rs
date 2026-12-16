@@ -115,7 +115,7 @@ pub fn set_name(p: &pn_model::Project, group: Num) -> String {
 }
 /// Photos that change together: each once, in however many albums it is.
 fn of_sets(p: &pn_model::Project, of: &dyn Fn(&Clip) -> bool) -> usize {
-    let all = p.sequences.values().filter(|q| q.album).flat_map(|q| &q.video).flat_map(|t| &t.clips);
+    let all = p.sequences.albums().flat_map(|q| &q.video).flat_map(|t| &t.clips);
     all.filter(|c| of(c)).map(|c| c.media).collect::<std::collections::HashSet<Num>>().len()
 }
 /// The sets of the chosen photos, by how many photos change with them: "Set of 3", of several sets "Their sets, 7".
@@ -789,11 +789,7 @@ fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, all_lines: &mut Rect) {
             pick = Some((x.owner, x.node))
         }
         chip_menu(ui, s, &o, x, &without);
-        if o.double_clicked {
-            ui.close_popups();
-            name_it(s, ui, &[Obj::Node(x.owner, x.node)]);
-            continue;
-        }
+        // (a double-click is a press: it opens it, its pieces and how much of it there is, and never names it, G-18; Return and its menu do)
         // a press on the lit one names the photos that have none of it
         if lit && !without.is_empty() && o.clicks < 2 {
             let name = |id: Num| s.clip_ref(id).and_then(|c| s.f.p.media.get(&c.media)).map_or(String::new(), |m| m.name.clone());

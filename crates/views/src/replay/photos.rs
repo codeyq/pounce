@@ -30,7 +30,7 @@ const COLOUR: [&str; 4] = ["temp", "tint", "color_boost", "saturation"];
 /// How camera RAW is developed.
 const RAW: [&str; 2] = ["raw_temperature", "raw_tint"];
 const DETAIL: [&str; 8] = ["sharpening", "sharpening_radius", "sharpening_masking", "texture", "clarity", "dehaze", "vignette", "grain"];
-const FRAME: [(&str, usize, f32); 4] = [("straighten", cv::ROTATION, 1.0), ("vertical", cv::PITCH, 1.0), ("horizontal", cv::YAW, 1.0), ("distortion", cv::DISTORT, 100.0)];
+const FRAME: [(&str, usize, f32); 5] = [("straighten", cv::ROTATION, 1.0), ("vertical", cv::PITCH, 1.0), ("horizontal", cv::YAW, 1.0), ("distortion", cv::DISTORT, 100.0), ("edge_distortion", cv::DISTORT_EDGE, 100.0)];
 const FRINGE: [&str; 4] = ["purple_fringe", "green_fringe", "aberration_red", "aberration_blue"];
 const SHAPES: [&str; 5] = ["1:1", "5:4", "4:3", "3:2", "16:9"];
 

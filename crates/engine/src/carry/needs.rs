@@ -57,9 +57,6 @@ fn join(mut v: Vec<(Time, Time)>) -> Vec<(Time, Time)> {
     }
     out
 }
-/// Frames beside the ones that are shown: frame blending, optical flow, temporal noise reduction.
-const NEIGHBOURS: i64 = 8;
-
 /// Compositions a clip is made with: its own, those of its effects, and those their expressions name.
 pub fn comps_of(p: &Project, c: &Clip) -> BTreeSet<Id> {
     let mut seen = BTreeSet::new();
@@ -198,8 +195,10 @@ fn add(out: &mut BTreeMap<Id, MediaUse>, p: &Project, (s, kind): (&Sequence, Tra
         if let Some((x, y)) = far {
             (a, b) = (a.min(on(x, false)), b.max(on(y + Time(1), true)))
         }
-        a = (a - frame * NEIGHBOURS).max(Time::ZERO);
-        b += frame * NEIGHBOURS;
+        // the frames beside them that drawing it reads: blending, optical flow, noise reduction over time (none for most)
+        let near = pn_render::neighbours(p, c);
+        a = (a - frame * near).max(Time::ZERO);
+        b += frame * near;
         if let Some(st) = &c.stabilization {
             // what the measurement covers stays measurable
             if let Some(v) = m.info.video.first().filter(|_| st.last > st.first) {
@@ -497,10 +496,10 @@ mod tests {
         seq(&mut p, vec![a, b]);
         let u = &uses(&p, &[])[&m];
         assert_eq!((u.clips, u.timelines.len()), (2, 1));
-        // the dissolve takes ten frames more on each side, and eight neighbours
-        assert_eq!(u.ranges, [(f(92), f(168)), (f(582), f(658))]);
+        // the dissolve takes ten frames more on each side; nothing blends, and no frame beside them is read
+        assert_eq!(u.ranges, [(f(100), f(160)), (f(590), f(650))]);
         let mi = p.media[&m].clone();
-        assert_eq!(u.with_handles(&mi, f(25)), [(f(67), f(193)), (f(557), f(683))]);
+        assert_eq!(u.with_handles(&mi, f(25)), [(f(75), f(185)), (f(565), f(675))]);
         // the picture of an image wipe is used, whole
         let wipe = media(&mut p, 40);
         let mut x = Transition { kind: "matte_wipe".into(), dur: f(20), ..Default::default() };
@@ -513,7 +512,7 @@ mod tests {
         assert_eq!(uses(&q, &[])[&wipe].ranges, [(f(0), f(40))]);
         // handles that meet are one range, and none leaves the media
         assert_eq!(u.with_handles(&mi, f(400)), [(f(0), f(1000))]);
-        assert_eq!(u.total(), f(152));
+        assert_eq!(u.total(), f(120));
     }
     #[test]
     fn speed_reverse_and_nesting() {
@@ -526,7 +525,20 @@ mod tests {
         let n = Clip { id: 30, kind: ClipKind::Compound, sequence: inner, dur: f(10), ..Default::default() };
         let outer = seq(&mut p, vec![n]);
         let other = seq(&mut p, vec![]);
-        assert_eq!(uses(&p, &[outer])[&m].ranges, [(f(192), f(248))]);
+        assert_eq!(uses(&p, &[outer])[&m].ranges, [(f(200), f(240))]);
+        // blended between frames, it reads the one beside each
+        let mut q = p.clone();
+        let c = q.seq(inner).unwrap().video[0].clips[0].id;
+        q.clip_mut(inner, c).unwrap().retime = RetimeMode::Blend;
+        assert_eq!(uses(&q, &[outer])[&m].ranges, [(f(199), f(241))]);
+        // noise reduction over two frames on each side, from a key on
+        let s = pn_model::schemas::node();
+        let mut n = Node { id: 1, ..Default::default() };
+        n.params.set_f(s, s.defs[pn_model::schemas::np::NR_T_LUMA].id, 0.5).unwrap();
+        n.params.add_key(s, s.defs[pn_model::schemas::np::NR_FRAMES].id, Keyframe::new(f(5), 2.0)).unwrap();
+        let mut q = p.clone();
+        q.clip_mut(inner, c).unwrap().grade = Some(Arc::new(Grade { nodes: vec![n], output: 1, ..Default::default() }));
+        assert_eq!(uses(&q, &[outer])[&m].ranges, [(f(198), f(242))]);
         assert!(uses(&p, &[other]).is_empty());
         assert_eq!(reached(&p, &[outer]), [inner, outer].into());
         assert_eq!(needs(&p).unused, Vec::<Id>::new());

@@ -22,7 +22,7 @@ A composition is a graph of nodes that makes one picture. It stands on the timel
 - **Save as macro** keeps a group for all projects, under Macros.
 - **Instance**: the same node once more; what is set at one is set at all. Make independent lets it go on alone.
 - **Versions** of a node are what else it can be set to; New version makes one, a choice in the menu changes to it.
-- **Notes**, underlays and bookmarks stand beside the nodes; an underlay takes along what lies on it. Router and Mask Router are points of a wire.
+- **Notes**, underlays and bookmarks stand beside the nodes; an underlay takes along what lies on it, and a double press on its head chooses what lies on it; a double press on a note opens its text. Edit text in their menu changes what they say. Router and Mask Router are points of a wire.
 - **Keep on disk** writes the pictures of a node into the cache, so that what lies before it is not made again (8 GB at most, the least used go first). A node that depends on the picture of the clip that the composition works on cannot be kept, and says so.
 
 ## Nodes

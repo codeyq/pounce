@@ -25,19 +25,27 @@ pub fn project_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
 /// The same as it can be read.
 pub fn plain_bytes(p: &Project, base: Option<&Path>) -> Result<String> {
     if p.foreign.plain() {
+        // (what is noted of its timelines and what is written of them is of one state, whoever reads one meanwhile: `timelines::frozen`)
+        let frozen = frozen(p);
+        let p = frozen.as_ref().unwrap_or(p);
         // timelines are most of a file: they are written as they are, beside a tree of values of the rest
         const HOLE: &str = "\n  \"sequences\": {}";
         let rest = tree(&Project { sequences: Default::default(), ..p.clone() }, p, base)?;
         let rest = serde_json::to_string_pretty(&rest)?;
         // (a string holds no line break: only the key of the whole file is found)
         if let Some((head, tail)) = rest.split_once(HOLE) {
-            let mut out = Vec::with_capacity(rest.len() + p.sequences.values().map(|s| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 1024);
+            let mut out = Vec::with_capacity(rest.len() + p.sequences.loaded().map(|(_, s)| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 1024);
             out.extend_from_slice(head.as_bytes());
             out.extend_from_slice(&HOLE.as_bytes()[..HOLE.len() - 2]);
-            crate::older_numbers::writing(p, || serde::Serialize::serialize(&p.sequences, &mut serde_json::Serializer::with_formatter(&mut out, Within::new())))?;
+            // (timelines that are not read are written as their file has them: `timelines`)
+            crate::timelines::write(&mut out, false, |out| crate::older_numbers::writing(p, || serde::Serialize::serialize(&p.sequences, &mut serde_json::Serializer::with_formatter(out, Within::new()))))?;
             out.extend_from_slice(tail.as_bytes());
             let out = String::from_utf8(out)?;
-            debug_assert!(out == tree_bytes(p, base)?, "a project is not written as its tree of values");
+            #[cfg(debug_assertions)]
+            {
+                let tree = tree_bytes(&Project { sequences: p.sequences.detached(), ..p.clone() }, base)?;
+                debug_assert!(out == tree, "a project is not written as its tree of values: {}", apart(out.as_bytes(), tree.as_bytes()));
+            }
             return Ok(out);
         }
     }
@@ -52,16 +60,33 @@ fn plain_journal(about: &serde_json::Value, p: &Project) -> Result<Vec<u8>> {
     if !p.foreign.plain() {
         return journal_tree(about, p);
     }
-    let mut out = Vec::with_capacity(p.sequences.values().map(|s| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 512 + (64 << 10));
+    let frozen = frozen(p);
+    let p = frozen.as_ref().unwrap_or(p);
+    let mut out = Vec::with_capacity(p.sequences.loaded().map(|(_, s)| s.tracks().map(|t| t.clips.len()).sum::<usize>()).sum::<usize>() * 512 + (64 << 10));
     out.extend_from_slice(b"{\"journal\":");
     serde_json::to_writer(&mut out, about)?;
     let at = out.len();
-    crate::older_numbers::writing(p, || serde::Serialize::serialize(p, &mut serde_json::Serializer::with_formatter(&mut out, Short(serde_json::ser::CompactFormatter))))?;
+    crate::timelines::write(&mut out, true, |out| crate::older_numbers::writing(p, || serde::Serialize::serialize(p, &mut serde_json::Serializer::with_formatter(out, Short(serde_json::ser::CompactFormatter)))))?;
     // (what is written of a project begins and ends as an object, and is never empty)
     ensure!(out.get(at) == Some(&b'{') && out.len() > at + 2, "a project is not written as an object");
     out[at] = b',';
-    debug_assert!(out == journal_tree(about, p)?, "unsaved work is not written as its tree of values");
+    #[cfg(debug_assertions)]
+    {
+        let tree = journal_tree(about, &Project { sequences: p.sequences.detached(), ..p.clone() })?;
+        debug_assert!(out == tree, "unsaved work is not written as its tree of values: {}", apart(&out, &tree));
+    }
     Ok(out)
+}
+/// The project with its timelines as they are now, of which those that are not read stay so while it is written (`timelines::frozen`). None: all are read.
+fn frozen(p: &Project) -> Option<Project> {
+    (p.sequences.unread() > 0).then(|| Project { sequences: p.sequences.frozen(), ..p.clone() })
+}
+/// Where two texts that should be the same part, with what each has there.
+#[cfg(debug_assertions)]
+fn apart(a: &[u8], b: &[u8]) -> String {
+    let at = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+    let near = |t: &[u8]| String::from_utf8_lossy(&t[at.saturating_sub(300)..(at + 200).min(t.len())]).into_owned();
+    format!("at byte {at} of {} and {}:\n{}\n---- as values:\n{}", a.len(), b.len(), near(a), near(b))
 }
 /// The same, all of it as a tree of values first: what it has to be.
 #[doc(hidden)]
@@ -315,15 +340,24 @@ impl Drop for Prepared {
 }
 pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
     let mut p = project_unrepaired(s, base)?;
+    settled(&mut p)?;
+    Ok(p)
+}
+/// What opening does to a project that was read.
+fn settled(p: &mut Project) -> Result<()> {
     let known = p.minor <= FORMAT_MINOR;
-    let (repairs, by_older) = crate::load::settle_apart(&mut p, known)?;
-    crate::went::begin(&mut p);
-    let deep = crate::load::depth_note(&p);
+    let (repairs, by_older) = crate::load::settle_apart(p, known)?;
+    crate::went::begin(p);
+    let deep = crate::load::depth_note(p);
     // (what it carries is known before it is asked what is not)
-    let mut colour = crate::own_spaces::taken(&p);
-    colour.extend(crate::load::colour_notes(&p));
-    let mut beside = crate::beside::notes(&p);
-    beside.extend(crate::decode::beside::set_aside(&mut p));
+    let mut colour = crate::own_spaces::taken(p);
+    // (of timelines that are read later, those whose text may name a space that is not known are read apart for it, and stay unread)
+    match p.sequences.unread() {
+        0 => colour.extend(crate::load::colour_notes(p)),
+        _ => colour.extend(crate::load::colour_notes(&Project { sequences: p.sequences.read_apart_where(crate::colour_ids::may_be_unknown), ..p.clone() })),
+    }
+    let mut beside = crate::beside::notes(p);
+    beside.extend(crate::decode::beside::set_aside(p));
     if !repairs.is_empty() || deep.is_some() || !colour.is_empty() || !beside.is_empty() {
         let f = std::sync::Arc::make_mut(&mut p.foreign);
         f.add_repairs(repairs);
@@ -332,14 +366,18 @@ pub fn project_from_str(s: &str, base: Option<&Path>) -> Result<Project> {
         f.notes.extend(colour);
         f.notes.extend(beside);
     }
-    crate::tight::tight(&mut p);
-    Ok(p)
+    crate::tight::tight(p);
+    Ok(())
 }
 /// What a file says, with its damage: only for telling what is wrong with it.
 pub fn project_unrepaired(s: &str, base: Option<&Path>) -> Result<Project> {
+    project_unrepaired_with(s, base, &mut |_| {})
+}
+/// The same; `read` is given what was read, before anything is settled.
+fn project_unrepaired_with(s: &str, base: Option<&Path>, read: &mut dyn FnMut(&mut Project)) -> Result<Project> {
     crate::load::check_size(s)?;
     if let Some((text, key)) = crate::sealed::opened(s)? {
-        let mut p = project_unrepaired(&text, base)?;
+        let mut p = project_unrepaired_with(&text, base, read)?;
         p.sealed = Some(key.into());
         return Ok(p);
     }
@@ -348,6 +386,7 @@ pub fn project_unrepaired(s: &str, base: Option<&Path>) -> Result<Project> {
         Some(p) => p,
         None => look_closer(s)?,
     };
+    read(&mut p);
     crate::places::settle(&mut p, s, base);
     for m in p.media.values_mut() {
         let there = m.lies_there();
@@ -420,17 +459,79 @@ pub fn load_project(path: &Path) -> Result<Project> {
 }
 /// The project in `file`, as if it stood at `path`: a backup, a kept state.
 pub fn load_as(file: &Path, path: &Path) -> Result<Project> {
+    load_text(file, path, text_of(file)?)
+}
+/// The text of the file of a project, as it is read to be opened: in pages of its own, which the system has back when the project is made of it (the
+/// allocator keeps what it is given back then: 11 MB of a film of 10,000 clips).
+pub(crate) fn text_of(file: &Path) -> Result<pn_base::sys::PageText> {
     let cannot = || format!("cannot open {}", file.display());
     crate::load::check_bytes(std::fs::metadata(file).with_context(cannot)?.len()).with_context(cannot)?;
-    let s = pn_base::bounded::text(file, crate::load::MAX_FILE as u64).with_context(cannot)?;
+    pn_base::bounded::text_for_now(file, crate::load::MAX_FILE as u64).with_context(cannot)
+}
+/// The project in `file`, as if it stood at `path`, of its text as it was read (`text_of`).
+pub(crate) fn load_text(file: &Path, path: &Path, s: pn_base::sys::PageText) -> Result<Project> {
     // (what somebody else made since this version saved it: `older::writer`)
     let by = crate::older::writer(file, &s);
-    let mut p = crate::twin::read(by == crate::older::Writer::This, || project_from_str(&s, path.parent()))?;
+    let later = (by == crate::older::Writer::This && crate::older::fields_as_here(file)).then(|| later(&s, path.parent())).flatten();
+    let mut p = match later {
+        Some(p) => p,
+        None => crate::twin::read(by == crate::older::Writer::This, || project_from_str(&s, path.parent()))?,
+    };
     made_since(&mut p, by, &s, true);
     p.path = path.to_string_lossy().into_owned();
     crate::fence::admit(&p, file, path)?;
     brought(&mut p, path);
     Ok(p)
+}
+/// A file that this version wrote last, of which the timelines that are not open are read when they are first used (core-scale, `timelines`): the
+/// rest of it is read and settled as always, without them. None: it is read whole (another form, a fence, no timeline to leave, or it is not as
+/// this version writes it).
+fn later(s: &str, base: Option<&Path>) -> Option<Project> {
+    if !s.starts_with("{\n  \"format\"") || crate::fence::now().is_some() {
+        return None;
+    }
+    let spans = crate::timelines::spans(s)?;
+    // the timeline that is open, as the file says it (its key comes after the timelines)
+    let active: Id = {
+        let key = "\n  \"active_sequence\": ";
+        let at = spans.last().map_or(0, |x| x.1.end);
+        let i = s[at..].find(key)? + at + key.len();
+        s[i..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?
+    };
+    let later: Vec<Id> = spans.iter().map(|x| x.0).filter(|id| *id != active).collect();
+    if later.is_empty() {
+        return None;
+    }
+    // (what is kept of the file is the text of those timelines alone: the rest of it is read now)
+    let mut kept = String::with_capacity(spans.iter().filter(|x| later.contains(&x.0)).map(|x| x.1.len()).sum());
+    let mut at: Vec<(Id, std::ops::Range<usize>)> = vec![];
+    for (id, r) in spans.iter().filter(|x| later.contains(&x.0)) {
+        let from = kept.len();
+        kept.push_str(&s[r.clone()]);
+        at.push((*id, from..kept.len()));
+    }
+    let text = std::sync::Arc::new(kept);
+    let s = &*crate::timelines::without(s, &spans, &later);
+    let p = crate::twin::read(true, || {
+        crate::timelines::opening(|| {
+            let mut p = project_unrepaired_with(s, base, &mut |p| {
+                // (where its places are now, of what the file noted of them: known once the rest of it is read, `watch::noted`; the note stays in the
+                // rest of the file)
+                let how = std::sync::Arc::new(crate::timelines::How { known: true, places: crate::places::settling(s, base) });
+                for (id, at) in &at {
+                    p.sequences.later(*id, crate::timelines::Later::new(text.clone(), at.clone(), how.clone()))
+                }
+            })?;
+            settled(&mut p)?;
+            Ok::<_, AnyError>(p)
+        })
+    });
+    match p {
+        // (what is put right of a file that this version wrote is put right of it whole: it is read so. What is said of it is said of all of it, also of
+        // timelines that are read later: `settled`)
+        Ok(p) if p.foreign.plain() && p.foreign.repairs().is_empty() && p.minor == FORMAT_MINOR && p.version == FORMAT => Some(p),
+        _ => None,
+    }
 }
 /// What somebody else made in a film since this version saved it (`by`: who wrote it last), as it was there, also in its snapshots; and, of a film that is opened (`opened`),
 /// what cannot be told of one without the note. Said in its notes.

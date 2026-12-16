@@ -54,14 +54,15 @@ impl Plan {
             output: _, // the stages
             peak_nits: _,
             unfinished, // it is no picture of its own
+            beyond: _, // `ends`
             parts: _,   // who renders asks nobody
             look: _,    // it is another timeline
             eye,
             target,     // trims of clips and of the timeline are of a target
         } = opts;
         let asked = target.is_empty() && *eye == 0 && !*unfinished && !*raw && !*proxy && !*optimised && *decode == 1 && !*transparent && only.is_none() && key.is_none() && roi.is_none() && cut.is_none() && over.is_none() && wishes.is_empty();
-        // what is done to all of it. (Of the timeline the plan has made what is seen: tracks, titles, effects are items of it.)
-        let whole = no_grade(&seq.grade, opts) && ends.is_none() && sizing::output_of(seq, *t).is_none() && unset(schemas::output_sizing(), &seq.sizing);
+        // what is done to all of it. (The ends of a log are those of the file that the recording is copied into: who copies asks whether it goes beyond them. Of the timeline the plan has made what is seen: tracks, titles, effects are items of it.)
+        let whole = no_grade(&seq.grade, opts) && ends.as_ref().is_none_or(|e| e.only_log()) && sizing::output_of(seq, *t).is_none() && unset(schemas::output_sizing(), &seq.sizing);
         // (what lies below it is covered: it is opaque and fills the picture)
         let (Some(Item::Layer(l)), true) = (items.last(), asked && whole) else { return None };
         let Layer { clip, media, stand_in, content, seq_t: _, local_t, opacity, blend, grade, graded: _ /* the grade */, pipeline, src_space: _ /* the stages */, near, woven, echoes, stages, comps, notes, sharp, mattes, kept_node, deep } = l;
@@ -125,7 +126,7 @@ fn neutral_media(m: &MediaItem) -> bool {
         grew: _, // what it became is in `info`
         growing: _, // what it holds now is in `info`
         by_ai: _, // what is said of it, never seen
-        eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, // always empty: `decode` has them
+        eye_beside: _, fisheye_beside: _, fov_beside: _, curve_beside: _, processor_beside: _, // always empty: `decode` has them
         hdr_beside: _, // always empty: `pipeline` has it
         hdrs_beside: _, // always empty: the grades have it
         fisheye_set_aside: _, // of an opening: said in its notes

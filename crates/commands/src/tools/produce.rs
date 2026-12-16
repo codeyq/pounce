@@ -85,6 +85,10 @@ pub(super) fn cancel(c: &Ctx) -> Result<()> {
 }
 /// A timeline on which nothing sounds but these clips, with their own effects and volume.
 pub(super) fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(ProjectRef, SequenceRef)> {
+    alone(p, seq, ids, |_| false, |_| true)
+}
+/// The same with the effects of their tracks and their own that `track` and `clip` keep.
+fn alone(p: &Project, seq: &Sequence, ids: &[Id], track: impl Fn(&Effect) -> bool, clip: impl Fn(&Effect) -> bool) -> Result<(ProjectRef, SequenceRef)> {
     let mut q = p.clone();
     let s = q.seq_mut(seq.id)?;
     s.master = Default::default();
@@ -96,9 +100,11 @@ pub(super) fn only_clips(p: &Project, seq: &Sequence, ids: &[Id]) -> Result<(Pro
         let t = Arc::make_mut(t);
         t.clips.retain(|c| ids.contains(&c.id));
         (t.audio, t.feed, t.muted, t.solo) = (Default::default(), Default::default(), false, false);
-        t.afx.clear();
+        t.afx.retain(&track);
         for c in &mut t.clips {
-            Arc::make_mut(c).enabled = true;
+            let c = Arc::make_mut(c);
+            c.enabled = true;
+            c.afx.retain(&clip);
         }
     }
     s.audio.retain(|t| !t.clips.is_empty());
@@ -629,7 +635,33 @@ fn fit_music(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     })?;
     Ok(with(info, json!({"clips": out, "length_s": dur.secs(), "seams": r.pieces.len() - 1, "roughness": round(r.roughness as f64), "speed": r.speed, "cut_at_end_s": round(r.cut as f64 / 48000.0), "bpm": round(r.bpm)})).into())
 }
-/// The key of music clips, by what notes they hold; it is set on the pitch correction and the harmony of the timeline.
+/// Effects that follow the key: what Find the key sets.
+fn follows_key(e: &Effect) -> bool {
+    matches!(e.kind.as_str(), "pitch_correct" | "harmony")
+}
+/// What a clip sounds like where it is, alone, mono at 48 kHz: what it plays with its speed and its pitch, through its own effects and those of its track.
+/// Pitch corrections and harmonies are left out (they follow the key, they do not make it), and so is what comes after the track (buses, the main
+/// output), which moves a voice that is corrected as it moves the music. A clip of a picture is heard by the sound that is linked to it.
+fn heard_alone(app: &App, c: &Ctx, p: &Project, seq: &Sequence, k: &Clip) -> Result<Vec<f32>> {
+    let on_audio = |id: Id| seq.find(id).is_some_and(|f| f.0.kind == TrackKind::Audio);
+    let ids: Vec<Id> = if on_audio(k.id) {
+        vec![k.id]
+    } else {
+        seq.audio.iter().flat_map(|t| t.clips.iter()).filter(|x| k.link != 0 && x.link == k.link).map(|x| x.id).collect()
+    };
+    ensure!(!ids.is_empty(), "'{}' has no sound: give a clip of sound, or one of a picture whose sound is linked to it", k.name);
+    let clips: Vec<&ClipRef> = ids.iter().filter_map(|id| seq.clip(*id)).collect();
+    for x in &clips {
+        if x.kind == ClipKind::Media {
+            let m = p.media.get(&x.media).context("its media is gone")?;
+            ensure!(!m.offline, "'{}' is offline; relink it", m.name);
+        }
+    }
+    let (from, to) = (clips.iter().map(|x| x.start).min().unwrap_or_default(), clips.iter().map(|x| x.end()).max().unwrap_or_default());
+    ensure!(to - from < Time::SECOND * 3600, "longer than an hour");
+    mono(app, c, &alone(p, seq, &ids, |e| !follows_key(e), |e| !follows_key(e))?, (from, to))
+}
+/// The key of music clips, by what notes are heard of them; it is set on every pitch correction and harmony of the timeline.
 fn key(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     use pn_audio::analysis::key;
     let seq = app.seq(a)?;
@@ -639,11 +671,7 @@ fn key(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     for id in ids {
         cancel(c)?;
         let k = seq.clip(id).context("clip")?;
-        let heard = song(app, &p, k).and_then(|x| {
-            let (lo, hi) = k.source_range();
-            let (a, b) = ((lo.to_scale(48000).max(0) as usize).min(x.len()), (hi.to_scale(48000).max(0) as usize).min(x.len()));
-            key::key(&x[a..b.max(a)], 48000).context("no key stands out in it (too short, no notes or no key)")
-        });
+        let heard = heard_alone(app, c, &p, &seq, k).and_then(|x| key::key(&x, 48000).context("no key stands out in it (too short, no notes or no key)"));
         match heard {
             Ok(g) => {
                 first.get_or_insert(g);
@@ -655,31 +683,38 @@ fn key(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let g = first.with_context(|| format!("no key: {}", skipped.first().map_or("", |s| s["reason"].as_str().unwrap_or(""))))?;
     let mut o = json!({"clips": out, "skipped": skipped, "key": g.name()});
     if a.bool("apply").unwrap_or(true) {
-        let is = |e: &Effect| matches!(e.kind.as_str(), "pitch_correct" | "harmony");
+        let is = follows_key;
         let set = |e: &mut Effect| -> Result<()> {
             let s = schemas::audio_fx(&e.kind).context("effect")?;
             let scale = s.find("scale").and_then(|i| s.defs[i].choices.iter().position(|c| *c == if g.minor { "minor" } else { "major" })).context("scale")?;
             e.params.set_f(s, "tonic", g.tonic as f32)?;
             e.params.set_f(s, "scale", scale as f32)
         };
-        if seq.audio.iter().any(|t| t.afx.iter().any(is) || t.clips.iter().any(|c| c.afx.iter().any(is))) {
+        // every one of the timeline: of its tracks and their clips, of its buses and of the main output
+        let any = |fx: &[Effect]| fx.iter().any(is);
+        let track = |t: &Track| any(&t.afx) || t.clips.iter().any(|c| any(&c.afx));
+        if seq.audio.iter().any(|t| track(t)) || seq.buses.iter().any(|b| any(&b.afx)) || any(&seq.master_fx) {
             let (n, info) = app.mutate(a, "Key", |p| {
                 let mut n = 0;
-                for t in p.seq_mut(seq.id)?.audio.iter_mut() {
-                    if t.afx.iter().any(is) || t.clips.iter().any(|c| c.afx.iter().any(is)) {
-                        let t = Arc::make_mut(t);
-                        for e in t.afx.iter_mut().filter(|e| is(e)) {
-                            set(e)?;
-                            n += 1
-                        }
-                        for c in t.clips.iter_mut().filter(|c| c.afx.iter().any(is)) {
-                            for e in Arc::make_mut(c).afx.iter_mut().filter(|e| is(e)) {
-                                set(e)?;
-                                n += 1
-                            }
-                        }
+                let mut all = |fx: &mut Vec<Effect>| -> Result<()> {
+                    for e in fx.iter_mut().filter(|e| is(e)) {
+                        set(e)?;
+                        n += 1
+                    }
+                    Ok(())
+                };
+                let s = p.seq_mut(seq.id)?;
+                for t in s.audio.iter_mut().filter(|t| track(t)) {
+                    let t = Arc::make_mut(t);
+                    all(&mut t.afx)?;
+                    for c in t.clips.iter_mut().filter(|c| any(&c.afx)) {
+                        all(&mut Arc::make_mut(c).afx)?;
                     }
                 }
+                for b in s.buses.iter_mut().filter(|b| any(&b.afx)) {
+                    all(&mut Arc::make_mut(b).afx)?;
+                }
+                all(&mut s.master_fx)?;
                 Ok(n)
             })?;
             o = with(with(info, o), json!({"set": n}));

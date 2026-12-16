@@ -93,6 +93,8 @@ pub enum After {
     Draft(String),
     /// A document of that name was written: what is in it otherwise, or not at all, is said.
     Written(String, Against),
+    /// Say the key that Find the key heard, how sure it is and where it was set.
+    Key,
 }
 struct Done {
     after: After,
@@ -622,6 +624,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
                 }
             }
             After::Told => told(s, ui, &out),
+            After::Key => crate::audio::produce::key_found(s, ui, &out),
             After::Heard => unheard(s, ui, &out),
             After::Nothing | After::Ejected(_) => {}
         }
@@ -1016,7 +1019,8 @@ pub fn index_sounds(s: &mut Session, ui: &mut Ui, paths: Vec<String>) {
     if !paths.is_empty() {
         a["paths"] = json!(paths)
     }
-    background(s, ui, &label, "media", "sound_library", a);
+    // (a folder whose disk is away is said)
+    background_then(s, ui, &label, "media", "sound_library", a, After::Told);
 }
 pub fn ask_copy_to(s: &mut Session, ui: &mut Ui) {
     let t = ui.plat.open_panel(OpenPanel { multiple: true, ..OpenPanel::folder() });

@@ -27,7 +27,7 @@ fn options(app: &App, a: &Args, default: With, keep: bool) -> Result<Options> {
     let p = app.project();
     let mut o = Options::new(media);
     for t in a.list("timelines") {
-        let id = id_of(&t).or_else(|| p.sequences.values().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id));
+        let id = id_of(&t).or_else(|| p.sequences.glances().find(|s| t.as_str() == Some(&s.name)).map(|s| s.id));
         o.timelines.push(id.filter(|i| p.sequences.contains_key(i)).with_context(|| format!("no timeline {t}. Timelines: {}", p.sequences.values().map(|s| format!("{} (timeline:{})", s.name, s.id)).collect::<Vec<_>>().join(", ")))?);
     }
     o.used_only = a.bool("used_only").unwrap_or(false);

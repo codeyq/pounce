@@ -276,7 +276,8 @@ fn row(ui: &mut Ui, r: Rect, p: &Place, it: &ItemOut, shown: bool, v: Option<&Vo
         let name = ui.draw.text.width(&p.name, T11).ceil();
         if c.w - w - 6.0 >= name.min(96.0) {
             let b = c.cut_r(w);
-            ui.draw.text_in(b, &free, N10, t.promote_if(t.text_3, it.lit), Align::Right);
+            // (on the row that is shown or under the pointer, as on a chosen one, the quiet ink is too faint to read)
+            ui.draw.text_in(b, &free, N10, t.promote_if(t.text_3, it.lit || shown || ui.over_free(r)), Align::Right);
             c.cut_r(6.0);
         }
         let used = 1.0 - v.free as f32 / v.total as f32;

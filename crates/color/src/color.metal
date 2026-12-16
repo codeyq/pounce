@@ -7,29 +7,37 @@ constant float PI2 = 6.28318530718f;
 struct TF { uint kind; float k[11]; };
 enum { TF_LINEAR = 0, TF_LOGLIN, TF_NLOG, TF_APPLE, TF_SYMLOG, TF_CLOG3, TF_GAMMA, TF_PIECEWISE, TF_PQ, TF_HLG, TF_DUALLOG, TF_DLOG2, TF_SAMSUNG, TF_ACESCC };
 
+// What is asked of light is asked of numbers: an exponent ends at EXP2_MOST (EXP_MOST of e), so that the light of a code far above any picture (a log is an exponent: 10 in S-Log3 is more than
+// a float holds) is 10^28 at most, and goes through every matrix, gain and power behind it. Light that comes as numbers is held by `light_held`.
+constant float EXP2_MOST = 93.0f, EXP_MOST = 64.0f, LIGHT_MOST = 1e28f;
+inline float3 light_exp2(float3 x) { return exp2(min(x, EXP2_MOST)); }
+inline float3 light_held(float3 l, float most = LIGHT_MOST) { // the same shares of its channels
+    l = clamp(l, -3.4e38f, 3.4e38f); const float m = max(max(abs(l.x), abs(l.y)), abs(l.z));
+    return m > most ? l * exp2(log2(most) - log2(m)) : l; // (not most / m: one over more than 8e37 is nothing to a GPU)
+}
 inline float3 spow(float3 v, float p) { return sign(v) * pow(abs(v), p); }
-inline float3 pq_to_nits(float3 e) { float3 p = pow(max(e, 0.0f), 1.0f / 78.84375f); return 10000.0f * pow(max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f); }
+inline float3 pq_to_nits(float3 e) { float3 p = pow(max(e, 0.0f), 1.0f / 78.84375f); return 10000.0f * pow(max(p - 0.8359375f, 0.0f) / max(18.8515625f - 18.6875f * p, 1e-4f), 1.0f / 0.1593017578125f); }
 inline float3 nits_to_pq(float3 n) { float3 y = pow(max(n, 0.0f) / 10000.0f, 0.1593017578125f); return pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f); }
 constant float HLG_A = 0.17883277f, HLG_B = 0.28466892f, HLG_C = 0.55991073f;
-inline float3 hlg_inv(float3 s) { return select((exp((s - HLG_C) / HLG_A) + HLG_B) / 12.0f, s * s / 3.0f, s <= 0.5f) * float3(s > 0.0f); }
+inline float3 hlg_inv(float3 s) { return select((exp(min((s - HLG_C) / HLG_A, EXP_MOST)) + HLG_B) / 12.0f, s * s / 3.0f, s <= 0.5f) * float3(s > 0.0f); }
 inline float3 hlg_oetf(float3 e) { e = max(e, 0.0f); return select(HLG_A * log(max(12.0f * e - HLG_B, 1e-9f)) + HLG_C, sqrt(3.0f * e), e <= 1.0f / 12.0f); }
 
 // code value -> linear
 inline float3 tf_decode(uint kind, constant float* k, float3 v) {
     switch (kind) {
-        case TF_LOGLIN: return select((v - k[5]) / k[4], (exp2((v - k[3]) / k[2]) - k[1]) / k[0], v > k[7]);
-        case TF_NLOG: { float3 t = v * (1023.0f / 650.0f); return select(exp((v * 1023.0f - 619.0f) / 150.0f), t * t * t - 0.0075f, v < k[1]); }
-        case TF_APPLE: return select(select(float3(k[0]), sqrt(max(v, 0.0f) / k[2]) + k[0], v >= 0.0f), exp2((v - k[5]) / k[4]) - k[3], v >= k[6]);
-        case TF_SYMLOG: { float3 d = (v - k[2]) / k[1]; return sign(d) * (exp2(abs(d)) - 1.0f) / k[0]; }
-        case TF_CLOG3: return select(select((v - k[5]) / k[4], -(exp2((k[2] - v) / k[1]) - 1.0f) / k[0], v < k[7]), (exp2((v - k[3]) / k[1]) - 1.0f) / k[0], v > k[8]);
-        case TF_GAMMA: return spow(v, k[0]);
-        case TF_PIECEWISE: { float3 a = abs(v); return sign(v) * select(pow((a + k[2]) / k[1], k[0]), a / k[3], a <= k[5]); }
+        case TF_LOGLIN: return select((v - k[5]) / k[4], (light_exp2((v - k[3]) / k[2]) - k[1]) / k[0], v > k[7]);
+        case TF_NLOG: { float3 t = max(v, -1e8f) * (1023.0f / 650.0f); return select(exp(min((v * 1023.0f - 619.0f) / 150.0f, EXP_MOST)), t * t * t - 0.0075f, v < k[1]); }
+        case TF_APPLE: return select(select(v / k[7] + k[0], sqrt(max(v, 0.0f) / k[2]) + k[0], v >= 0.0f), light_exp2((v - k[5]) / k[4]) - k[3], v >= k[6]);
+        case TF_SYMLOG: { float3 d = (v - k[2]) / k[1]; return sign(d) * (light_exp2(abs(d)) - 1.0f) / k[0]; }
+        case TF_CLOG3: return select(select((v - k[5]) / k[4], -(light_exp2((k[2] - v) / k[1]) - 1.0f) / k[0], v < k[7]), (light_exp2((v - k[3]) / k[1]) - 1.0f) / k[0], v > k[8]);
+        case TF_GAMMA: return spow(clamp(v, -1e10f, 1e10f), k[0]);
+        case TF_PIECEWISE: { float3 a = min(abs(v), 1e10f); return sign(v) * select(pow((a + k[2]) / k[1], k[0]), a / k[3], a <= k[5]); }
         case TF_PQ: return pq_to_nits(v) / k[0];
         case TF_HLG: return hlg_inv(v) / k[0];
-        case TF_DUALLOG: { float3 t = exp2((v - k[1]) / k[0]); return select((t - k[3]) / k[2], (t - k[5]) / k[4], v > k[7]); }
-        case TF_DLOG2: return select(select((v - k[5]) / k[4] + k[7], exp2((v - k[3]) / k[2]) * k[6], v >= k[5]), (exp2(k[0] * v) - 1.0f) / k[1], v >= k[3]);
-        case TF_SAMSUNG: return select(k[4] - exp2((k[5] - v) / k[3]), exp2((v - k[2]) / k[0]) - k[1], v >= k[7]);
-        case TF_ACESCC: return select((exp2(v * 17.52f - 9.72f) - 1.52587890625e-5f) * 2.0f, exp2(v * 17.52f - 9.72f), v >= -0.30136986f);
+        case TF_DUALLOG: { float3 t = light_exp2((v - k[1]) / k[0]); return select((t - k[3]) / k[2], (t - k[5]) / k[4], v > k[7]); }
+        case TF_DLOG2: return select(select((v - k[5]) / k[4] + k[7], light_exp2((v - k[3]) / k[2]) * k[6], v >= k[5]), (light_exp2(k[0] * v) - 1.0f) / k[1], v >= k[3]);
+        case TF_SAMSUNG: return select(k[4] - light_exp2((k[5] - v) / k[3]), light_exp2((v - k[2]) / k[0]) - k[1], v >= k[7]);
+        case TF_ACESCC: return select((exp2(v * 17.52f - 9.72f) - 1.52587890625e-5f) * 2.0f, light_exp2(v * 17.52f - 9.72f), v >= -0.30136986f);
         default: return v;
     }
 }
@@ -38,7 +46,7 @@ inline float3 tf_encode(uint kind, constant float* k, float3 x) {
     switch (kind) {
         case TF_LOGLIN: return select(k[4] * x + k[5], k[2] * log2(max(k[0] * x + k[1], 1e-10f)) + k[3], x > k[6]);
         case TF_NLOG: return select((150.0f * log(max(x, 1e-6f)) + 619.0f) / 1023.0f, (650.0f / 1023.0f) * spow(x + 0.0075f, 1.0f / 3.0f), x < k[0]);
-        case TF_APPLE: { float3 p = x - k[0]; return select(select(float3(0), k[2] * p * p, x >= k[0]), k[4] * log2(max(x + k[3], 1e-9f)) + k[5], x >= k[1]); }
+        case TF_APPLE: { float3 p = x - k[0]; return select(select(p * k[7], k[2] * p * p, x >= k[0]), k[4] * log2(max(x + k[3], 1e-9f)) + k[5], x >= k[1]); }
         case TF_SYMLOG: return sign(x) * k[1] * log2(1.0f + k[0] * abs(x)) + k[2];
         case TF_CLOG3: return select(select(k[4] * x + k[5], -k[1] * log2(max(1.0f - k[0] * x, 1e-9f)) + k[2], x < -k[6]), k[1] * log2(max(k[0] * x + 1.0f, 1e-9f)) + k[3], x > k[6]);
         case TF_GAMMA: return spow(x, 1.0f / k[0]);
@@ -55,7 +63,7 @@ inline float3 tf_encode(uint kind, constant float* k, float3 x) {
 
 // the scale that limits of tone are given on, in every log: the code of DaVinci Intermediate of the same light (docs/research/color-spaces.md 9.4), and back
 inline float3 tone_code(float3 l) { return select(l * 10.44426855f, (log2(max(l + 0.0075f, 1e-10f)) + 7.0f) * 0.07329248f, l > 0.00262409f); }
-inline float3 tone_light(float3 v) { return select(v / 10.44426855f, exp2(v / 0.07329248f - 7.0f) - 0.0075f, v > 0.02740668f); }
+inline float3 tone_light(float3 v) { return select(v / 10.44426855f, light_exp2(v / 0.07329248f - 7.0f) - 0.0075f, v > 0.02740668f); }
 
 // ----------------------------------------------------------------------- display rendering transform (pn_color::DrtParams)
 struct DrtU {
@@ -81,19 +89,24 @@ inline float3 tonescale_inv(constant DrtU& d, float3 nits) {
     float3 up = pow(n / d.peak, 1.0f / 2.4f) - d.clip.x, s = 2.0f * up / (d.clip.y + sqrt(max(d.clip.y * d.clip.y - 4.0f * d.clip.z * up, 0.0f)));
     return select(x, d.from * exp2(s), up > 0.0f);
 }
-inline float3 rgc_compress(float3 d, float thr, float3 s) { float3 x = max(d - thr, 0.0f) / s; return select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d > thr); }
+// (a channel a million times as far below zero as the brightest is above it, or farther, is where a million times is: at the end of the curve)
+constant float FAR_MOST = 1e6f;
+inline float3 rgc_compress(float3 d, float thr, float3 s) { float3 x = max(min(d, FAR_MOST) - thr, 0.0f) / s; return select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d > thr); }
 // reference gamut compression of ACES 1.3 (linear AP1)
 inline float3 gamut_compress_13(float3 c) {
     const float3 thr = float3(0.815f, 0.803f, 0.880f), s = float3(0.327301877f, 0.285938029f, 0.146821458f); float a = max3(c.x, c.y, c.z); if (a == 0.0f) return c;
-    float3 d = (a - c) / abs(a), x = max(d - thr, 0.0f) / s; return a - select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d >= thr) * abs(a);
+    float3 d = min((a - c) / abs(a), FAR_MOST), x = max(d - thr, 0.0f) / s; return a - select(d, thr + s * x / pow(1.0f + pow(x, 1.2f), 1.0f / 1.2f), d >= thr) * abs(a);
 }
+// pn_color::drt::per_channel_light: the light that the tone of each channel takes of `a`, at most PER_CHANNEL_LIGHT (400), as smoothly (power 6). From 4e8 on it
+// is 400 to every digit; the power of more than 1e9 leaves the range of a float, and the light would be none
+inline float per_channel_light(float a) { a = min(a, 4e8f); return a / pow(1.0f + pow(a / 400.0f, 6.0f), 1.0f / 6.0f); }
 // linear node RGB -> linear display RGB 0..1 (1 = peak); in gamut by construction
 inline float3 drt_render(constant DrtU& u, float3 lin) {
     float3 d = u.toDisplay * lin; float a = max3(d.x, d.y, d.z);
     if (a <= 0.0f) return float3(0);
     float3 n = max(1.0f - rgc_compress((a - d) / a, u.rgc.w, u.rgc.xyz), 0.0f);
     float b = saturate(n.z - max(n.x, n.y)); b *= b * b; n.y += u.look.w * b;
-    float4 y = tonescale(u, float4(a * n, a)) / u.peak; float t = min(y.w, 1.0f), w = pow(t, u.look.y);
+    float4 y = tonescale(u, float4(per_channel_light(a) * n, a)) / u.peak; float t = min(y.w, 1.0f), w = pow(t, u.look.y);
     float3 hp = n * t; hp += (t - hp) * float3(w, w + u.luma.w * b * (t * sqrt(t) - w), w);
     float3 o = mix(hp, y.xyz, u.look.x * t / max(t + u.look.z, 1e-9f));
     if (u.from > 0.0f && a > u.from) { // a camera's shoulder is brightness alone (hue and purity are those of any camera), but what has clipped in all channels is white
@@ -118,7 +131,7 @@ inline float3 hue_kept(constant DrtU& u, float3 lin, float3 o) {
 // mode 4 (pn_color::Vivid): the hue of light, and how colourful it is; with `sky`, by how much more it goes to white later because it is blue
 inline float4 vivid_of(constant DrtU& u, float3 lin, bool sky) {
     float3 d = u.hueOf * lin; float top = max3(d.x, d.y, d.z); if (top <= 0.0f) return float4(0);
-    d /= top; float3 p = ok_roots(u.shown * (0.5f * (d + sqrt(d * d + 1e-4f)))); float2 h = float2(dot(OK_A, p), dot(OK_B, p)); float c = dot(h, h), l = dot(OK_L, p);
+    d = max(d / top, -FAR_MOST); float3 p = ok_roots(u.shown * (0.5f * (d + sqrt(d * d + 1e-4f)))); float2 h = float2(dot(OK_A, p), dot(OK_B, p)); float c = dot(h, h), l = dot(OK_L, p);
     if (sky && h.y < 0.0f && h.y * h.y > 0.5f * c) {
         float n = rsqrt(c), x = c * n / l, b = 2.0f * smoothstep(0.86602540f, 1.0f, dot(h, float2(-0.17364818f, -0.98480775f)) * n) * smoothstep(0.02f, 0.2f, x);
         return float4(h * n, smoothstep(0.12f, 0.22f, x), b);
@@ -146,7 +159,7 @@ inline float3 vivid_render(constant DrtU& u, float3 lin, bool sky) {
     if (m > u.rgc.w) e = rgc_compress(e, u.rgc.w, u.rgc.xyz);
     float3 n = max(1.0f - e, 0.0f);
     float b = saturate(n.z - max(n.x, n.y)); b *= b * b; n.y += u.look.w * b;
-    float4 y = tonescale(u, float4(a * n, a)) / u.peak; float t = min(y.w, 1.0f), w = t * t * t; if (sky) { if (v.z + v.w > 0.0f) w *= pow(w, v.z + v.w); } else if (v.z > 0.0f) w *= pow(w, v.z);
+    float4 y = tonescale(u, float4(per_channel_light(a) * n, a)) / u.peak; float t = min(y.w, 1.0f), w = t * t * t; if (sky) { if (v.z + v.w > 0.0f) w *= pow(w, v.z + v.w); } else if (v.z > 0.0f) w *= pow(w, v.z);
     float3 hp = n * t; hp += (t - hp) * float3(w, w + u.luma.w * b * (sqrt(w) - w), w);
     float3 o = mix(hp, y.xyz, u.look.x * t / max(t + u.look.z, 1e-9f));
     if (u.from > 0.0f && a > u.from) { float s = camera_shoulder(u, a); o *= s / t; o += (s - o) * smoothstep(0.75f, 0.98f, min3(d.x, d.y, d.z) / u.clipped); }
@@ -194,7 +207,7 @@ inline float3 to_sdr_inv(float3 l, constant DrtU& d) {
 }
 // linear node-space RGB that is not rendered -> encoded output RGB
 inline float3 drt_convert(constant DrtU& d, float3 lin) {
-    float3 l = d.toDisplay * lin;
+    float3 l = d.toDisplay * light_held(lin);
     if (d.light == LIGHT_HLG) l = eetf(hlg_light(l, d.luma.xyz) * 203.0f, 1000.0f, d.peak) / 203.0f;
     if (d.light == LIGHT_EXPANDED) l = expanded(l, d.ts.xyz);
     if (d.light == LIGHT_DISPLAY && d.power.y > 0.0f) { float m = max3(l.x, l.y, l.z); if (m > 1.0f) l *= min(pow(m, d.hlgInvGamma), 1000.0f / 203.0f) / m; } // a photograph: its share of what lies above white
@@ -210,6 +223,7 @@ inline float above_white(constant DrtU& u, float3 lin) {
 // linear node-space RGB -> encoded display RGB
 inline float3 drt_apply(constant DrtU& d, float3 lin) {
     if (d.mode == 0) return drt_convert(d, lin);
+    lin = light_held(lin);
     float3 nits = drt_render(d, lin); if (d.mode == 2) nits = hue_kept(d, lin, nits); nits *= d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak;
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); } // saturated light reaches less than white
@@ -217,6 +231,7 @@ inline float3 drt_apply(constant DrtU& d, float3 lin) {
 }
 // the same of mode 4, in programs of their own: what others render by does not carry it along
 inline float3 vivid_apply(constant DrtU& d, float3 lin, bool sky = false) {
+    lin = light_held(lin);
     float3 nits = vivid_render(d, lin, sky) * (d.power.y > 0.0f ? d.scale * above_white(d, lin) : d.peak);
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); }
@@ -272,7 +287,12 @@ inline float2 aces_moved(constant float* T, float j, float m, AcesHue H, float g
     float lo = aces_meets(at, slope, q.z, H.j, H.m, of), hi = aces_meets(q.x - at, -slope, H.upper, q.x - H.j, H.m, q.x - of), s = 0.12f * H.m, x = max(s - abs(lo - hi), 0.0f) / s;
     float edge = min(lo, hi) - x * x * x * s / 6.0f; if (edge <= 0.0f) return float2(j, 0);
     float reach = aces_meets(at, slope, 1.0f / ACES_CZ, q.x, H.reach, q.x), share = max(edge / reach, 0.75f), from = share * edge;
-    if (m > from && share < 1.0f) { float all = reach - from, k = all / (all / (edge - from) - 1.0f), n = (m - from) / k; m = from + k * n / (back ? 1.0f - min(n, 0.999f) : 1.0f + n); }
+    // (the scale k of the curve, all / (all / (edge - from) - 1), written so that nothing is divided by what is left between two numbers that are nearly one: where the edge of the display comes
+    // to the reach of AP1 both differences are nothing to a float, and 0 / 0 was a black pixel in bright blue)
+    if (m > from && share < 1.0f) {
+        const float x = m - from, k = (reach - from) * (share > 0.75f ? edge / reach : 0.25f * edge / (reach - edge));
+        m = from + (back ? x / (1.0f - min(x / max(k, 1e-20f), 0.999f)) : x * (k / max(k + x, 1e-20f)));
+    }
     return float2(at + m * slope, m);
 }
 inline float aces_norm(constant float* T, float2 d) {
@@ -316,7 +336,7 @@ inline float3 aces2_unrender(constant DrtU& u, constant float* T, float3 shown) 
 // linear node-space RGB -> encoded display RGB
 inline float3 aces2_apply(constant DrtU& d, constant float* T, float3 lin) {
     if (d.mode != 3) return drt_apply(d, lin);
-    float3 nits = aces2_render(d, T, lin) * d.peak;
+    float3 nits = aces2_render(d, T, light_held(lin)) * d.peak;
     if (d.outTf.kind == TF_PQ) return nits_to_pq(nits);
     if (d.outTf.kind == TF_HLG) { float3 e = hlg_scene(d, nits); return hlg_oetf(e / max(max3(e.x, e.y, e.z), 1.0f)); }
     return tf_encode(d.outTf.kind, d.outTf.k, nits / d.scale);

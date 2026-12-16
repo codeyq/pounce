@@ -117,6 +117,7 @@ A 3D table has the same size in all three directions	Eine 3D-Tabelle hat in alle
 A CDL with a 0 cannot be turned round	Eine CDL mit einer 0 kann nicht umgekehrt werden
 A Cineon picture of {0} x {1} is out of range	Ein Cineon-Bild mit {0} x {1} liegt außerhalb des Bereichs
 A collage takes 30 photos at most	Eine Collage hat höchstens 30 Fotos
+A cross that the arrow keys move does what the pointer does: Space holds, Return clicks, Esc ends.	Ein Kreuz, das die Pfeiltasten bewegen, tut, was der Zeiger tut: Leertaste hält, Return klickt, Esc beendet.
 A DCP decides it: X'Y'Z' JPEG 2000 of its picture, full range	Das DCP gibt es vor: JPEG 2000 in X'Y'Z' für sein Bild, voller Bereich
 A DPX picture of {0} x {1} is out of range	Ein DPX-Bild mit {0} x {1} liegt außerhalb des Bereichs
 A LUT is missing: what is made of it would be without	Eine LUT fehlt: Was daraus entsteht, wäre ohne sie
@@ -1570,6 +1571,7 @@ Comments	Kommentare
 Comments and review	Kommentare und Prüfung
 Comments to markers	Kommentare zu Markern
 Comp	Comp
+Comp page	Comp-Seite
 Compact	Kompakt
 Compare	Vergleichen
 Compare frames	Frames vergleichen
@@ -1584,7 +1586,6 @@ Compiling its kernels took more than {0} MB of memory and was ended	Das Kompilie
 Compiling…	Wird kompiliert …
 Compose	Automatisch komponieren
 Compose is on or off	Automatisch komponieren ist ein oder aus
-Compose page	Compositing-Seite
 Compose places a crop of a shape: choose the shape too	Automatisch komponieren setzt einen Zuschnitt eines Formats: wähle auch das Format
 Composite	Kompositmodus
 Composition	Comp
@@ -2011,7 +2012,8 @@ Drag the line to move band {n}: all six are in use	Ziehen Sie die Linie, um Band
 Drag the line to pull a point out of it · ⌥-click sets a point where the pointer is	Linie ziehen, um einen Punkt herauszuziehen · ⌥-Klick setzt einen Punkt am Zeiger
 Drag the line to pull band {n} out of it, ⌥-click sets it	Ziehen Sie an der Linie, um Band {n} herauszuziehen, ⌥-Klick setzt es
 Drag to a parameter to follow it	Auf einen Parameter ziehen, um ihm zu folgen
-Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to type	Ziehen · ⇧ fein · ⌘ in Stufen · ⌥ Kopie · Doppelklick zum Eingeben
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · double-click to reset	Ziehen · ⇧ fein · ⌘ in Stufen · ⌥ Kopie · Doppelklick setzt zurück
+Drag · ⇧ careful · ⌘ stepped · ⌥ copy · click to type · double-click to reset	Ziehen · ⇧ fein · ⌘ in Stufen · ⌥ Kopie · Klicken zum Eingeben · Doppelklick setzt zurück
 Drag to move the edit · ⇧ careful	Ziehen bewegt den Schnittpunkt · ⇧ fein
 Drag to trim · hold T: what follows moves along · ⇧ careful	Ziehen zum Trimmen · T halten: Nachfolgendes bewegt sich mit · ⇧ fein
 Drag: draw · Esc: leave	Ziehen: zeichnen · Esc: verlassen
@@ -2065,6 +2067,7 @@ EBU STL	EBU STL
 EBU-TT	EBU-TT
 EBU-TT-D	EBU-TT-D
 Electronic music	Elektronische Musik
+Esc always goes one level up: it cannot be a control	Esc geht immer eine Ebene nach oben: Es kann kein Bedienelement sein
 EXR sequence (ACEScg)	EXR-Sequenz (ACEScg)
 EXR with alpha (ACEScg)	EXR mit Alpha (ACEScg)
 Earlier by 1 ms	1 ms früher
@@ -2193,6 +2196,7 @@ Exponential	Exponentiell
 E♭	Es
 Fastest is between 100 and {1} %	Am schnellsten liegt zwischen 100 und {1} %
 Fifth above	Quinte darüber
+Fifth below	Quinte darunter
 Film Base	Filmträger
 Film from text	Film aus Text
 Film from text…	Film aus Text …
@@ -2223,10 +2227,12 @@ ID photo…	Passfoto …
 Import recordings or photos first	Zuerst Aufnahmen oder Fotos importieren
 In a screen recording the picture comes closer to where somebody types, points or opens something, and goes away again.	In einer Bildschirmaufnahme kommt das Bild dorthin näher, wo jemand tippt, zeigt oder etwas öffnet, und geht wieder weg.
 Instant film	Sofortbild
+instead of {name}	statt {name}
 Interval	Intervall
 Introduction	Vorstellung
 Introduction made. Change the words	Vorstellung erstellt. Text anpassen
 Keep alone	Nur behalten
+Key {key}	Taste {key}
 Lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters.	Legt eine Leiste an den unteren Bildrand, die zeigt, wie weit der Film ist, mit den Namen der Kapitel.
 Lays bars over the picture that move with the sound: of the chosen clip, or of the whole film. With a spectrum chosen, it hears the sound again.	Legt Balken über das Bild, die sich mit dem Ton bewegen: dem des gewählten Clips oder des ganzen Films. Ist ein Spektrum gewählt, hört es den Ton neu.
 Lengths go from 3 to 600 seconds, and the longest has to be longer than the shortest	Längen gehen von 3 bis 600 Sekunden, und die längste muss länger als die kürzeste sein
@@ -2281,8 +2287,10 @@ Passport of China, 33 × 48 mm	Reisepass Chinas, 33 × 48 mm
 Piano	Klavier
 Piano music	Klaviermusik
 Pitch Correction	Tonhöhenkorrektur
-Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds	Setzt den Zuschnitt dorthin, wo er am besten zum Bildinhalt passt: kein Gesicht wird geteilt, das Hauptmotiv liegt auf einer Drittellinie
+Places the crop where it lies best on what is in the photo: no face cut in two, the main one on a line of thirds or in the middle	Setzt den Zuschnitt dorthin, wo er am besten zum Bildinhalt passt: kein Gesicht wird geteilt, das Hauptmotiv liegt auf einer Drittellinie oder in der Mitte
 Plays the clip, runs it back at the same speed, and plays it again.	Spielt den Clip ab, lässt ihn gleich schnell zurücklaufen und spielt ihn wieder ab.
+Pointer by keys	Zeiger per Tastatur
+Pointer by keys · arrows move it · Space holds · Return clicks (⌘ ⌥ ⇧ as with a pointer) · {menu} menu · Esc ends · typing keeps its keys	Zeiger per Tastatur · Pfeiltasten bewegen ihn · Leertaste hält · Return klickt (⌘ ⌥ ⇧ wie mit einem Zeiger) · {menu} Menü · Esc beendet · beim Tippen gehören die Tasten dem Feld
 Pulse to the beat	Im Takt pulsieren
 Punch in	Näher heran im Wechsel
 Put here	Hier ablegen
@@ -4296,8 +4304,10 @@ Nothing is downloaded: a network comes as a file	Nichts wird geladen: Ein Netzwe
 Pounce's own stands in for it	Das von Pounce vertritt es
 {0} here, {1} there	hier {0}, dort {1}
 {0} is no aspect	{0} ist kein Seitenverhältnis
+{0} is no key	{0} ist keine Taste
 {0} is no plug-in: a folder with {1}, a .metal file or a DCTL file	{0} ist kein Plug-in: ein Ordner mit {1}, eine .metal-Datei oder eine DCTL-Datei
 {0} is not a value of the flight	{0} ist kein Wert des Flugs
+{0} is the shortcut of {1}: only you can put something else on it	{0} ist der Kurzbefehl von {1}: Nur Sie können etwas anderes darauf legen
 {0} of a correction has to be three numbers	{0} einer Korrektur muss aus drei Zahlen bestehen
 {0} s ({1} frames)	{0} s ({1} Frames)
 {1} to {2} is not in the timeline	{1} bis {2} liegt nicht in der Timeline
@@ -5581,6 +5591,7 @@ Queue	Warteschlange
 Queue panel	Panel Warteschlange
 Queued	In Warteschlange
 Quick	Zügig
+Quick	快剪	Schnell
 Quick render	Schnell rendern
 Quick render as	Schnell rendern als
 Quick strip	Schnellleiste
@@ -5672,6 +5683,7 @@ Record screen and camera	Bildschirm und Kamera aufnehmen
 Record voice	Stimme aufnehmen
 Recorded	Aufgenommen
 Recorded motion	Aufgezeichnete Bewegung
+Perforations of the film	Perforation des Films
 Recorded: {n} files in Recordings	Aufgenommen: {n} Dateien in Recordings
 Recording	Aufnahme
 Recording format	Aufnahmeformat
@@ -8883,6 +8895,7 @@ Waits: playing	Wartet: Wiedergabe
 Waits: recording	Wartet: Aufnahme
 Waits: rendering	Wartet: Rendern
 Waits: the Mac is hot	Wartet: Der Mac ist heiß
+Waits: the Mac sleeps	Wartet: Der Mac schläft
 Wand	Zauberstab
 Warm	Warm
 Warm print	Warme Kopie
@@ -9391,7 +9404,7 @@ drag moves, double-click edits, ⌥ copies	Ziehen bewegt, Doppelklick bearbeitet
 drag moves, ⌥ copies, double-click opens	Ziehen bewegt, ⌥ kopiert, Doppelklick öffnet
 drag moves, ⌥ copies, double-click types	Ziehen bewegt, ⌥ kopiert, Doppelklick zur Eingabe
 drag sets the length	Ziehen legt die Länge fest
-drag sets the length, double-click types, R resets	Ziehen legt die Länge fest, Doppelklick zur Eingabe, R setzt zurück
+drag sets the length, double-click or R puts it back	Ziehen legt die Länge fest, Doppelklick oder R setzt sie zurück
 drag shows other media at the same place	Ziehen zeigt anderes Material an derselben Stelle
 drag the line to pull a keyframe out of it, ⌥-click sets one	Linie ziehen, um einen Keyframe herauszuziehen, ⌥-Klick setzt einen
 drag trims and moves what follows	Ziehen trimmt und verschiebt das Folgende
@@ -9531,6 +9544,7 @@ it cannot be read	nicht lesbar
 it carried {0} colour spaces, {1} of them are kept	es brachte {0} Farbräume mit, {1} davon werden behalten
 it does not say how it takes motion	es gibt nicht an, wie es Bewegung annimmt
 it does not take these pictures	es nimmt diese Bilder nicht an
+macOS gave a broken picture twice ({0} pixels)	macOS hat zweimal ein beschädigtes Bild geliefert ({0} Pixel)
 it does not take this motion	es nimmt diese Bewegung nicht an
 it does not take this picture	es nimmt dieses Bild nicht an
 it exists already	existiert bereits
@@ -10899,6 +10913,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {name} is still being read; try again in a moment	{name} wird noch gelesen; versuchen Sie es gleich erneut
 {name} is under the film. Choose it again for another piece	{name} liegt unter dem Film. Erneut wählen ergibt ein anderes Stück
 {name} is watched: what is written into it is imported when it is whole	{name} wird überwacht: Was hineingeschrieben wird, wird importiert, sobald es vollständig ist
+{name} keeps the key	{name} behält die Taste
 {name} knows Pounce; restart it	{name} kennt Pounce; starten Sie es neu
 {name} only follows the playhead · press it first	{name} folgt nur der Abspielposition · drücken Sie es zuerst
 {name} ran	{name} wurde ausgeführt
@@ -11112,6 +11127,7 @@ The corner pin of {0} has keyframes: put the playhead inside of it, where it get
 {what} was not done	{what} wurde nicht ausgeführt
 {what} · to {to}	{what} · Bezug: {to}
 {what} · {n} clips	{what} · {n} Clips
+{what}, a key of the profile {profile}	{what}, eine Taste des Profils {profile}
 {what}: nothing to do here	{what}: hier nichts zu tun
 {what}: off	{what}: aus
 {what}: on	{what}: ein
@@ -12797,9 +12813,11 @@ Drag the {name} here	Ziehen Sie {name} hierher
 circle	den Kreis
 rectangle	das Rechteck
 Shortcut	Kurzbefehl
-Hold the number and drag sideways, or double-click it and type	Die Zahl halten und seitwärts ziehen, oder doppelklicken und eintippen
+Hold the number and drag sideways, or click it and type	Die Zahl halten und seitwärts ziehen, oder anklicken und eintippen
 Hold the slider and drag	Den Regler halten und ziehen
 Hold the fader and drag	Den Fader halten und ziehen
+Hold the slider and drag, or click the number beside it and type	Den Regler halten und ziehen, oder die Zahl daneben anklicken und eintippen
+Hold the fader and drag, or click the number beside it and type	Den Fader halten und ziehen, oder die Zahl daneben anklicken und eintippen
 A mask: {name}	Eine Maske: {name}
 A mask for “{what}”: {name}	Eine Maske für „{what}“: {name}
 Hold B to see it as it was before	B halten, um das Bild davor zu sehen
@@ -13374,14 +13392,14 @@ Drag the handle at the left to the dashed line	Den Punkt links bis zur gestriche
 Drag the handle at the top to the dashed line	Den Punkt oben bis zur gestrichelten Linie ziehen
 Drag the handle at the corner to that of the dashed line	Den Punkt an der Ecke bis zur Ecke der gestrichelten Linie ziehen
 Press Return when it fits	Wenn es passt, Return drücken
-Drag the dial below the wheel sideways, or double-click the first number below it and type	Den Regler unter dem Rad seitlich ziehen oder die erste Zahl darunter doppelklicken und eingeben
+Drag the dial below the wheel sideways, or click the first number below it and type	Den Regler unter dem Rad seitlich ziehen oder die erste Zahl darunter anklicken und eingeben
 Type this:	Das eingeben:
 Click the effect {name}	Den Effekt {name} anklicken
 Hold ⌘ and click {n} more transitions	⌘ halten und {n} weitere Übergänge anklicken
 Click on the line to make a point, then drag it into the ring: {points}	Auf die Linie klicken, dann den Punkt in den Ring ziehen: {points}
 Take hold of it at its name, and let go in the lower part of the track	Am Namen greifen und im unteren Teil der Spur loslassen
 Take hold of it exactly where the two clips meet, at the height of their names	Genau dort greifen, wo sich die beiden Clips treffen, auf Höhe ihrer Namen
-Hold the dot in the middle and drag, or double-click the numbers below and type	Den Punkt in der Mitte halten und ziehen oder die Zahlen darunter doppelklicken und eingeben
+Hold the dot in the middle and drag, or click the numbers below and type	Den Punkt in der Mitte halten und ziehen oder die Zahlen darunter anklicken und eingeben
 Picture and sound go apart: each can be chosen by itself	Bild und Ton werden getrennt: jedes lässt sich einzeln wählen
 With nothing chosen it works on all tracks	Ohne Auswahl wirkt es auf alle Spuren
 It need not be exact	Es muss nicht genau sein
@@ -13394,7 +13412,7 @@ Hold the button of the mouse down all the way	Die Maustaste auf dem ganzen Weg g
 An effect for the whole track	Ein Effekt für die ganze Spur
 Press Return when it is written	Return drücken, wenn es geschrieben ist
 Hold ⌘ and click {n} more photos	⌘ halten und {n} weitere Fotos anklicken
-Double-click the numbers below the wheel and type; from the left: overall, red, green, blue	Die Zahlen unter dem Rad doppelklicken und eingeben; von links: gesamt, Rot, Grün, Blau
+Click the numbers below the wheel and type; from the left: overall, red, green, blue	Die Zahlen unter dem Rad anklicken und eingeben; von links: gesamt, Rot, Grün, Blau
 What comes next changes only this colour of the photo	Das Folgende ändert nur diese Farbe des Fotos
 Capture cards	Capture-Karten
 This is not what the project says it is: it stays where it is	Das ist nicht, was das Projekt angibt: Es bleibt, wo es ist
@@ -13500,6 +13518,7 @@ Install the panel {name}?	Das Bedienfeld {name} installieren?
 Install	Installieren
 Somebody else has made it. In Pounce it can: {what}.	Jemand anderes hat es gemacht. In Pounce kann es: {what}.
 The installed one cannot: {what}.	Das installierte kann nicht: {what}.
+The installed one cannot call: {tools}.	Das installierte kann nicht aufrufen: {tools}.
 Commands: {tools}	Befehle: {tools}
 see the project	das Projekt sehen
 change the project	das Projekt ändern
@@ -13967,4 +13986,101 @@ No map: {why}	Keine Karte: {why}
 Map: Apple	Karte: Apple
 On the map	Auf die Karte
 Choose photos first	Wählen Sie zuerst Fotos
+Camera clock	Kamerauhr
+As the photos say	Wie die Fotos sagen
+As the photos say: {zone}	Wie die Fotos sagen: {zone}
 Only for photos: the map of an album	Nur für Fotos: die Karte eines Albums
+Book	Fotobuch
+Stabilise film by its perforations	Film an der Perforation stabilisieren
+Film held by its holes has no rolling shutter	Film, der an seiner Perforation gehalten wird, hat keinen Rolling Shutter
+No perforations were found: the scan has to show the holes along the edge of the film (overscan)	Keine Perforation gefunden: Der Scan muss die Löcher am Filmrand zeigen (Overscan)
+No optical sound track was found beside the perforations	Neben der Perforation wurde keine Lichttonspur gefunden
+The pictures of the scan are not all the same size	Die Bilder des Scans sind nicht alle gleich groß
+The sound track lies outside the picture	Die Tonspur liegt außerhalb des Bildes
+The sound track is an even grey: it has no sound, or it is elsewhere	Die Tonspur ist gleichmäßig grau: Sie trägt keinen Ton, oder sie liegt woanders
+Apple Maps on the photo map	Apple Maps auf der Fotokarte
+Lines only: Apple Maps is switched on in Settings, Connections	Nur Linien: Apple Maps wird unter „Einstellungen“, „Verbindungen“ eingeschaltet
+With Apple Maps on the photo map switched on, the Map of an album asks Apple for the part of the world that is seen, and so tells Apple roughly where those photos were taken.	Ist „Apple Maps auf der Fotokarte“ eingeschaltet, fragt die Karte eines Albums Apple nach dem sichtbaren Teil der Welt und verrät Apple so ungefähr, wo diese Fotos aufgenommen wurden.
+Sound of the film	Ton des Films
+{key}, {p} % sure: set on {n} pitch corrections and harmonies	{key}, {p} % sicher: auf {n} Tonhöhenkorrekturen und Harmonien gesetzt
+{key}, {p} % sure: there is no pitch correction or harmony to set it on	{key}, {p} % sicher: keine Tonhöhenkorrektur und keine Harmonie, auf die sie gesetzt werden könnte
+{0} has no sound: choose a clip of sound, or a picture whose sound is linked to it	{0} hat keinen Ton: Wähle einen Tonclip oder ein Bild, dessen Ton mit ihm verknüpft ist
+The certificate has no key of RSA: cinemas take keys of RSA of 2048 bits	Das Zertifikat hat keinen RSA-Schlüssel: Kinos nehmen RSA-Schlüssel mit 2048 Bit
+The certificate has a key of {1} bits: cinemas take keys of 2048 bits	Der Schlüssel des Zertifikats hat {1} Bit: Kinos nehmen Schlüssel mit 2048 Bit
+The certificate is signed with {1}: cinemas take SHA-256 with RSA	Das Zertifikat ist mit {1} signiert: Kinos nehmen SHA-256 mit RSA
+The certificate that signs is good from {1} to {2}: renew it, or let this Mac sign	Das signierende Zertifikat gilt von {1} bis {2}: erneuern Sie es oder lassen Sie diesen Mac signieren
+{0} is not on the clocks of this Mac: summer time jumps over that hour	{0} gibt es auf der Uhr dieses Macs nicht: die Sommerzeit überspringt diese Stunde
+{0} is not in the calendar	{0} gibt es im Kalender nicht
+The package to supplement is encrypted: switch Encrypt on	Das zu ergänzende Paket ist verschlüsselt: schalten Sie Verschlüsseln ein
+The keys of the package to supplement are on the Mac that made it: make the supplement there	Die Schlüssel des zu ergänzenden Pakets liegen auf dem Mac, der es erstellt hat: erstellen Sie die Ergänzung dort
+The keys of the package to supplement are not complete	Die Schlüssel des zu ergänzenden Pakets sind unvollständig
+A provider runs at your cost: you say yes to each run in the window	Ein Anbieter läuft auf Ihre Kosten: Jedem Lauf stimmen Sie im Fenster zu
+{0} lies in the archive {1}: choose a folder beside it. Nothing was restored	{0} liegt im Archiv {1}: Wählen Sie einen Ordner daneben. Nichts wurde wiederhergestellt
+{0} cannot be cut: {1}	{0} kann nicht geschnitten werden: {1}
+{0} files are copied whole: QuickTime, MP4, MXF, AVI, Matroska and runs of numbered pictures are cut	{0}-Dateien werden ganz kopiert: QuickTime, MP4, MXF, AVI, Matroska und nummerierte Bildfolgen werden geschnitten
+Its pictures cannot be cut apart there without decoding: it is copied whole	Seine Bilder lassen sich dort nicht ohne Decodieren trennen: Es wird ganz kopiert
+What is used is nearly all of it: it is copied whole	Fast alles davon wird verwendet: Es wird ganz kopiert
+It does not say its edit rate: it is copied whole	Es nennt seine Bildrate nicht: Es wird ganz kopiert
+{0}: it is copied whole	{0}: Es wird ganz kopiert
+Parts of it are damaged or missing	Teile davon sind beschädigt oder fehlen
+What is used is nearly all of it	Fast alles davon wird verwendet
+It has no index	Es hat keinen Index
+Its pictures ({0}) can depend on each other	Seine Bilder ({0}) können voneinander abhängen
+Not every picture there is whole by itself	Nicht jedes Bild dort ist für sich vollständig
+It has other streams besides its pictures and sound	Es hat außer Bild und Ton weitere Spuren
+Its sound is compressed ({0}): only PCM sound is cut	Sein Ton ist komprimiert ({0}): nur PCM-Ton wird geschnitten
+It cannot be read ({0})	Es kann nicht gelesen werden ({0})
+It is written in a way that is not cut ({0})	Es ist auf eine Weise geschrieben, die nicht geschnitten wird ({0})
+{0} cannot be cut there	{0} kann dort nicht geschnitten werden
+Its tables are in pieces or damaged: it is copied whole	Seine Tabellen sind verteilt oder beschädigt: Es wird ganz kopiert
+Bends the corners more than the middle; against Lens Distortion it straightens a wave	Biegt die Ecken stärker als die Mitte; der Verzeichnung entgegengesetzt begradigt sie eine wellenförmige Verzeichnung
+Ask the person to allow it in Pounce > Settings, Providers.	Bitten Sie die Person, ihn unter Pounce > Einstellungen, Anbieter zuzulassen.
+a LUT of {0} points is up to {1} ΔE2000 from the grade	eine LUT mit {0} Punkten weicht um bis zu {1} ΔE2000 vom Grading ab
+a LUT of {} points is up to {} ΔE2000 from the grade	eine LUT mit {} Punkten weicht um bis zu {} ΔE2000 vom Grading ab
+Edge distortion	Randverzeichnung
+Edge distortion goes from -100 to 100	Die Randverzeichnung reicht von -100 bis 100
+Not on the paper, as no font of this Mac has them: {letters}	Nicht auf dem Papier, da keine Schrift dieses Macs sie enthält: {letters}
+A book has the title of each photo below it: names are of contact sheets and of photos one on a page	Ein Fotobuch hat den Titel jedes Fotos darunter: Dateinamen gibt es bei Kontaktbögen und bei einem Foto pro Seite
+RAW developed by	RAW entwickelt von
+RAW processor of macOS	RAW-Prozessor von macOS
+Decoded by	Dekodiert von
+RAW processor	RAW-Prozessor
+None on this Mac	Keiner auf diesem Mac
+This Mac has no RAW processor for {0}: the camera maker's media extension, installed with its application, brings one; until then Pounce develops it	Dieser Mac hat keinen RAW-Prozessor für {0}: Die Medienerweiterung des Kameraherstellers, die mit dessen App installiert wird, bringt einen mit; bis dahin entwickelt Pounce es
+The RAW processor for {0} is switched off: switch it on in System Settings, General, Login Items & Extensions, then open Pounce again	Der RAW-Prozessor für {0} ist ausgeschaltet: Schalten Sie ihn unter Systemeinstellungen, Allgemein, Anmeldeobjekte & Erweiterungen ein und öffnen Sie Pounce erneut
+{0} cannot be developed by the RAW processor of macOS	{0} kann nicht vom RAW-Prozessor von macOS entwickelt werden
+{0} of the RAW processor cannot be changed now	{0} des RAW-Prozessors kann jetzt nicht geändert werden
+{0} of the RAW processor is a number	{0} des RAW-Prozessors ist eine Zahl
+{0} of the RAW processor is on or off	{0} des RAW-Prozessors ist ein oder aus
+{0} of the RAW processor is one of {1}	{0} des RAW-Prozessors ist eines von {1}
+{0} of the RAW processor is a whole number	{0} des RAW-Prozessors ist eine ganze Zahl
+{0} of the RAW processor goes from {1} to {2}	{0} des RAW-Prozessors reicht von {1} bis {2}
+The RAW processor has no setting {0}	Der RAW-Prozessor hat keine Einstellung {0}
+{0} of the RAW processor is a group, not a setting	{0} des RAW-Prozessors ist eine Gruppe, keine Einstellung
+The RAW processor gave no picture	Der RAW-Prozessor hat kein Bild geliefert
+Press a key or move a control	Drücken Sie eine Taste oder bewegen Sie ein Bedienelement
+Press a key	Drücken Sie eine Taste
+Press a key or move a control that sends OSC	Drücken Sie eine Taste oder bewegen Sie ein Bedienelement, das OSC sendet
+{0} never comes to the window: macOS gives keys up to F{1}	{0} kommt nie im Fenster an: macOS gibt Tasten nur bis F{1} weiter
+The Mac goes to sleep	Der Mac geht in den Ruhezustand
+Stood still {0} for the Mac's sleep; goes on because {1}	Stand {0} wegen des Ruhezustands des Macs still; geht weiter, weil {1}
+the system says so	das System es meldet
+it did not go to sleep	er nicht in den Ruhezustand ging
+it slept, and a display is lit	er schlief und ein Bildschirm leuchtet
+it has run for five minutes since it slept	er seit dem Ruhezustand fünf Minuten läuft
+a program asked	ein Programm eine Anfrage stellte
+the window was used	das Fenster benutzt wurde
+a render was resumed	ein Rendern fortgesetzt wurde
+a render was cancelled	ein Rendern abgebrochen wurde
+background work was resumed or cancelled	Hintergrundarbeit fortgesetzt oder abgebrochen wurde
+{n} numbers are needed, parted by commas	{n} Zahlen werden gebraucht, durch Kommas getrennt
+Stopped learning: nothing was learnt	Lernen beendet: nichts wurde gelernt
+macOS uses F11 for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control	macOS verwendet F11 für „Schreibtisch anzeigen“, sofern das nicht unter Systemeinstellungen › Tastatur › Tastaturkurzbefehle › Mission Control ausgeschaltet ist
+Draws the map of an album with Apple Maps; Apple then learns roughly where those photos were taken.	Zeigt die Karte eines Albums mit Apple Maps; Apple erfährt dadurch ungefähr, wo diese Fotos aufgenommen wurden.
+{how}; a double-click resets it	{how}; ein Doppelklick setzt zurück
+{0} is not there now: its sounds stay in the list	{0} ist gerade nicht da: Die Klänge daraus bleiben in der Liste
+The pointer is not over the window	Der Zeiger ist nicht über dem Fenster
+Menu at the pointer	Menü beim Zeiger
+Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	Öffnet das Menü der Stelle, an der der Zeiger ist, wie ein Rechtsklick dort, auch wenn nichts ausgewählt ist.
+macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOS verwendet {key} für die Helligkeit des Displays, sofern das nicht unter Systemeinstellungen › Tastatur › Tastaturkurzbefehle › Display ausgeschaltet ist
+The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	Die Konturen wurden neu erstellt. Wo eine frühere Version sie erstellt hatte, können sie anders liegen: Bitte ansehen.

@@ -501,8 +501,9 @@ pub fn between(a: &Project, b: &Project, why: Why) -> Vec<Deed> {
 /// The same of what is known to differ.
 pub fn of(a: &Project, b: &Project, differ: &[Change], why: Why) -> Vec<Deed> {
     let (mut out, mut other) = (vec![], vec![]);
-    for (id, y) in &b.sequences {
-        if let Some(x) = a.sequences.get(id).filter(|x| !Arc::ptr_eq(x, y)) {
+    // (what neither has read is the same in both: `Timelines::differ`)
+    for ((_, y), x) in b.sequences.differ(&a.sequences) {
+        if !Arc::ptr_eq(x, y) {
             cuts(x, y, why, &mut out)
         }
     }

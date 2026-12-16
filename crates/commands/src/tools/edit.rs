@@ -138,7 +138,10 @@ pub(super) fn label_of(v: &str) -> Result<LabelColor> {
     serde_json::from_value(json!(v.to_ascii_lowercase())).with_context(|| format!("unknown label color '{v}'"))
 }
 fn named_timeline(p: &Project, name: &str) -> Result<SequenceRef> {
-    let v: Vec<&SequenceRef> = p.sequences.values().filter(|s| s.name == name).collect();
+    // (a timeline that is not read yet is called so only when its text says it, as this version writes it: the others are not read for it)
+    let said = format!("\"name\": {}", serde_json::to_string(name)?);
+    let words = [said.as_str()];
+    let v: Vec<&SequenceRef> = p.sequences.having(&words).filter(|s| s.name == name).collect();
     match v[..] {
         [s] => Ok(s.clone()),
         [] => bail!("no timeline named '{name}'. Timelines: {}", timelines(p)),
@@ -236,16 +239,20 @@ fn timeline(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let op = a.op();
     // a timeline that was named has to be there; none at all is fine before the first one is made
     let named = a.get("timeline").is_some() && !matches!(op, "create" | "from_media");
+    // (one that is deleted goes without being read)
+    let gone = op == "delete" && named;
     let cur = match op {
         // the one that is active already is nothing to ask for
         "activate" if !named => Some(named_timeline(&p0, a.str("name").context("activate needs a timeline: its id (timeline:3) or its name")?)?),
+        _ if gone => None,
         _ if named => Some(app.seq(a)?),
         _ => app.seq(a).ok(),
     };
+    let cur_id = if gone { Some(app.seq_id(a)?) } else { cur.as_ref().map(|s| s.id) };
     ensure!(
         op != "delete" || named || p0.sequences.len() < 2,
         "timeline is required for op=delete where there are several: {}. Nothing was deleted",
-        p0.sequences.values().map(|s| format!("{} (timeline:{}{})", s.name, s.id, if s.id == p0.active_sequence { ", open" } else { "" })).collect::<Vec<_>>().join(", ")
+        p0.sequences.glances().map(|s| format!("{} (timeline:{}{})", s.name, s.id, if s.id == p0.active_sequence { ", open" } else { "" })).collect::<Vec<_>>().join(", ")
     );
     if op == "settings" {
         let s = cur.context("there is no timeline yet")?;
@@ -268,13 +275,17 @@ fn timeline(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         (Some(s), "set_range") => (mark("in", s)?, mark("out", s)?),
         _ => (None, None),
     };
-    let told = |p: &Project, id: Id| crate::reasons::namesakes("timeline", id, p.sequences.values().map(|s| (s.id, &*s.name)));
+    // (names at a glance: no timeline is read for them)
+    let told = |p: &Project, id: Id| {
+        let names: Vec<(Id, String)> = p.sequences.glances().map(|g| (g.id, g.name)).collect();
+        crate::reasons::namesakes("timeline", id, names.iter().map(|(i, n)| (*i, n.as_str())))
+    };
     let sound = match (&cur, op) {
         (Some(s), "set_range") => (mark("sound_in", s)?, mark("sound_out", s)?),
         _ => (None, None),
     };
     let (r, info) = app.mutate(a, &format!("Timeline: {op}"), |p| {
-        let sid = || cur.as_ref().map(|s| s.id).context("no timeline");
+        let sid = || cur_id.context("no timeline");
         Ok(match op {
             "create" => {
                 let r = match a.str("rate") {
@@ -341,9 +352,10 @@ fn timeline(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             }
             "delete" => {
                 let id = sid()?;
+                // (of timelines that are not read, those whose text names it as what a clip shows)
                 let used: Vec<String> = p
                     .sequences
-                    .values()
+                    .naming("sequence", id)
                     .filter(|s| s.tracks().any(|t| t.clips.iter().any(|c| c.sequence == id)))
                     .map(|s| s.name.clone())
                     .collect();
@@ -352,7 +364,9 @@ fn timeline(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 if !jobs.is_empty() && pn_model::actor() != "person" {
                     value::warn(format!("{} of the queue {} of it and cannot be rendered without it: render(op=remove) or render(op=set, job=..., timeline=...)", jobs.join(", "), if jobs.len() == 1 { "is" } else { "are" }))
                 }
-                let name = p.sequences.remove(&id).map_or(String::new(), |s| s.name.clone());
+                // (its name at a glance: it goes without being read)
+                let name = p.sequences.glance(&id).map_or(String::new(), |g| g.name);
+                p.sequences.forget(&id);
                 let mut o = json!({"deleted": {"timeline": format!("timeline:{id}"), "name": name}});
                 if p.active_sequence == id {
                     p.active_sequence = p.sequences.keys().next().copied().unwrap_or(0);
@@ -1726,6 +1740,12 @@ pub(super) fn speed(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         }
         Ok(())
     })?;
+    // (pictures that are repeated unevenly: how, and the even speeds beside it)
+    let now = app.project();
+    let uneven: Vec<Value> = clips.iter().filter_map(|id| Some(json!({"clip": cid(*id), "cadence": super::everyday::retime::cadence(&now, now.seq(sid)?, *id)?}))).collect();
+    if a.op() == "set" && !uneven.is_empty() {
+        return Ok(with(info, json!({"uneven": uneven})).into());
+    }
     Ok(info.into())
 }
 /// A speed ramp; linked sound of the same recording takes it too.

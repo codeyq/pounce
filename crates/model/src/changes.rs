@@ -31,13 +31,15 @@ impl Sequence {
             return out;
         }
         out.tracks = self.tracks().count() != old.tracks().count() || self.tracks().zip(old.tracks()).any(|(a, b)| !same_track(a, b));
-        // clips that are not the same object at the same place on both sides
-        let (mut gone, mut come): (HashMap<Id, (Id, &ClipRef)>, Vec<(Id, &ClipRef)>) = (HashMap::new(), vec![]);
+        // clips that are not the same object at the same place on both sides; those that stand in the same order on their track are told at once (a ripple
+        // moves thousands), the others are looked for by their ids
+        let mut gone: crate::ids::HashMap<Id, (Id, &ClipRef)> = Default::default();
+        let mut come: Vec<(Id, &ClipRef, Option<&ClipRef>)> = vec![];
         let mut known = vec![];
         for t in self.tracks() {
             known.push(t.id);
             let Some(was) = old.track(t.id) else {
-                come.extend(t.clips.iter().map(|c| (t.id, c)));
+                come.extend(t.clips.iter().map(|c| (t.id, c, None)));
                 continue;
             };
             if Arc::ptr_eq(t, was) {
@@ -47,14 +49,23 @@ impl Sequence {
             let head = a.iter().zip(b).take_while(|(x, y)| Arc::ptr_eq(x, y)).count();
             let (a, b) = (&a[head..], &b[head..]);
             let tail = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| Arc::ptr_eq(x, y)).count();
-            come.extend(a[..a.len() - tail].iter().map(|c| (t.id, c)));
-            gone.extend(b[..b.len() - tail].iter().map(|c| (c.id, (t.id, c))));
+            let (a, b) = (&a[..a.len() - tail], &b[..b.len() - tail]);
+            let mut k = 0;
+            for c in a {
+                let near = b.get(k..(k + 3).min(b.len())).and_then(|l| l.iter().position(|o| o.id == c.id));
+                if let Some(j) = near {
+                    gone.extend(b[k..k + j].iter().map(|c| (c.id, (t.id, c))));
+                    k += j + 1
+                }
+                come.push((t.id, c, near.map(|_| &b[k - 1])))
+            }
+            gone.extend(b[k..].iter().map(|c| (c.id, (t.id, c))));
         }
         for t in old.tracks().filter(|t| !known.contains(&t.id)) {
             gone.extend(t.clips.iter().map(|c| (c.id, (t.id, c))));
         }
-        for (track, c) in come {
-            match gone.remove(&c.id) {
+        for (track, c, o) in come {
+            match o.map(|o| (track, o)).or_else(|| gone.remove(&c.id)) {
                 None => out.added.push(c.id),
                 Some((was, o)) if was != track || !Arc::ptr_eq(o, c) && **o != **c => out.changed.push(c.id),
                 Some(_) => {}
@@ -86,6 +97,19 @@ impl ObjectChanges {
     }
     fn all(&self) -> HashSet<Id> {
         self.changed.iter().chain(&self.added).chain(&self.removed).copied().collect()
+    }
+    /// The same of timelines: one that is not read in either is the same (`Timelines::same`), and is not read for it.
+    fn timelines(new: &crate::timelines::Timelines, old: &crate::timelines::Timelines) -> ObjectChanges {
+        let mut out = ObjectChanges::default();
+        for id in new.all_keys() {
+            match old.contains_key(id) {
+                false => out.added.push(*id),
+                true if !new.same(id, old) && **new.get(id).expect("there") != **old.get(id).expect("there") => out.changed.push(*id),
+                true => {}
+            }
+        }
+        out.removed = old.all_keys().filter(|id| !new.contains_key(id)).copied().collect();
+        out
     }
     fn of<T: PartialEq>(new: &BTreeMap<Id, Arc<T>>, old: &BTreeMap<Id, Arc<T>>) -> ObjectChanges {
         let mut out = ObjectChanges::default();
@@ -205,7 +229,7 @@ impl Project {
         } = self;
         ProjectChanges {
             media: ObjectChanges::of(media, &old.media),
-            timelines: ObjectChanges::of(sequences, &old.sequences),
+            timelines: ObjectChanges::timelines(sequences, &old.sequences),
             comps: ObjectChanges::of(comps, &old.comps),
             groups: ObjectChanges::listed(groups, &old.groups, |g| g.id),
             bins: ObjectChanges::listed(bins, &old.bins, |b| b.id),

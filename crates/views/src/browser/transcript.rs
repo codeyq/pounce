@@ -238,7 +238,9 @@ impl Transcripts {
                 s.seq().map(|q| crate::number::number(q)).hash(h);
                 // transcripts and the timelines inside
                 p.media.values().flat_map(|m| m.heard()).for_each(|t| (crate::number::number(t)).hash(h));
-                p.sequences.values().for_each(|q| (crate::number::number(q)).hash(h));
+                // (one that is not read is as its file has it: what changes is read)
+                p.sequences.len().hash(h);
+                p.sequences.loaded().for_each(|(_, q)| (crate::number::number(q)).hash(h));
             } else {
                 p.media.get(&media).into_iter().flat_map(|m| m.heard()).for_each(|t| (crate::number::number(t)).hash(h));
             }

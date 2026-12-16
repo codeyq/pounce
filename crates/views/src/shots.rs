@@ -533,7 +533,8 @@ impl Shots {
                     photo_grid::come_to(s, c);
                     ui.relayout()
                 }
-                ItemEvent::Open(Obj::Clip(_)) => ui.run("go.source"),
+                // (as in the timeline: a title its text, what has no source its first parameter)
+                ItemEvent::Open(o) => crate::verbs::object::open_object(s, ui, &o),
                 ItemEvent::Rename(o) => crate::verbs::object::rename(s, ui, &o),
                 _ => {}
             }
@@ -720,6 +721,21 @@ impl Shots {
         let (t, px2) = Self::middle(ui, q, c, h / part);
         let soon = Self::stamp(s, q, c.id).filter(|_| m.is_raw_photo()).and_then(|k| s.app.engine.thumbs.photo_soon(k, &s.f.p, q, t, (c.id, c.media), px2, Prio::Visible));
         soon.map(|t| (t, lies)).or_else(|| camera(Prio::Visible).filter(|_| m.decode.turn == 0).map(|t| (t, ALL)))
+    }
+    /// A small picture of a photo for the viewer, while the photo is developed: what its camera made of it, with the crop cut out of it, or, of one that is
+    /// straightened, mirrored or turned, a small one with what was done to it; uv: where the photo is in it. The first is read from the file at once (the other
+    /// waits for the file, which is being developed).
+    pub fn small_of(ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, h: f32) -> Option<(Tex, [f32; 4])> {
+        let m = s.f.p.media.get(&c.media)?;
+        if let Some(uv) = pn_commands::tools::photo_kept(q, c, m) {
+            let px = ((h / (uv[3] - uv[1]).max(0.3) * ui.draw.scale) as u32).next_multiple_of(64);
+            return s.app.engine.thumbs.camera(m, px, Prio::Pointer).map(|t| (t, uv));
+        }
+        let lies = pn_commands::tools::photo_part(q, c, m);
+        let (t, px) = Self::middle(ui, q, c, h / lies[3].clamp(0.3, 1.0));
+        let k = Self::stamp(s, q, c.id)?;
+        let made = if m.is_raw_photo() { s.app.engine.thumbs.photo_soon(k, &s.f.p, q, t, (c.id, c.media), px, Prio::Visible) } else { s.app.engine.thumbs.timeline(k, &s.f.p, q, t, Some(c.id), px, Prio::Visible) };
+        made.map(|t| (t, [lies[0], lies[1], lies[0] + lies[2], lies[1] + lies[3]]))
     }
     /// The same of a photo that stands in no cell: on the page of a printer.
     pub fn small(ui: &Ui, s: &Session, q: &SequenceRef, c: &ClipRef, m: &Arc<MediaItem>, h: f32) -> Option<(Tex, bool)> {

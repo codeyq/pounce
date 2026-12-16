@@ -322,7 +322,7 @@ fn clip(s: &Sequence, t: &Track, c: &Clip, u: &mut Usage) {
             "blend" => (Blend, OtherKeys),
             "fit" => (Scaling, OtherKeys),
             "filter" => (ResizeFilter, OtherKeys),
-            "distort" => (LensDistortion, OtherKeys),
+            "distort" | "distort_edge" => (LensDistortion, OtherKeys),
             "motion_blur" => (MotionBlur, OtherKeys),
             "volume" => (Volume, VolumeKeys),
             "pan" => (Pan, PanKeys),

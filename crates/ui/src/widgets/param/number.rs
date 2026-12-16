@@ -1,4 +1,4 @@
-//! Number field (C-08): scrub, double-click or Enter to type.
+//! Number field (C-08): scrub, a click or Enter to type, a double-click puts the value back (G-31).
 use super::super::typed::Typed;
 use super::super::*;
 use super::desc::*;
@@ -162,10 +162,12 @@ pub(crate) struct NumOut {
     pub expr: bool,
     /// Typed number of which 24 bits hold too little.
     pub exact: Option<f64>,
+    /// Double-clicked: its value goes back (G-31). The field that the first click opened is closed again and nothing of it is taken.
+    pub back: bool,
 }
 impl NumOut {
     pub fn new(v: f32, resp: Response) -> Self {
-        NumOut { v, phase: None, relative: false, resp, spread: false, expr: false, exact: None }
+        NumOut { v, phase: None, relative: false, resp, spread: false, expr: false, exact: None, back: false }
     }
 }
 #[derive(Default)]
@@ -173,6 +175,8 @@ pub(crate) struct NumState {
     t: Typed,
     /// Value when it was opened.
     start: f32,
+    /// Opened by a click on the resting number, and nothing done in it since: the second click of that double-click puts the value back.
+    clicked: bool,
 }
 
 impl Ui {
@@ -190,8 +194,14 @@ impl Ui {
     }
     /// Open a number for typing.
     pub(crate) fn open_number(&mut self, id: Id) {
-        self.state::<NumState>(id).t.live = false;
+        let s = self.state::<NumState>(id);
+        (s.t.live, s.clicked) = (false, false);
         self.set_focus(id, false);
+    }
+    /// … by a click on it: if that is the first of a double-click, the second puts the value back (G-31).
+    pub(crate) fn open_number_clicked(&mut self, id: Id) {
+        self.open_number(id);
+        self.state::<NumState>(id).clicked = true;
     }
     /// Text of the expression typed into a number (after `NumOut::expr`).
     pub(crate) fn number_text(&mut self, id: Id) -> String {
@@ -216,6 +226,7 @@ impl Ui {
         };
         if live {
             self.typed_end(id, r, c.d.name, &mut st.t);
+            st.clicked &= st.t.live;
             *self.state::<NumState>(id) = st;
         }
         // Above the box.
@@ -267,16 +278,34 @@ impl Ui {
             color: t.text_1,
             align: if c.align == Align::Center { Align::Center } else { Align::Left },
             select_all: true,
+            whole: true,
             ..Default::default()
         };
         let (resp, e) = self.typed_box(id, r, inner, &mut st.t, &o);
         out.resp = resp;
+        // what is done in it before a second click makes that one a double-click in an open number, which selects all of it
+        if e.changed || e.commit || e.cancel || out.phase.is_some() || resp.pressed && resp.clicks != 2 || resp.released && !resp.double_clicked {
+            st.clicked = false;
+        }
+        if st.clicked && resp.double_clicked {
+            // the first click of a double-click opened it: it is no typing, the value goes back (G-31)
+            (st.t, st.clicked) = (Typed::default(), false);
+            self.close_field(id);
+            self.relayout();
+            out.back = true;
+            return out;
+        }
         let text = st.t.text.trim().to_string();
         if e.cancel {
             if out.v != st.start {
                 out.v = st.start;
                 out.phase = Some(EditPhase::Once);
             }
+            return out;
+        }
+        if e.commit && text.is_empty() && c.d.empties && !c.mixed {
+            // nothing: it has none any more, which is what it is put back to
+            out.back = true;
             return out;
         }
         if !e.commit || text.is_empty() || (text == shown && !c.mixed && c.source == Source::Own) {
@@ -529,10 +558,38 @@ mod tests {
                     }
                 }
             };
-            h.run("wait 0.1\ndblclick x/value\nkey cmd+a\ntype 4\ndown 50 150\nup 50 150\nwait 0.1", &mut f).unwrap();
+            h.run("wait 0.1\nclick x/value\nkey cmd+a\ntype 4\ndown 50 150\nup 50 150\nwait 0.1", &mut f).unwrap();
             assert!(pressed);
             // … before the press means anything
             assert_eq!(set, [("clip:1.x", 4.0)], "{other}");
+        }
+    }
+    /// A click types a number; a double-click puts it back in one act, as the control beside it does, and nothing is typed (G-31); of several numbers
+    /// the one that is double-clicked. A double-click in a number that was open before selects all of what is typed (G-43).
+    #[test]
+    fn a_double_click_puts_a_number_back() {
+        let one = ParamDesc::new("x", "X", ParamKind::Float).range(0.0, 10.0).def(2.0);
+        let two = ParamDesc::vec2("x", "X").range(0.0, 10.0).def4([1.0, 2.0, 0.0, 0.0]);
+        let run = |d: &ParamDesc, script: &str| {
+            let mut h = crate::core::Headless::new(400.0, 200.0, 1.0);
+            let mut acts = vec![];
+            let mut f = |ui: &mut Ui| {
+                let v = ParamVal { addr: "clip:1.x", ..ParamVal::new([5.0, 6.0, 0.0, 0.0]) };
+                acts.extend(ui.param_at(rect(0.0, 0.0, 300.0, 24.0), d, &v, ParamLook::Row));
+            };
+            h.run(script, &mut f).unwrap();
+            drop(f);
+            (acts, h.ui.editing_text())
+        };
+        assert_eq!(run(&one, "wait 0.1\ndblclick x/value\nwait 0.1"), (vec![ParamAct::Reset], false));
+        assert_eq!(run(&one, "wait 0.1\nclick x/value\nwait 0.1"), (vec![], true));
+        let set = |v: [f32; 4], comps| ParamAct::Set { v, comps, delta: None, phase: EditPhase::Once };
+        assert_eq!(run(&two, "wait 0.1\ndblclick x/Y\nwait 0.1"), (vec![set([5.0, 2.0, 0.0, 0.0], 2)], false));
+        // open before: the double-click selects what is typed, and the next key replaces it
+        for open in ["click x/value\nwait 1", "key enter", "click x/value\ntype 3"] {
+            let (acts, typing) = run(&one, &format!("wait 0.1\nclick x\n{open}\ndblclick x/value\ntype 4\nkey enter\nwait 0.1"));
+            assert_eq!((acts.last(), typing), (Some(&set([4.0, 6.0, 0.0, 0.0], 1)), false), "{open}: {acts:?}");
+            assert!(!acts.contains(&ParamAct::Reset), "{open}: {acts:?}");
         }
     }
 }

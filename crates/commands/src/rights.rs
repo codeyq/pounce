@@ -2,8 +2,9 @@
 //! wherever they lie (what the agent opens does not decide what it may replace; other projects, their media and what a camera wrote it never replaces), moving, renaming or removing files of the person, taking a project away from another process, ejecting disks, taking off the lock of a project (then its file is written so that anybody reads it), writing into folders that it was not given, recording the microphone.
 //! What each command does with files that are there is in `TOUCHES`. In the window the person is asked
 //! (Settings › Agent: ask, allow, refuse). Without a window nobody can be asked: it is refused, unless the settings of this Mac allow it or the
-//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject,unlock,place,record,provider`). What was done with a right is said in the reply and in the
+//! session was started with the right (`pounce mcp --allow replace,move,take_over,eject,unlock,place,record`). What was done with a right is said in the reply and in the
 //! history of the project. An agent that operates the interface has no more rights there than elsewhere. A person, in the window or at the terminal, decides on their own.
+//! A provider is paid by the person: they are asked in the window for each run, with what it costs, and no session, setting or amount of a day says yes in their place.
 use crate::*;
 use std::path::{Path, PathBuf};
 
@@ -19,7 +20,8 @@ pub enum Right {
     Place,
     /// The microphone. Given by its own name only: neither `--allow all` nor the setting that allows the others opens it.
     Record,
-    /// A program of a provider (`providers`), at the person's cost, with what leaves this Mac by it. Given by its own name only, as the microphone.
+    /// A program of a provider (`providers`), at the person's cost, with what leaves this Mac by it. Only the person in the window gives it, for one run at a time, with
+    /// what it costs before them: no session has it (`paid`), and without a window it is refused.
     Provider,
 }
 use Right::*;
@@ -320,13 +322,23 @@ pub fn moves(tool: &str, op: &str) -> bool {
 pub(crate) fn words(needs: &[Need]) -> String {
     needs.iter().map(|(r, on)| r.words(on)).collect::<Vec<_>>().join(", ")
 }
+/// Why no session runs a provider, and nothing runs one where nobody can be asked.
+fn paid(what: &str) -> AnyError {
+    anyhow!("{what}: a person decides about each run of a provider, in the window of Pounce, where they see what it costs: it runs at their cost. Without a window nobody can be asked, and no session, setting or other program says yes in their place. Nothing was done")
+}
 /// "replace,eject", or "all", which is those about files, disks and projects.
 pub fn parse(s: &str) -> Result<Vec<Right>> {
     if s.trim() == "all" {
         return Ok(ALL.into_iter().filter(|r| !matches!(r, Record | Provider)).collect());
     }
-    let there: Vec<Right> = ALL.into_iter().filter(|r| *r != Provider || !doors::held(doors::Door::Providers)).collect();
-    let one = |w: &str| there.iter().copied().find(|r| r.id() == w).with_context(|| format!("no right '{w}'. Rights: {}, or all", there.iter().map(|r| r.id()).collect::<Vec<_>>().join(", ")));
+    // (a session has the others; this one no session has)
+    let there: Vec<Right> = ALL.into_iter().filter(|r| *r != Provider).collect();
+    let one = |w: &str| {
+        if w == Provider.id() && !doors::held(doors::Door::Providers) {
+            return Err(paid("no session may run providers"));
+        }
+        there.iter().copied().find(|r| r.id() == w).with_context(|| format!("no right '{w}'. Rights: {}, or all", there.iter().map(|r| r.id()).collect::<Vec<_>>().join(", ")))
+    };
     s.split(',').map(str::trim).filter(|w| !w.is_empty()).map(one).collect()
 }
 /// A call inside of another one, as it will be read.
@@ -534,7 +546,8 @@ pub fn question(app: &App, actor: &str, tool: &str, args: &Value) -> Option<(Vec
         return None;
     }
     let needs = needed(app, tool, args);
-    if needs.is_empty() || unasked(app, &needs).is_ok() {
+    // (what the program that calls answers is no yes of the person to what they pay)
+    if needs.is_empty() || unasked(app, &needs).is_ok() || needs.iter().any(|n| n.0 == Provider) {
         return None;
     }
     let set = settings(app);
@@ -561,6 +574,9 @@ fn settings(app: &App) -> impl Fn(Right) -> &'static str {
 pub(crate) fn unasked(app: &App, needs: &[Need]) -> Result<String> {
     if needs.is_empty() {
         return Ok(String::new());
+    }
+    if let Some((_, on)) = needs.iter().find(|n| n.0 == Provider) {
+        return Err(paid(&format!("cannot {}", Provider.words(on))));
     }
     if AGREED.with_borrow(|a| needs.iter().all(|n| a.contains(n))) {
         return Ok("the person allowed it, asked by the program that called".into());

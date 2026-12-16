@@ -16,16 +16,21 @@ pub struct Named {
     /// What it is called, best first.
     pub labels: Vec<(String, f32)>,
 }
-/// Words that people say, and what the classifier calls them.
+/// Words that people say, and what the classifier calls them (a word may lead to several: the classifier calls a person seen alone "people", "adult" or
+/// "child", a car "car" or "automobile"; a duck, a goose and a hen it knows only as birds).
 const WORDS: &[(&str, &[&str])] = &[
     ("person", &["people", "man", "woman", "boy", "girl", "human", "face", "人", "人物", "男人", "女人", "男孩", "女孩", "人脸"]),
+    ("people", &["person", "man", "woman", "boy", "girl", "human", "人", "人物", "男人", "女人", "男孩", "女孩"]),
+    ("adult", &["person", "man", "woman", "human", "人", "人物", "男人", "女人", "大人"]),
+    ("child", &["person", "boy", "girl", "kid", "人", "孩子", "儿童", "小孩", "男孩", "女孩"]),
     ("baby", &["child", "kid", "婴儿", "孩子", "儿童", "小孩"]),
     ("dog", &["puppy", "狗", "小狗"]),
     ("cat", &["kitten", "猫", "小猫"]),
-    ("bird", &["鸟"]),
+    ("bird", &["duck", "goose", "geese", "hen", "鸟", "鸭", "鸭子", "鹅", "母鸡"]),
     ("horse", &["马"]),
     ("fish", &["鱼"]),
     ("car", &["automobile", "auto", "汽车", "车", "轿车"]),
+    ("automobile", &["car", "auto", "汽车", "车", "轿车"]),
     ("bus", &["公交车", "巴士"]),
     ("train", &["火车", "列车"]),
     ("bicycle", &["bike", "自行车", "单车"]),
@@ -47,6 +52,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("phone", &["smartphone", "telephone", "手机", "电话"]),
     ("book", &["书"]),
     ("toy", &["玩具"]),
+    ("stuffed_animals", &["teddy", "plush", "泰迪熊", "毛绒玩具"]),
     ("ball", &["球"]),
     ("hat", &["帽子"]),
     ("shoes", &["shoe", "鞋", "鞋子"]),
@@ -87,7 +93,9 @@ pub fn named(src: &Arc<dyn VideoSource>, frame: i64, view: View, size: u32) -> R
     let boxes = witnesses(&pic)?;
     let people: Vec<Mask> = masks(Instances::Person)?.into_iter().filter(|m| boxes.iter().any(|b| covered(m, b) > 0.3)).collect();
     let mut out = vec![];
-    for (subject, list) in [(Subject::EachPerson, &people), (Subject::Objects, &masks(Instances::Foreground)?)] {
+    // (what the system takes for one thing may be several: each is looked at by itself)
+    let things: Vec<Mask> = masks(Instances::Foreground)?.iter().flat_map(super::one::apart).filter(|m| m.area() > 2e-4).collect();
+    for (subject, list) in [(Subject::EachPerson, &people), (Subject::Objects, &things)] {
         for m in list {
             // (a person is among the things that stand out, too)
             if subject == Subject::Objects && people.iter().any(|p| p.iou(m) > 0.5) {
@@ -139,6 +147,10 @@ mod tests {
             assert_eq!(dog.is(&asked(t)), want, "{t}: {:?}", asked(t));
         }
         assert!(asked("boxes").contains(&"box".to_string()) && asked("  ").is_empty() && asked("glass").contains(&"glass".to_string()));
+        // what the classifier says of the things that people name otherwise
+        for (t, want) in [("ducks", "bird"), ("鹅", "bird"), ("person", "people"), ("person", "adult"), ("car", "automobile"), ("teddy bear", "stuffed_animals")] {
+            assert!(asked(t).contains(&want.to_string()), "{t}: {:?}", asked(t));
+        }
         // every word of the table leads to one that the system has
         let known = apple::known_labels().unwrap();
         assert!(known.len() > 500, "{}", known.len());

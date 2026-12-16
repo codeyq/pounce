@@ -9,5 +9,6 @@ workspace = true
 pn-base.workspace = true
 pn-cea.workspace = true
 pn-model.workspace = true
+pn-sfnt.workspace = true
 serde.workspace = true
 serde_json.workspace = true

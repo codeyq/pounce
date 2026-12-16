@@ -108,7 +108,12 @@ pub fn touched(a: &Project, b: &Project) -> Touched {
             t.places.insert(Place::Media(*id));
         }
     }
-    for id in a.sequences.keys().chain(b.sequences.keys()) {
+    // (what neither has read is the same, and stays so)
+    for id in a.sequences.all_keys().chain(b.sequences.all_keys()).filter(|id| !a.sequences.same(id, &b.sequences)) {
+        if !(a.sequences.contains_key(id) && b.sequences.contains_key(id)) {
+            t.places.insert(Place::Timeline(*id));
+            continue;
+        }
         match (a.sequences.get(id), b.sequences.get(id)) {
             (Some(x), Some(y)) if Arc::ptr_eq(x, y) => {}
             (Some(x), Some(y)) => timeline(*id, x, y, &mut t),
@@ -419,7 +424,7 @@ pub(crate) fn place_of(app: &App, v: &Value) -> Result<Place> {
     Ok(match kind {
         "clip" => {
             let id = parse_id(rest).with_context(|| format!("'{s}' names no clip"))?;
-            ensure!(p.sequences.values().any(|q| q.clip(id).is_some()), "there is no clip:{id}");
+            ensure!(p.sequences.having_id(id).any(|q| q.clip(id).is_some()), "there is no clip:{id}");
             Place::Clip(id)
         }
         "media" => {

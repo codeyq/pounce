@@ -1,15 +1,15 @@
 //! The distortion of a lens, from the edges of one picture: what is straight in the world is straight in a picture without one.
 //!
-//! The model is that of the renderer (`distort` of a clip): a place of the corrected picture shows what lies at `p / (1 - k r²)` of the recorded one, where
-//! p is counted from the middle and r is 1 at the corners.
+//! The model is that of the renderer (`distort` and `distort_edge` of a clip): `Model`.
 use crate::geom::P2;
 use crate::image::Gray;
 
 /// What was found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lens {
-    /// The parameter `distort` that makes lines straight, -1 to 1.
+    /// The parameters `distort` and `distort_edge` (-1 to 1) that make lines straight.
     pub distort: f64,
+    pub edge: f64,
     /// How many edges agree, and what they are together as long as: shares of the diagonal.
     pub lines: usize,
     pub length: f64,
@@ -25,12 +25,74 @@ pub fn param(k: f64) -> f64 {
 pub fn coefficient(distort: f64) -> f64 {
     if distort > 0.0 { distort * 0.5 } else { distort }
 }
-/// Where a place of the recorded picture (from the middle, 1 at the corners) lies in the corrected one.
-pub fn corrected(p: P2, k: f64) -> P2 {
-    let r2 = p[0] * p[0] + p[1] * p[1];
-    // r / (1 - k r²) = r0 has the solution r = 2 r0 / (1 + √(1 + 4 k r0²))
-    let s = 2.0 / (1.0 + (1.0 + 4.0 * k * r2).max(0.0).sqrt());
-    [p[0] * s, p[1] * s]
+/// What the renderer does about a lens (`layer.metal`, `layer_point`, mirrors it): a place p of the corrected picture, counted from the middle with r = 1 at
+/// the corners, shows what lies at p (1 / (1 - k1 r²) + k2 r⁴) of the recorded one.
+///
+/// These are the radial terms of the model of Brown and Conrady: A. E. Conrady, "Decentred lens-systems", Monthly Notices of the Royal Astronomical
+/// Society 79 (1919) 384-390; D. C. Brown, "Decentering distortion of lenses", Photogrammetric Engineering 32 (1966) 444-462. Written from the place
+/// without distortion to the distorted one, x_d = x_u (1 + K1 r² + K2 r⁴ + K3 r⁶ + …) with r of x_u, as Heikkilä and Silvén ("A four-step camera
+/// calibration procedure with implicit image correction", CVPR 1997) and OpenCV's calib3d write it. `distort` is the series of one coefficient,
+/// K1 r² + K1² r⁴ + K1³ r⁶ + … = 1 / (1 - K1 r²) - 1, as projects have always had it (positive ones count half); `distort_edge` adds K2 r⁴, K2 half of
+/// it. A wave ("moustache": barrel in the middle, less or pincushion at the corners) has the two of opposite signs.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Model {
+    pub k1: f64,
+    pub k2: f64,
+}
+impl Model {
+    /// Of the parameters `distort` and `distort_edge` of a clip.
+    pub fn of(distort: f64, edge: f64) -> Model {
+        Model { k1: coefficient(distort), k2: edge * 0.5 }
+    }
+    /// What a clip does about its lens at a time of its own.
+    pub fn of_clip(c: &pn_model::Clip, t: pn_base::Time) -> Model {
+        use pn_model::schemas::{self, cv};
+        let s = schemas::clip_video();
+        Model::of(c.video.f(s, cv::DISTORT, t) as f64, c.video.f(s, cv::DISTORT_EDGE, t) as f64)
+    }
+    pub fn is_none(&self) -> bool {
+        self.k1 == 0.0 && self.k2 == 0.0
+    }
+    /// How many times as far from the middle the recorded place lies as the corrected one, at r² of that. (`layer.metal` keeps 1 - k1 r² from 0.02
+    /// up: so far out lies nothing of a picture.)
+    pub fn factor(&self, r2: f64) -> f64 {
+        1.0 / (1.0 - self.k1 * r2).max(0.02) + self.k2 * r2 * r2
+    }
+    /// The place of the recorded picture that a place of the corrected one shows.
+    pub fn recorded(&self, p: P2) -> P2 {
+        let f = self.factor(p[0] * p[0] + p[1] * p[1]);
+        [p[0] * f, p[1] * f]
+    }
+    /// Where a place of the recorded picture lies in the corrected one. None: no place shows it (the lens draws the picture out without end before it).
+    pub fn corrected(&self, p: P2) -> Option<P2> {
+        let to = p[0].hypot(p[1]);
+        if to < 1e-12 || self.is_none() {
+            return Some(p);
+        }
+        // one term: r / (1 - k1 r²) = to has r = 2 to / (1 + √(1 + 4 k1 to²))
+        let d = 1.0 + 4.0 * self.k1 * to * to;
+        let mut r = if d >= 0.0 { 2.0 * to / (1.0 + d.sqrt()) } else if self.k2 == 0.0 { return None } else { to };
+        if self.k2 != 0.0 {
+            // the second from there, by Newton: (r f(r²))' = 1 / q + 2 k1 r² / q² + 5 k2 r⁴, q = 1 - k1 r²
+            for _ in 0..30 {
+                let r2 = r * r;
+                let q = (1.0 - self.k1 * r2).max(0.02);
+                let slope = 1.0 / q + if q > 0.02 { 2.0 * self.k1 * r2 / (q * q) } else { 0.0 } + 5.0 * self.k2 * r2 * r2;
+                if slope <= 1e-9 {
+                    return None;
+                }
+                let step = (r * self.factor(r2) - to) / slope;
+                r = (r - step).max(0.0);
+                if step.abs() < 1e-13 {
+                    break;
+                }
+            }
+            if (r * self.factor(r * r) - to).abs() > 1e-9 {
+                return None;
+            }
+        }
+        Some([p[0] * r / to, p[1] * r / to])
+    }
 }
 /// Edges as chains of places, in pixels.
 fn chains(g: &Gray) -> Vec<Vec<P2>> {
@@ -169,15 +231,17 @@ pub fn find(g: &Gray) -> Option<Lens> {
     }
     let long = |v: &[P2]| (v[0][0] - v[v.len() - 1][0]).hypot(v[0][1] - v[v.len() - 1][1]);
     // what is round in the world bends more than any lens that leaves it so: beyond this an edge has no say
-    let cost = |k: f64| -> f64 {
-        all.iter()
+    let cost_of = |of: &[Vec<P2>], m: Model| -> f64 {
+        of.iter()
             .map(|v| {
-                let u: Vec<P2> = v.iter().map(|p| corrected(*p, k)).collect();
+                let Some(u) = v.iter().map(|p| m.corrected(*p)).collect::<Option<Vec<P2>>>() else { return long(v) };
                 let e = bend(&u) / long(&u).max(1e-9) / 0.004;
                 long(v) * e * e / (1.0 + e * e)
             })
             .sum::<f64>()
     };
+    // the first term alone, as a lens of one has it
+    let cost = |k: f64| cost_of(&all, Model { k1: k, k2: 0.0 });
     let range = [-1.0, 0.5];
     let mut best = (f64::MAX, 0.0);
     for i in 0..=150 {
@@ -192,15 +256,53 @@ pub fn find(g: &Gray) -> Option<Lens> {
         let (p, q) = (a + (b - a) * 0.382, a + (b - a) * 0.618);
         if cost(p) < cost(q) { b = q } else { a = p }
     }
-    let k = ((a + b) / 2.0).clamp(range[0], range[1]);
+    let mut m = Model { k1: ((a + b) / 2.0).clamp(range[0], range[1]), k2: 0.0 };
+    // then both (a wave): on fewer places of each edge (the bend of 48 of them is that of all), a grid about the first, then ever finer steps
+    let few: Vec<Vec<P2>> = all
+        .iter()
+        .map(|v| {
+            let step = v.len().div_ceil(48);
+            (0..v.len()).step_by(step).chain([v.len() - 1]).map(|i| v[i]).collect::<Vec<P2>>()
+        })
+        .collect();
+    let one = cost_of(&few, m);
+    let mut two = (one, m);
+    let (k1s, k2s) = ([(m.k1 - 0.4).max(range[0]), (m.k1 + 0.4).min(range[1])], [-0.4, 0.4]);
+    for i in 0..=20 {
+        for j in 0..=20 {
+            let t = Model { k1: k1s[0] + (k1s[1] - k1s[0]) * i as f64 / 20.0, k2: k2s[0] + (k2s[1] - k2s[0]) * j as f64 / 20.0 };
+            let c = cost_of(&few, t);
+            if c < two.0 {
+                two = (c, t)
+            }
+        }
+    }
+    let mut step = 0.02;
+    while step > 2e-5 {
+        let at = two.1;
+        for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (-1.0, -1.0)] {
+            let t = Model { k1: (at.k1 + x * step).clamp(range[0], range[1]), k2: (at.k2 + y * step).clamp(k2s[0], k2s[1]) };
+            let c = cost_of(&few, t);
+            if c < two.0 {
+                two = (c, t)
+            }
+        }
+        if two.1 == at {
+            step *= 0.5
+        }
+    }
+    // a second term only where it makes edges straighter that one leaves bent: not for what noise says
+    if two.0 < one * 0.8 {
+        m = two.1
+    }
     // those that are straight now
     let fit: Vec<(f64, f64, f64)> = all
         .iter()
-        .map(|v| {
-            let u: Vec<P2> = v.iter().map(|p| corrected(*p, k)).collect();
+        .filter_map(|v| {
+            let u: Vec<P2> = v.iter().map(|p| m.corrected(*p)).collect::<Option<_>>()?;
             // of a line as long as the picture is wide
             let wide = (w / half / long(v)).powi(2);
-            (long(v), bend(v) * wide, bend(&u) * wide)
+            Some((long(v), bend(v) * wide, bend(&u) * wide))
         })
         .filter(|x| x.2 / (w / half / x.0).powi(2) / x.0 < 0.004)
         .collect();
@@ -211,7 +313,7 @@ pub fn find(g: &Gray) -> Option<Lens> {
     }
     let share = half / h;
     let mean = |f: &dyn Fn(&(f64, f64, f64)) -> f64| fit.iter().map(|x| f(x) * x.0).sum::<f64>() / length * share;
-    Some(Lens { distort: param(k).clamp(-1.0, 1.0), lines: fit.len(), length: length / 2.0, before: mean(&|x| x.1), after: mean(&|x| x.2) })
+    Some(Lens { distort: param(m.k1).clamp(-1.0, 1.0), edge: (m.k2 * 2.0).clamp(-1.0, 1.0), lines: fit.len(), length: length / 2.0, before: mean(&|x| x.1), after: mean(&|x| x.2) })
 }
 /// Edges that are straight and at least so long (a share of the diagonal), in pixels.
 pub fn lines(g: &Gray, least: f64) -> Vec<[P2; 2]> {
@@ -226,15 +328,16 @@ pub fn lines(g: &Gray, least: f64) -> Vec<[P2; 2]> {
         .collect()
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A grid as a lens of the coefficient `k` records it, with texture and noise over it.
-    fn grid(w: usize, h: usize, k: f64, noise: f64) -> Gray {
+    /// A grid as a lens of the model `m` records it, with texture and noise over it.
+    fn grid(w: usize, h: usize, m: Model, noise: f64) -> Gray {
         let half = (w as f64).hypot(h as f64) / 2.0;
         Gray::from_fn(w, h, |x, y| {
-            let p = corrected([(x - w as f64 / 2.0) / half, (y - h as f64 / 2.0) / half], k);
+            let p = m.corrected([(x - w as f64 / 2.0) / half, (y - h as f64 / 2.0) / half]).unwrap_or([9.0, 9.0]);
             let cell = 0.23;
             let d = |v: f64| { let f = (v / cell + 0.3).rem_euclid(1.0); (f.min(1.0 - f)) * cell * half };
             let line = (2.2 - d(p[0]).min(d(p[1]))).clamp(0.0, 1.0);
@@ -246,9 +349,21 @@ mod tests {
     fn the_distortion_of_a_grid_is_found() {
         for k in [-0.45, -0.2, -0.08, 0.0, 0.06, 0.15, 0.3] {
             for noise in [0.0, 0.06] {
-                let l = find(&grid(960, 540, k, noise)).unwrap_or_else(|| panic!("nothing at {k} {noise}"));
-                assert!((coefficient(l.distort) - k).abs() < 0.012, "{k} {noise}: {l:?}");
+                let l = find(&grid(960, 540, Model { k1: k, k2: 0.0 }, noise)).unwrap_or_else(|| panic!("nothing at {k} {noise}"));
+                // (a lens of one term has no second)
+                assert!((coefficient(l.distort) - k).abs() < 0.012 && l.edge == 0.0, "{k} {noise}: {l:?}");
                 assert!(l.after < 0.02 && l.after <= l.before + 1e-3 && l.lines >= 6 && (k.abs() < 0.1 || l.before > 2.0 * l.after), "{k}: {l:?}");
+            }
+        }
+    }
+    /// Barrel in the middle and less or pincushion at the corners, and the other way round: both terms.
+    #[test]
+    fn both_terms_of_a_wave_are_found() {
+        for (k1, k2) in [(-0.1, 0.07), (-0.2, 0.16), (-0.12, 0.05), (0.06, -0.08), (0.1, -0.15)] {
+            for noise in [0.0, 0.06] {
+                let l = find(&grid(960, 540, Model { k1, k2 }, noise)).unwrap_or_else(|| panic!("nothing at {k1} {k2} {noise}"));
+                assert!((coefficient(l.distort) - k1).abs() < 0.015 && (l.edge * 0.5 - k2).abs() < 0.015, "{k1} {k2} {noise}: {l:?}");
+                assert!(l.after < 0.02 && l.after < l.before && l.lines >= 6, "{k1} {k2}: {l:?}");
             }
         }
     }
@@ -264,17 +379,26 @@ mod tests {
     }
     #[test]
     fn the_model_goes_there_and_back() {
-        for k in [-0.8, -0.2, 0.0, 0.1, 0.4] {
-            // (a lens that bends that much records nothing further out)
-            for r in [0.1, 0.5, 0.9].into_iter().filter(|r| 1.0 + 4.0 * k * r * r > 0.0) {
+        for (k1, k2) in [(-0.8, 0.0), (-0.2, 0.0), (0.0, 0.0), (0.1, 0.0), (0.4, 0.0), (-0.1, 0.08), (-0.3, 0.25), (0.05, -0.04), (0.0, 0.15), (0.0, -0.1)] {
+            let m = Model { k1, k2 };
+            for r in [0.1, 0.5, 0.9, 1.0] {
                 let p = [r * 0.8, r * 0.6];
-                let q = corrected(p, k);
-                let back = 1.0 / (1.0 - k * (q[0] * q[0] + q[1] * q[1]));
-                assert!((q[0] * back - p[0]).abs() < 1e-12 && (q[1] * back - p[1]).abs() < 1e-12, "{k} {r}");
+                // a place of the corrected picture shows the recorded one, and that one lies there in it
+                let q = m.recorded(p);
+                let back = m.corrected(q).unwrap_or_else(|| panic!("{k1} {k2} {r}"));
+                assert!((back[0] - p[0]).abs() < 1e-9 && (back[1] - p[1]).abs() < 1e-9, "{k1} {k2} {r}: {back:?}");
+                // one term: what it always was
+                if k2 == 0.0 {
+                    let w = 1.0 / (1.0 - k1 * r * r);
+                    assert!((q[0] - p[0] * w).abs() < 1e-12 && (q[1] - p[1] * w).abs() < 1e-12, "{k1} {r}");
+                }
             }
         }
+        // (a lens that bends that much records nothing further out)
+        assert_eq!(Model { k1: -0.8, k2: 0.0 }.corrected([0.6, 0.0]), None);
         for d in [-1.0, -0.3, 0.0, 0.2, 1.0] {
             assert!((param(coefficient(d)) - d).abs() < 1e-12);
         }
+        assert_eq!(Model::of(0.4, -0.1), Model { k1: 0.2, k2: -0.05 });
     }
 }

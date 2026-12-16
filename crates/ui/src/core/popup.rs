@@ -707,6 +707,14 @@ impl Ui {
             self.out.repaint = true;
         }
     }
+    /// Takes away the toasts whose button runs this command: what they ask for is over.
+    pub fn drop_toasts_of(&mut self, command: &str) {
+        let n = self.m.toasts.len();
+        self.m.toasts.retain(|r| r.t.action.as_ref().is_none_or(|a| a.1 != command));
+        if self.m.toasts.len() != n {
+            self.out.repaint = true;
+        }
+    }
     /// Gives the toast that was shown last an action, unless it has one.
     pub fn act_on_toast(&mut self, label: impl Into<String>, command: impl Into<String>) {
         if let Some(r) = self.m.toasts.last_mut().filter(|r| r.t.action.is_none()) {

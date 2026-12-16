@@ -103,6 +103,8 @@ struct Place {
     at: Vec2,
     from: Option<(Id, bool, u8)>,
 }
+/// A node that holds others is opened from elsewhere (owner, node): its graph is shown, one level down.
+pub struct OpenNode(pub Id, pub Id);
 pub struct Nodes {
     level: Level,
     after: bool,
@@ -933,6 +935,8 @@ impl Nodes {
         self.drops(ui, s, area, &view, &shown, owner);
         let mid = ui.id_of("menu");
         let aid = ui.id_of("add");
+        // (one that was opened elsewhere, by the head of its section in the Inspector)
+        let mut inner = ui.drain::<OpenNode>().pop().map(|m| (m.0, m.1)).filter(|x| g.node(x.1).is_some());
         for e in out.events {
             match e {
                 ItemEvent::Verb(c) => verbs::part_verb(s, ui, &c),
@@ -941,18 +945,8 @@ impl Nodes {
                     self.rename = Some((n, l, true));
                 }
                 // a compound node opens: its graph is shown, one level down
-                ItemEvent::Open(Obj::Node(k, n)) if g.node(n).is_some_and(|x| x.kind == NodeType::Compound) => {
-                    self.inside.insert((owner, self.after), n);
-                    let inner = full.node(n).map_or(0, |x| x.output);
-                    s.set_sub(Obj::Node(k, if inner != 0 { inner } else { n }));
-                    ui.relayout();
-                }
-                ItemEvent::Open(Obj::Node(k, n)) => {
-                    let first = s.node(k, n).map(|n| n.schema()).unwrap_or(schemas::node()).defs.first();
-                    if let Some(d) = first {
-                        s.set_sub(Obj::Param(format!("{}.{}", s.node_addr(k, n), d.id).into()));
-                    }
-                }
+                ItemEvent::Open(Obj::Node(k, n)) if g.node(n).is_some_and(|x| x.kind == NodeType::Compound) => inner = Some((k, n)),
+                ItemEvent::Open(o @ Obj::Node(..)) => crate::verbs::object::open_object(s, ui, &o),
                 ItemEvent::Menu(Some(o), _) if !is_pill(&o) => ui.open_context_menu(mid),
                 ItemEvent::Menu(..) | ItemEvent::Create(_) => {
                     self.place = Some(Place { at: out.at, from: None });
@@ -960,6 +954,12 @@ impl Nodes {
                 }
                 _ => {}
             }
+        }
+        if let Some((k, n)) = inner {
+            self.inside.insert((owner, self.after), n);
+            let inner = full.node(n).map_or(0, |x| x.output);
+            s.set_sub(Obj::Node(k, if inner != 0 { inner } else { n }));
+            ui.relayout();
         }
         // ---- what was done to it
         let who = s.name(&s.settle(Obj::Clip(owner)));

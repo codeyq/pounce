@@ -540,9 +540,51 @@ pub(crate) fn name(id: &str) -> Arc<str> {
 pub struct ParamSet {
     vals: Vec<ParamValue>,
     /// Disabled parameters, sorted: the value is kept, the default is used.
-    off: Vec<Arc<str>>,
+    off: Offs,
     /// Parameters whose value is made by an expression (`links`).
     pub(crate) links: crate::links::Links,
+}
+
+/// The parameters of a set that are switched off, sorted (`ParamSet::off`). Hardly any set has one, and every clip has three sets: room for them is
+/// made where there is one.
+#[derive(Clone, Default)]
+struct Offs(Option<Box<Vec<Arc<str>>>>);
+impl std::fmt::Debug for Offs {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+impl Offs {
+    fn insert(&mut self, i: usize, id: Arc<str>) {
+        self.0.get_or_insert_with(Default::default).insert(i, id)
+    }
+    fn remove(&mut self, i: usize) {
+        if let Some(l) = &mut self.0 {
+            l.remove(i);
+            if l.is_empty() {
+                self.0 = None
+            }
+        }
+    }
+    fn retain(&mut self, f: impl FnMut(&Arc<str>) -> bool) {
+        if let Some(l) = &mut self.0 {
+            l.retain(f);
+            if l.is_empty() {
+                self.0 = None
+            }
+        }
+    }
+}
+impl std::ops::Deref for Offs {
+    type Target = [Arc<str>];
+    fn deref(&self) -> &[Arc<str>] {
+        self.0.as_deref().map_or(&[], |l| &l[..])
+    }
+}
+impl PartialEq for Offs {
+    fn eq(&self, o: &Offs) -> bool {
+        **self == **o
+    }
 }
 
 impl ParamSet {
@@ -1073,7 +1115,7 @@ impl ParamSet {
         let d = &one.defs[0];
         let keys = (!l.is_empty()).then(|| Arc::new(l.clone()));
         let v = if keys.is_some() { [0.0; 4] } else { [p.v[c], 0.0, 0.0, 0.0] };
-        Some((ParamSet { vals: vec![ParamValue { id: d.id.into(), comps: 1, v, keys, around: p.around, text: None, axes: None }], off: vec![], links: Default::default() }, one))
+        Some((ParamSet { vals: vec![ParamValue { id: d.id.into(), comps: 1, v, keys, around: p.around, text: None, axes: None }], off: Default::default(), links: Default::default() }, one))
     }
     /// What was done to such a one.
     pub fn put_axis(&mut self, s: &ParamSchema, i: usize, c: usize, one: &ParamSet) -> Result<()> {

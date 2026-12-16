@@ -25,6 +25,36 @@ const WRAPPERS: [&str; 7] = ["batch", "command_run", "macro", "script", "recipe"
 fn dir_of(name: &str) -> PathBuf {
     panel::library().join(name)
 }
+/// A folder of the library has exactly this name.
+fn named_so(name: &str) -> bool {
+    std::fs::read_dir(panel::library()).into_iter().flatten().flatten().any(|e| e.file_name().to_str() == Some(name))
+}
+/// The disk takes both names for one folder of the library: a Mac's does not tell "Marks" from "marks", nor letters that are written in two ways.
+fn one_folder(a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |n: &str| std::fs::metadata(dir_of(n)).ok().filter(|m| m.is_dir()).map(|m| (m.dev(), m.ino()));
+    a == b || id(a).is_some() && id(a) == id(b)
+}
+/// The name of the folder in the library that the disk opens by this name: this one, or one that is written otherwise.
+fn installed_as(name: &str) -> Option<String> {
+    if named_so(name) {
+        return Some(name.into());
+    }
+    let d = std::fs::read_dir(panel::library()).ok()?;
+    d.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).find(|n| !n.starts_with('.') && one_folder(n, name))
+}
+/// Every name under which something was agreed to, or a page is open, that is the folder of `name` (`one_folder`): what is agreed to for it is over, and its page goes.
+fn forget(app: &App, name: &str) -> Result<()> {
+    let was = installed_as(name);
+    let all: BTreeSet<String> = agreed().keys().cloned().chain(open_ones(app)).chain([name.to_string()]).collect();
+    for n in all.iter().filter(|n| *n == name || was.as_deref() == Some(n.as_str()) || one_folder(n, name)) {
+        if agreed().contains_key(n) || n == name {
+            agree(n, None)?;
+        }
+        close(app, n);
+    }
+    Ok(())
+}
 // ------------------------------------------------------------------ what was agreed to
 /// What the person has agreed to for a panel: this folder, with these commands and scopes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -81,11 +111,13 @@ impl Permit {
         Ok(())
     }
 }
-/// None: it is no panel. One that nobody has agreed to, or that was removed since, may do nothing.
+/// None: it is no panel. One that nobody has agreed to, or that was removed since, may do nothing; nor one whose folder is called otherwise by now (the disk
+/// of a Mac opens "marks" by "Marks" as well: what was agreed to for one name is not for the other).
 pub(crate) fn permit(client: &str) -> Option<Permit> {
     let name = client.strip_prefix(crate::doors::PANEL)?;
     let its = CALLS.with_borrow(|c| c.iter().rev().find(|m| m.name == name).map(|m| (m.tools.clone(), m.scopes.clone())));
-    let (tools, scopes) = its.or_else(|| agreed().get(name).map(|a| (a.tools.clone(), a.scopes.clone()))).unwrap_or_default();
+    let kept = || agreed().get(name).filter(|_| installed_as(name).is_none_or(|n| n == name)).map(|a| (a.tools.clone(), a.scopes.clone()));
+    let (tools, scopes) = its.or_else(kept).unwrap_or_default();
     Some(Permit { tools, scopes: crate::scopes::ALL.into_iter().filter(|s| scopes.iter().any(|x| x == s.id())).collect() })
 }
 // ------------------------------------------------------------------ the library
@@ -98,7 +130,8 @@ pub fn installed() -> Vec<(String, Result<Folder>)> {
 }
 pub fn find(name: &str) -> Result<Folder> {
     let all = installed();
-    let f = all.iter().find(|x| x.0 == name).with_context(|| {
+    let real = installed_as(name);
+    let f = all.iter().find(|x| Some(&x.0) == real.as_ref()).with_context(|| {
         let names: Vec<&str> = all.iter().map(|x| x.0.as_str()).collect();
         format!("no panel '{name}' is installed{}", if names.is_empty() { String::new() } else { format!("; there are {}", names.join(", ")) })
     })?;
@@ -136,7 +169,8 @@ pub fn may_remove(app: &App, c: &Ctx) -> Result<()> {
 /// What installing it would come to: what it may do, and what of that the one that it takes the place of may not.
 pub fn rehearsed(f: &Folder) -> Value {
     let name = &f.manifest.name;
-    let was = dir_of(name).exists().then(|| agreed().get(name).cloned().unwrap_or_default());
+    // (the one that the disk takes for it, also where its name is written otherwise)
+    let was = installed_as(name).map(|n| agreed().get(&n).cloned().unwrap_or_default());
     let mut o = json!({"dry_run": true, "done": false, "would": format!("the panel '{name}' is installed"), "panel": said(f), "replaces": was.is_some()});
     if let Some(was) = was {
         let new = |now: &[String], was: &[String]| now.iter().filter(|x| !was.contains(x)).cloned().collect::<Vec<_>>();
@@ -150,7 +184,9 @@ pub fn install(app: &App, c: &Ctx, path: &Path, overwrite: bool, mark: Option<&s
     let name = f.manifest.name.clone();
     ensure!(mark.is_none_or(|m| m == f.mark), "the folder of the panel '{name}' is another one than the one that was read: choose it again. Nothing was done");
     let dir = dir_of(&name);
-    ensure!(overwrite || !dir.exists(), "a panel '{name}' is installed; overwrite=true replaces it");
+    if let Some(n) = installed_as(&name).filter(|_| !overwrite) {
+        bail!("a panel '{n}' is installed; overwrite=true replaces it")
+    }
     let part = panel::library().join(format!(".{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&part);
     for (p, b) in &f.files {
@@ -158,9 +194,8 @@ pub fn install(app: &App, c: &Ctx, path: &Path, overwrite: bool, mark: Option<&s
         std::fs::create_dir_all(to.parent().context("a file without a folder")?)?;
         std::fs::write(&to, b)?;
     }
-    // (what was agreed to for the one before it is over, and its page goes)
-    agree(&name, None)?;
-    close(app, &name);
+    // (what was agreed to for the one before it is over, and its page goes: also where its name is written otherwise)
+    forget(app, &name)?;
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("{} cannot be replaced", dir.display()))?;
     }
@@ -171,8 +206,9 @@ pub fn install(app: &App, c: &Ctx, path: &Path, overwrite: bool, mark: Option<&s
 pub fn remove(app: &App, c: &Ctx, name: &str) -> Result<Value> {
     may_remove(app, c)?;
     find(name)?;
-    agree(name, None)?;
-    close(app, name);
+    // (the folder that the disk takes for that name)
+    let name = &installed_as(name).unwrap_or_else(|| name.into());
+    forget(app, name)?;
     std::fs::remove_dir_all(dir_of(name)).with_context(|| format!("the panel '{name}' cannot be removed"))?;
     Ok(json!({"removed": name}))
 }

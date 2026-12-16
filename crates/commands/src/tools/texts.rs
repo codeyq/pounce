@@ -87,7 +87,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let (_, info) = app.mutate(a, "Chapters", |p| {
                 for (t, name) in list {
                     let id = p.new_id();
-                    p.seq_mut(seq.id)?.markers.push(Marker { id, t, name, chapter: Some(Chapter::default()), ..Default::default() });
+                    p.seq_mut(seq.id)?.markers.push(Marker { id, t, name, chapter: Some(Box::new(Chapter::default())), ..Default::default() });
                 }
                 p.seq_mut(seq.id)?.markers.sort_by_key(|m| m.t);
                 Ok(Value::Null)

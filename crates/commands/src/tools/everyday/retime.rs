@@ -121,11 +121,41 @@ fn set(app: &App, a: &Args) -> Result<Out> {
                 p.clip_mut(seq.id, *i)?.retime = quality(m)
             }
             let now = p.seq(seq.id).and_then(|s| s.clip(*i)).context("clip")?;
-            out.push(json!({"clip": cid(*i), "percent": (if now.reverse { -now.speed } else { now.speed } * 1e6).round() / 1e4, "length_f": seq.rate.to_frame_round(now.dur), "was_f": seq.rate.to_frame_round(was.dur)}))
+            let mut o = json!({"clip": cid(*i), "percent": (if now.reverse { -now.speed } else { now.speed } * 1e6).round() / 1e4, "length_f": seq.rate.to_frame_round(now.dur), "was_f": seq.rate.to_frame_round(was.dur)});
+            if let Some(x) = p.seq(seq.id).and_then(|s| cadence(p, s, *i)) {
+                o["cadence"] = x
+            }
+            out.push(o)
         }
         Ok(out)
     })?;
     Ok(with(info, json!({"clips": r})).into())
+}
+/// How evenly a clip that repeats the pictures of its recording (no frames are made between them) shows them at its speed: a picture held one frame and the next two,
+/// by turns, is seen as a stutter. None: every picture is held as long as every other, or frames are made between them.
+pub(crate) fn cadence(p: &Project, seq: &Sequence, id: Id) -> Option<Value> {
+    let c = seq.clip(id).filter(|c| c.kind == ClipKind::Media && c.retime == RetimeMode::Nearest && !c.freeze && c.remap.len() < 2 && c.speed > 0.0)?;
+    let v = p.media.get(&c.media)?.info.video.first().filter(|v| !v.vfr && v.rate.num > 0)?;
+    let (src, tl) = (v.rate.fps(), seq.rate.fps());
+    // frames of the timeline that each picture is shown
+    let per = tl / (src * c.speed);
+    let whole = |x: f64| (x - x.round()).abs() < 1e-3;
+    if whole(per) || whole(1.0 / per) {
+        return None;
+    }
+    // the even ones beside it: pictures held so many frames each, or so many pictures gone by in each frame
+    let (a, b) = if per > 1.0 { (per.floor(), per.ceil()) } else { (1.0 / (1.0 / per).floor(), 1.0 / (1.0 / per).ceil()) };
+    let speed = |per: f64| tl / (src * per);
+    let mut even = [a, b];
+    even.sort_by(|x, y| (speed(*x) - c.speed).abs().total_cmp(&(speed(*y) - c.speed).abs()));
+    let r = |x: f64| (x * 1e4).round() / 1e4;
+    let how = if per > 1.0 {
+        format!("each picture is held {} and {} frames by turns, which is seen as a stutter", per.floor(), per.ceil())
+    } else {
+        format!("{} and {} pictures go by in a frame by turns, which is seen as a stutter", (1.0 / per).floor(), (1.0 / per).ceil())
+    };
+    let near = even.iter().map(|x| json!({"percent": r(speed(*x) * 100.0), "frames_per_picture": r(*x)})).collect::<Vec<_>>();
+    Some(json!({"frames_per_picture": r(per), "even": false, "note": format!("{how}; at {} % every picture is held as long (speed op=set); mode=blend or optical_flow makes frames between them", near[0]["percent"]), "even_speeds": near}))
 }
 fn fit(app: &App, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
@@ -149,7 +179,11 @@ fn fit(app: &App, a: &Args) -> Result<Out> {
         for (i, d, was) in &plan {
             ed::set_lengths(p, seq.id, &[*i], ed::Length::To(*d), ed::LengthBy::Speed, false, true, false)?;
             let now = p.seq(seq.id).and_then(|s| s.clip(*i)).context("clip")?;
-            out.push(json!({"clip": cid(*i), "percent": (if now.reverse { -now.speed } else { now.speed } * 1e6).round() / 1e4, "length_f": seq.rate.to_frame_round(now.dur), "was_f": seq.rate.to_frame_round(*was)}))
+            let mut o = json!({"clip": cid(*i), "percent": (if now.reverse { -now.speed } else { now.speed } * 1e6).round() / 1e4, "length_f": seq.rate.to_frame_round(now.dur), "was_f": seq.rate.to_frame_round(*was)});
+            if let Some(x) = p.seq(seq.id).and_then(|s| cadence(p, s, *i)) {
+                o["cadence"] = x
+            }
+            out.push(o)
         }
         Ok(out)
     })?;

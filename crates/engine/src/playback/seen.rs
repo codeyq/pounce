@@ -64,6 +64,7 @@ impl Playback {
             seq: seq.id,
             frame: f,
             t,
+            photo: crate::photos::of_frame(seq, t),
             complete: false,
             faults: vec![],
             peak: plan.peak,

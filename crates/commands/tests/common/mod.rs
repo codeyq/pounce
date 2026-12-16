@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+pub mod waits;
 
 pub fn scratch(name: &str) -> PathBuf {
     let of_all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/scratch/exchange");

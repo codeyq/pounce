@@ -851,10 +851,15 @@ fn header_column() {
         // the value at the playhead
         let v = t.hl.tree().nodes.iter().find(|n| n.path.contains("/V1.rows/") && n.path.ends_with("/name") && n.label == "Opacity").unwrap().value.clone();
         assert!(v.starts_with("80"), "{v}");
-        // double-click types
+        // a keyframe is an object: a double-click opens it, its value for typing (GT-2, I-2), and changes nothing
+        let steps = t.steps();
         t.go("dblclick edit/timeline/keys/clip:10.opacity@24");
         t.frames(4);
         assert!(t.hl.ui.editing_text(), "the number is open for typing");
+        let v = t.hl.tree().nodes.iter().find(|n| n.path.contains("/V1.rows/") && n.path.ends_with("/name") && n.label == "Opacity").unwrap().value.clone();
+        assert!(v.starts_with("80"), "{v}");
+        assert_eq!(t.keys(10, "opacity"), [24, 48], "the keyframe stays where it is");
+        assert_eq!(t.steps(), steps);
         t.go("key escape");
     }
 }

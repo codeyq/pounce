@@ -11,6 +11,9 @@ mod replay_test;
 #[cfg(test)]
 #[path = "tests/replay_wishes.rs"]
 mod replay_wishes_test;
+#[cfg(test)]
+#[path = "tests/unread_running.rs"]
+mod unread_running;
 
 use pn_base::*;
 use pn_commands::{App, Ctx};
@@ -512,7 +515,18 @@ fn at_the_terminal(app: &App, tool: &str, v: &Value) {
         if let Ok(f) = pn_media::web::panel::Folder::read(&pn_base::abs_path(v["path"].as_str().unwrap_or(""))) {
             let m = &f.manifest;
             let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.iter().map(|x| pn_base::plain::line(x)).collect::<Vec<_>>().join(", ") };
-            if asked(&format!("The panel {} was made by somebody else. It may {} with the commands {}. Install it?", m.name, list(&m.scopes), list(&m.tools))) == Some(true) {
+            // (one that takes the place of another: what it may do that the installed one may not, of scopes and commands)
+            let r = pn_commands::panels::rehearsed(&f);
+            let more = |k: &str| -> Vec<String> { r["more"][k].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(str::to_string).collect() };
+            let (scopes, tools) = (more("scopes"), more("tools"));
+            let replaces = match (r["replaces"] == true, scopes.is_empty(), tools.is_empty()) {
+                (false, ..) => String::new(),
+                (true, true, true) => " It replaces the installed one.".into(),
+                (true, false, true) => format!(" It replaces the installed one, which may not {}.", list(&scopes)),
+                (true, true, false) => format!(" It replaces the installed one, which cannot call {}.", list(&tools)),
+                (true, false, false) => format!(" It replaces the installed one, which may not {} and cannot call {}.", list(&scopes), list(&tools)),
+            };
+            if asked(&format!("The panel {} was made by somebody else. It may {} with the commands {}.{replaces} Install it?", m.name, list(&m.scopes), list(&m.tools))) == Some(true) {
                 app.activity.grant("cli", &pn_commands::panels::token(&f))
             }
         }

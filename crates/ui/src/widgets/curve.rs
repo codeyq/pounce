@@ -487,6 +487,7 @@ impl<'a> CurveEditor<'a> {
                         acts.push(CurveAct::Set { line, pts: n, phase: EditPhase::Once });
                     }
                 }
+                // a point is an object: a double-click opens it, x and y for typing (GT-2)
                 ItemEvent::Open(k) | ItemEvent::Rename(k) => {
                     st.typing = (0..pts.len()).find(|i| key_of(line, *i) == k).map(|i| (line, i));
                     ui.open_popup(id.child("type"), id);

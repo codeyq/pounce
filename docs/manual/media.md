@@ -42,6 +42,15 @@ The inputs of a capture card come through a plug-in (`.dylib`) in the folder Cap
 
 Where a deck or a camera is behind an input, tick that input alone: **Rewind**, **Play**, **Stop**, **Forward** and **Go to** drive it, and **Record** has it record on its own tape or card. **Batch capture…** takes a list of places of the tape (a table with Name, In, Out and Reel, an ALE or an EDL). Each place is wound to, played and recorded frame for frame into a file of its own, with its time code and reel. Pre-roll, handles and codec are above the button. If the list names several reels, Pounce asks for each tape: put it in and press **Tape is in**.
 
+### Film scans
+
+Pounce drives no film scanner. Scan with the scanner's own program into numbered DPX, TIFF or PNG pictures that show the holes along the edge of the film (overscan), and import them as one clip (as a sequence, at the rate of the film).
+
+- **Stabilise film by its perforations** (menu Clip) holds the film still by its holes: what the scanner shook goes, what the camera did stays. It corrects shifts alone and holds still unless **Hold still** is switched off in the Inspector.
+- The optical sound track beside the holes becomes sound: ask the assistant, or use `capture` with `op=scan` from a script or the command line. A track of variable area is found by itself; for another, say where it lies (`track`). The sound is placed under the pictures and linked to them, 21 frames later than it lies on the film with holes along both edges (35 mm), 26 with one row (16 mm); `advance` gives another number.
+
+Checked with scans that a program drew (holes, a picture, a track with a tone); not yet with scans of real film. Tracks of variable density and digital tracks are not read.
+
 ## What is known of a recording
 
 ![The Pool as a table, and what the camera wrote](images/metadata.jpg)
@@ -123,6 +132,6 @@ pounce call media_proxy '{"op":"clear"}' -p film.pounce
 ```
 
 - What else makes slow passages play, the cache and rendering in place, is in [Editing in depth](editing.md#playing-what-is-slow).
-- `media_manage` copies or moves the media of a project into one place, with handles if you like, and links them there. `media_usage` finds what is not used and what is there twice.
+- `media_manage` copies or moves the media of a project into one place, with handles if you like, and links them there. With handles, QuickTime, MP4, MXF whose pictures each stand alone (such as DNxHR, ProRes and JPEG 2000), AVI and Matroska whose pictures each stand alone (such as Motion JPEG, DV and FFV1; their sound only when it is PCM) and runs of numbered pictures are cut to what is used, without decoding; `op=plan` says of every other file why it is copied whole. Extracted sound (`extract_audio`) is a Broadcast Wave that keeps the timecode of the recording with its rate. `media_usage` finds what is not used and what is there twice.
 
 Next: [Editing in depth](editing.md).

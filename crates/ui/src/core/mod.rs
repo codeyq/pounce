@@ -14,6 +14,7 @@ pub mod headless;
 pub mod id;
 pub mod input;
 pub mod interact;
+pub mod keypoint;
 pub mod layout;
 pub mod persist;
 pub mod pasteboard;
@@ -32,7 +33,7 @@ pub use a11y::{Flags, Node, Role, Tree};
 pub use anim::{Anim, Motion};
 pub use audit::{Contrast, Violation};
 pub use canvas::{Axes, Nav, NavOpts, View};
-pub use command::{CmdDef, CmdKind, CmdPhase, CmdState, Commands, cmd};
+pub use command::{CmdDef, CmdKind, CmdPhase, CmdState, Commands, DeviceKey, cmd};
 pub use headless::Headless;
 pub use id::{Caption, Id, IdKey};
 pub use input::{DragPhase, Event, ImeEvent, Input, Key, Mods, MouseButton, Phase, Shortcut, TouchPhase};
@@ -264,6 +265,9 @@ pub(crate) struct Mem {
     pub nodes: Vec<Node>,
     pub node_paths: HashMap<String, u32>,
     pub tree: Tree,
+    /// The pointer by keys, while it is on; a button that it held, to be let go.
+    pub keypoint: Option<keypoint::KeyPointer>,
+    pub keypoint_up: bool,
 }
 
 impl Mem {
@@ -346,6 +350,8 @@ impl Mem {
             asked: false,
             fleeting: false,
             ask: Default::default(),
+            keypoint: None,
+            keypoint_up: false,
             point: Default::default(),
             opened_in: 0,
             taken: None,
@@ -529,6 +535,7 @@ impl Ui {
         }
         let events = self.touched(events);
         let events = self.asked_by_key(events, s);
+        let events = self.keyed_pointer(events, s);
         let events = self.one_pointer(events);
         // One discrete event per pass; continuous events are merged. Nobody's events share a pass with somebody else's.
         let mut batches: Vec<(u32, Vec<Event>)> = vec![(0, vec![])];
@@ -1199,9 +1206,9 @@ impl Ui {
     pub fn recording(&self) -> bool {
         self.record || self.m.asked || self.m.point.places || self.pointing()
     }
-    /// Record the automation tree from the next pass on.
-    pub fn set_recording(&mut self, on: bool) {
-        self.record = on
+    /// Record the automation tree from the next pass on; what it was before.
+    pub fn set_recording(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.record, on)
     }
 }
 

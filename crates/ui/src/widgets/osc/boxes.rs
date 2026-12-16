@@ -374,16 +374,8 @@ impl Gizmos {
             parts.push((OscPart::Anchor, r));
         }
         out.busy = parts.iter().any(|(_, r)| r.hovered || r.held);
-        // Double click on a handle types its numbers.
-        let typed = ui.id_of("typed");
-        for (p, r) in parts.iter().skip(1) {
-            if r.double_clicked && o.look.numbers {
-                *ui.state::<Option<OscPart>>(typed) = Some(*p);
-                ui.open_popup(typed, id);
-            } else if r.double_clicked {
-                out.typed = Some(*p);
-            }
-        }
+        // A double click on a handle puts back what it changes: the application knows what that is (G-31).
+        out.back = parts.iter().skip(1).find(|(_, r)| r.double_clicked).map(|(p, _)| *p);
         out.edit = drive(
             ui,
             self,
@@ -438,7 +430,6 @@ impl Gizmos {
             let s = format!("{}  {}", part_name(p), s.replace('-', "−"));
             ui.drag_plate(&s, false);
         }
-        self.box_type(ui, typed, g, o, &mut out);
         out
     }
     /// The pulled side, or one of the two of a pulled corner, on a target near it; about the anchor, as it is pulled.
@@ -587,51 +578,6 @@ impl Gizmos {
             parts.push((OscPart::Radius, r));
         }
     }
-    fn box_type(&self, ui: &mut Ui, pid: Id, g: &BoxGeom, o: &BoxOpts, out: &mut OscOut<BoxGeom>) {
-        if !ui.popup_open(pid) {
-            return;
-        }
-        let Some(part) = *ui.state::<Option<OscPart>>(pid) else { return };
-        let mut n = *g;
-        let anchor = self.map.to_screen(g.anchor);
-        let phase = match part {
-            OscPart::Rotate => {
-                let mut f = [(tr("ui.rotation").text, g.rotation, "°")];
-                let p = type_numbers(ui, pid, anchor, &mut f);
-                n = box_drag(g, OscPart::Rotate, anchor, anchor, f[0].1 - g.rotation, false, o.natural);
-                p
-            }
-            OscPart::Anchor => {
-                let mut f = [("X", g.anchor.x, "px"), ("Y", g.anchor.y, "px")];
-                let p = type_numbers(ui, pid, anchor, &mut f);
-                n.anchor = vec2(f[0].1, f[1].1);
-                p
-            }
-            OscPart::Softness(i) => {
-                let k = soft_index(i);
-                let (one, unit) = if o.soft == Soft::Even { (1.0, "px") } else { (100.0, "%") };
-                let mut f = [(tr("ui.softness").text, g.soft[k] * one, unit)];
-                let p = type_numbers(ui, pid, anchor, &mut f);
-                n.soft[k] = (f[0].1 / one).max(0.0);
-                p
-            }
-            OscPart::Radius => {
-                let mut f = [(tr("ui.radius").text, g.radius, "px")];
-                let p = type_numbers(ui, pid, anchor, &mut f);
-                n.radius = f[0].1.max(0.0);
-                p
-            }
-            _ => {
-                let mut f = [(tr("ui.width_px").text, g.size.x, "px"), (tr("ui.height_px").text, g.size.y, "px")];
-                let p = type_numbers(ui, pid, anchor, &mut f);
-                n.size = vec2(f[0].1.max(0.1), f[1].1.max(0.1));
-                p
-            }
-        };
-        if let Some(phase) = phase {
-            out.edit = Some(OscEdit { value: n, part, phase, copy: false });
-        }
-    }
     /// Crop of a picture: `crop` is what stays visible, in picture pixels. The body moves the picture inside.
     pub fn crop(&self, ui: &mut Ui, key: &str, crop: Rect, look: &OscLook) -> OscOut<Rect> {
         let g = BoxGeom { center: crop.center(), size: vec2(crop.w, crop.h), anchor: crop.center(), ..Default::default() };
@@ -639,7 +585,7 @@ impl Gizmos {
         let o = BoxOpts { rotate: false, anchor: false, line: true, ..BoxOpts::transform(*look, vec2(0.0, 0.0)) };
         let e = self.boxed(ui, key, &g, &o);
         let mut out =
-            OscOut { edit: None, clicked: e.clicked, open: e.open, menu: e.menu, hovered: e.hovered, busy: e.busy, typed: e.typed, dragged: e.dragged };
+            OscOut { edit: None, clicked: e.clicked, open: e.open, menu: e.menu, hovered: e.hovered, busy: e.busy, back: e.back, dragged: e.dragged };
         if let Some(x) = e.edit {
             let v = x.value;
             let (dx, dy) = (v.size.x - g.size.x, v.size.y - g.size.y);

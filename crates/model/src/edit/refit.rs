@@ -900,7 +900,8 @@ pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
         s.sizing.map_values(sc, "blanking", Time::ZERO, &|_, v| [(v[0] as f64 * by[0]) as f32, (v[1] as f64 * by[0]) as f32, (v[2] as f64 * by[1]) as f32, (v[3] as f64 * by[1]) as f32]);
         (s.width, s.height, s.pixels) = (w, h, s.pixels.filter(|_| s.width == w));
         // clips that show it, in frames that stay what they are
-        let shows: Vec<Id> = before.sequences.iter().filter(|(id, q)| **id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.is_nested() && c.sequence == seq)).map(|x| *x.0).collect();
+        // (of timelines that are not read, those that show it at a glance)
+        let shows: Vec<Id> = before.sequences.showing(&[seq]).filter(|q| q.id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.is_nested() && c.sequence == seq)).map(|q| q.id).collect();
         for id in shows {
             let q = p.seq_mut(id)?;
             let (own, usual) = ([q.width as f64, q.height as f64], q.scaling as i32);
@@ -928,7 +929,8 @@ pub fn resize(p: &mut Project, seq: Id, w: u32, h: u32) -> Result<()> {
             if (&pre, &post, &versions) == (&g.pre, &g.post, &g.versions) {
                 continue;
             }
-            let elsewhere = before.sequences.iter().any(|(id, q)| *id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.group == g.id));
+            // (of timelines that are not read, those whose text names the group)
+            let elsewhere = before.sequences.naming("group", g.id).any(|q| q.id != seq && q.video.iter().flat_map(|t| &t.clips).any(|c| c.group == g.id));
             let mine = before.seq(seq).into_iter().flat_map(|s| &s.video).flat_map(|t| &t.clips).filter(|c| c.group == g.id).map(|c| c.id);
             if elsewhere {
                 left.extend(mine.map(|c| (c, Left::Group)))

@@ -15,15 +15,8 @@ pub struct Named {
 }
 /// Every LUT file that a project names, in the order of their paths.
 pub fn named(p: &Project) -> Vec<Named> {
-    let mut m: BTreeMap<String, usize> = BTreeMap::new();
-    let mut q = p.clone();
-    places::visit(&mut q, &mut |k, s| {
-        if k == Place::Lut {
-            *m.entry(s.to_string()).or_default() += 1
-        }
-        None
-    });
-    m.into_iter().map(|(lut, uses)| Named { lut, uses }).collect()
+    // (timelines that are not read are not read for it: `places::list`)
+    places::list(p).into_iter().filter(|x| x.0.0 == Place::Lut).map(|((_, lut), uses)| Named { lut, uses }).collect()
 }
 /// Those that are not there.
 pub fn missing(p: &Project) -> Vec<Named> {
@@ -99,7 +92,7 @@ pub(super) fn relink(app: &App, a: &Args) -> Result<Out> {
         pc::Lut::load(Path::new(f)).with_context(|| format!("{f} cannot be used as a LUT"))?;
     }
     let (_, info) = app.mutate(a, "Relink LUT", |p| {
-        places::visit(p, &mut |k, s| if k == Place::Lut { map.get(s).cloned() } else { None });
+        places::visit_where(p, &mut |k, s| if k == Place::Lut { map.get(s).cloned() } else { None }, &|k, s| k == Place::Lut && map.contains_key(s));
         // what they hold there is what is meant
         pn_engine::luts::choose(p, &map.values().cloned().collect::<Vec<_>>());
         Ok(())

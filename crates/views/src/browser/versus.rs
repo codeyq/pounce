@@ -108,7 +108,7 @@ fn other_row(x: &Value) -> Row {
 impl Versus {
     /// What this timeline is compared with: other ones, and states of itself.
     fn choices(&mut self, ui: &Ui, s: &Session, q: &Sequence) -> Vec<(String, String)> {
-        let mut v: Vec<(String, String)> = s.f.p.sequences.values().filter(|o| o.id != q.id).map(|o| (format!("timeline:{}", o.id), o.name.clone())).collect();
+        let mut v: Vec<(String, String)> = s.f.p.sequences.glances().filter(|o| o.id != q.id).map(|o| (format!("timeline:{}", o.id), o.name)).collect();
         let state = |name: &str| trf("versus.state", &[("timeline", &q.name), ("name", name)]);
         let has = |x: &pn_model::Snapshot| x.state.get("sequences").is_some_and(|l| l.as_object().is_some_and(|m| m.contains_key(&q.id.to_string())) || l.as_array().is_some_and(|l| l.iter().any(|x| x["id"] == q.id)));
         v.extend(s.f.p.snapshots.iter().rev().filter(|x| has(x)).map(|x| (format!("timeline:{}@snapshot:{}", q.id, x.uid), state(&x.name))));

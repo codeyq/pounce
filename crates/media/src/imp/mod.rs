@@ -45,6 +45,7 @@ mod pages;
 pub use pages::Pages;
 pub use avi::UNREAD;
 mod plain;
+pub(crate) mod processors;
 mod quick;
 pub mod power;
 mod raw;
@@ -160,8 +161,14 @@ fn shared<T>(slots: impl Fn(&mut Registry) -> &mut Slots<T>, key: VideoKey, open
 fn open_movie(path: &Path, stream: u32, o: OpenOptions) -> Result<Arc<movie::Movie>> {
     let mut tries = 0;
     loop {
-        let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions { decode: Decode { eye: o.decode.eye, ..Decode::default() }, view: View::default(), ..o } };
-        let m = shared(|r| &mut r.movies, key.clone(), |id| Ok(movie::Movie::new(id, track::VTrack::open(path, stream)?, o)))?;
+        // (who develops what a sensor saw makes another source: the system's RAW processor gives pictures)
+        let raw = pn_model::Develop { processor: o.decode.raw.processor, ..Default::default() };
+        let key = VideoKey { file: FileId::of(path)?, stream, opts: OpenOptions { decode: Decode { eye: o.decode.eye, raw, ..Decode::default() }, view: View::default(), ..o } };
+        let m = shared(|r| &mut r.movies, key.clone(), |id| {
+            let t = track::VTrack::open(path, stream)?;
+            let p = processors::of_runs(&t, raw.processor).map_err(|e| MediaError::new(Fault::Decoder, format!("{}: {e:#}", path.display())))?;
+            Ok(movie::Movie::processed(id, t, o, p))
+        })?;
         tries += 1;
         // what was opened is what it is called (not where somebody writes all the time)
         if tries == 3 || FileId::of(path).is_ok_and(|f| f == key.file) {
@@ -291,7 +298,8 @@ pub fn thumbnail(path: &Path, stream: u32, t: Time, max_w: u32, max_h: u32, exac
 pub fn key_frame_off(path: &Path, stream: u32, t: Time) -> Result<Time> {
     thumb::key_frame_off(path, stream, t)
 }
-pub use decoders::list as decoders;
+pub use decoders::{decoder_extension, list as decoders};
+pub use processors::processing;
 pub use layers::list as layers;
 pub use layers::kept as layers_kept;
 pub fn develops(model: &str) -> bool {

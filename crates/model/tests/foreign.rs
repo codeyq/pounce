@@ -273,7 +273,7 @@ fn files_of_this_version_are_read_once() {
     c.video.add_key(sc, "opacity", Keyframe { off: true, ..Keyframe::new(Time::SECOND, 20.0).with(Interp::Hold) }).unwrap();
     c.video.set_off(sc, "opacity", true).unwrap();
     c.gen_params.set_text("text", "Grüße \"x\"\n");
-    c.stabilization = Some(Stabilize { readout: StabReadout::Ms(12.5), ..Default::default() });
+    c.stabilization = Some(Box::new(Stabilize { readout: StabReadout::Ms(12.5), ..Default::default() }));
     c.head = Some(Transition::default());
     c.label = LabelColor::Pink;
     c.grade = Some(Arc::new(Grade { pipeline: ColorPipeline { lut: "/m/x/a.cube".into(), ..Default::default() }, ..Grade::clone(c.grade.as_ref().unwrap()) }));

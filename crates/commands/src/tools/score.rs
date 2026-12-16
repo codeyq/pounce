@@ -32,9 +32,19 @@ fn written(app: &App, a: &Args, st: &Style, seed: u32, x: &[[f32; 2]]) -> Result
     }
     let dir = super::record::sound_dir(app, TRACK);
     pn_base::ground::folder(&dir)?;
-    let f = pn_engine::job::free_path(&dir.join(file));
-    pn_audio::offline::write_wav(&f, score::RATE, 2, 24, x.as_flattened())?;
-    Ok(f)
+    // a name that nobody takes meanwhile: two pieces composed at once are two files, and neither is written over the other while it is heard
+    for _ in 0..100 {
+        let f = pn_engine::job::free_path(&dir.join(&file));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&f) {
+            Ok(_) => {
+                pn_audio::offline::write_wav(&f, score::RATE, 2, 24, x.as_flattened())?;
+                return Ok(f);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("cannot write {}", f.display())),
+        }
+    }
+    bail!("cannot write the music: {} is taken again and again", dir.join(file).display())
 }
 pub(super) fn compose(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let n = a.need("style")?;

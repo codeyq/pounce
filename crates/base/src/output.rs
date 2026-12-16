@@ -504,6 +504,45 @@ fn whole(o: Output, data: &[u8]) -> Result<PathBuf> {
     o.write_all_at(data, 0).with_context(|| format!("cannot write {}", o.path.display()))?;
     o.commit_exactly()
 }
+/// Files that are made together, each in place of what has its name (as `write_atomic`), made to last with one flush of the drive for several of them
+/// rather than one each: what makes a file last (`File::sync_all`, F_FULLFSYNC) sends it to the drive and then flushes all that the drive holds. So
+/// each is sent (`sys::push`), the drive is flushed once by the last of them on a volume, and then they take their names: each is on the disk before it
+/// has its name, as with `write_own`. (99 copies of single timelines of 120 kB: 430 ms one by one, 20 ms so.) The name that each took, or why not.
+pub fn write_own_together(files: &[(&Path, &[u8])]) -> Vec<Result<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    // (no more open at once than a process of an application has to spare)
+    const AT_ONCE: usize = 32;
+    let mut out = Vec::with_capacity(files.len());
+    for some in files.chunks(AT_ONCE) {
+        let made: Vec<Result<Output>> = some
+            .iter()
+            .map(|(p, d)| {
+                let o = Output::own(p, Taken::Replace)?;
+                o.write_all_at(d, 0).with_context(|| format!("cannot write {}", o.path.display()))?;
+                sys::push(&o.f).with_context(|| format!("cannot write {}", o.path.display()))?;
+                Ok(o)
+            })
+            .collect();
+        // (once a volume, by the last of its files: what the others sent is flushed with it)
+        let volume = |o: &Output| o.f.metadata().map_or(0, |m| m.dev());
+        let mut flushed: Vec<(u64, bool)> = vec![];
+        for o in made.iter().rev().flatten() {
+            if !flushed.iter().any(|f| f.0 == volume(o)) {
+                flushed.push((volume(o), o.flushed().is_ok()))
+            }
+        }
+        for o in made {
+            out.push(o.and_then(|o| {
+                // (where the flush failed, each tries its own)
+                if flushed.iter().any(|f| f == &(volume(&o), true)) && !o.settled.swap(true, Relaxed) {
+                    fault::step("on disk")
+                }
+                o.commit_exactly()
+            }))
+        }
+    }
+    out
+}
 /// "name 2.mov"
 pub fn numbered(p: &Path, n: usize) -> PathBuf {
     let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -610,6 +649,32 @@ pub fn on_full(f: impl Fn(&Path) -> bool + Send + 'static) {
 fn tell_full(p: &Path) {
     TOLD.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f(p))
 }
+/// Puts `d` behind what a file of ours holds (a record that grows by whole lines). What could not be written whole is taken off again.
+pub fn append_own(path: &Path, d: &[u8]) -> io::Result<()> {
+    use io::Write;
+    let mut f = std::fs::OpenOptions::new().append(true).open(path)?;
+    let was = f.metadata()?.len();
+    let mut go = || -> io::Result<()> {
+        let room = full_for(path).map_or(usize::MAX, |l| l.load(Acquire) as usize);
+        if !fault::any() && room >= d.len() {
+            return f.write_all(d);
+        }
+        // (for tests: in pieces, with a step between them, as far as there is room)
+        for c in d[..d.len().min(room)].chunks((d.len() / 3).max(1)) {
+            f.write_all(c)?;
+            fault::step("behind");
+        }
+        if let Some(l) = full_for(path) {
+            l.fetch_sub(d.len().min(room) as u64, AcqRel);
+        }
+        if room < d.len() { Err(io::ErrorKind::StorageFull.into()) } else { Ok(()) }
+    };
+    let r = go();
+    if r.is_err() {
+        _ = std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.set_len(was));
+    }
+    r
+}
 /// Bytes that can be written where `p` is, or is to be.
 pub fn room(p: &Path) -> Option<u64> {
     let left = full_for(p).map(|l| l.load(Acquire));
@@ -647,6 +712,31 @@ mod tests {
         let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+    /// Files written together are each what was given, in place of what had the name, more of them than are open at once; one that cannot be made
+    /// does not keep the others from theirs; nothing without a name is left.
+    #[test]
+    fn files_written_together_are_each_whole_in_their_place() {
+        let d = dir("together");
+        let sub = |k: usize| d.join(format!("t{}", k % 3));
+        (0..3).for_each(|k| std::fs::create_dir_all(sub(k)).unwrap());
+        let data: Vec<(PathBuf, Vec<u8>)> = (0..75).map(|k| (sub(k).join(format!("{k}.pounce")), format!("copy {k} ").repeat(k * 40 + 1).into_bytes())).collect();
+        std::fs::write(&data[5].0, b"what was there").unwrap();
+        let mut files: Vec<(&Path, &[u8])> = data.iter().map(|(p, b)| (p.as_path(), b.as_slice())).collect();
+        let nowhere = d.join("no such folder").join("x.pounce");
+        files.insert(40, (&nowhere, b"lost"));
+        let r = write_own_together(&files);
+        assert_eq!(r.len(), 76);
+        assert!(r[40].is_err() && !nowhere.exists());
+        for (k, (p, b)) in data.iter().enumerate() {
+            let at = if k >= 40 { k + 1 } else { k };
+            assert_eq!(r[at].as_ref().unwrap(), p);
+            assert_eq!(&std::fs::read(p).unwrap(), b, "{k}");
+        }
+        for k in 0..3 {
+            assert!(names(&sub(k)).iter().all(|n| n.ends_with(".pounce") && !n.starts_with('.')), "{:?}", names(&sub(k)));
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
     /// A name that was taken with an empty file is given back; what somebody has put there meanwhile stays.
     #[test]

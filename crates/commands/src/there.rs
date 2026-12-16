@@ -71,7 +71,7 @@ pub(crate) fn admit(app: &App, t: &ToolDef, a: &Args, actor: &str) -> Result<()>
     }
     // also where the operation has no use for it
     if a.get("timeline").is_some() && !(t.name == "timeline" && a.op() == "create") {
-        app.seq(a)?;
+        app.seq_id(a)?;
     }
     Ok(())
 }

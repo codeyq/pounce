@@ -336,6 +336,9 @@ pub fn verify(dir: &Path, w: &Watch) -> Result<Checked> {
 /// Copies an archive to a new folder, with what people have put into it since (`added`); every file of its list is compared with that, nothing is kept when one differs. `anyway`: names of files that are
 /// restored as they are, or left out when they are not there; their sums stay what they were, and the new folder says so too.
 pub fn restore(dir: &Path, to: &Path, anyway: &[String], w: &Watch) -> Result<Restored> {
+    // (what lies in an archive goes along with every restore of it: one that lay in it would be taken along by the next one, and that by the one after)
+    let (real, into) = (crate::copies::real(dir), crate::copies::real(to));
+    ensure!(!into.starts_with(&real), "{} lies in the archive {}: whatever lies there is restored with it from then on. Choose a folder beside the archive; nothing was restored", to.display(), dir.display());
     let b = bytes(dir)?;
     let (m, why) = listed(&b).with_context(|| format!("{} cannot be restored", dir.display()))?;
     if let Some(n) = anyway.iter().find(|n| *n != MANIFEST && !m.files.iter().any(|f| f.path == **n)) {

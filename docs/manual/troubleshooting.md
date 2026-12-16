@@ -50,17 +50,17 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 9 December 2026: 633 done, 26 with a substitute, 44 partly, 4 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.0 % is done. In the table, items with a substitute are among the done ones.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 15 December 2026: 636 done, 26 with a substitute, 42 partly, 3 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.2 % is done. In the table, items with a substitute are among the done ones.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
 | Area | Done | Partly | Not |
 |---|---|---|---|
-| Project | 23 | 2 | 0 |
-| Media | 41 | 1 | 0 |
+| Project | 24 | 1 | 0 |
+| Media | 42 | 0 | 0 |
 | Formats | 36 | 5 | 2 |
 | Viewer and playback | 28 | 4 | 0 |
-| Editing | 69 | 1 | 0 |
+| Editing | 70 | 0 | 0 |
 | Fast cutting | 9 | 0 | 0 |
 | Clips | 23 | 1 | 0 |
 | Multicam and nesting | 11 | 0 | 0 |
@@ -81,12 +81,12 @@ Something that is not done may be there in part. This manual says what works, an
 | Working together | 8 | 0 | 0 |
 | Interface | 13 | 3 | 0 |
 | Agents | 33 | 1 | 0 |
-| Control surfaces and video hardware | 6 | 3 | 2 |
+| Control surfaces and video hardware | 6 | 4 | 1 |
 | Photographs | 3 | 1 | 0 |
 | 360 and immersive video | 5 | 0 | 0 |
 | Platform | 3 | 1 | 0 |
 
-Not there at all: decoding Nikon N-RAW and RED R3D, grading panels with a protocol of their maker, film scanners, reading a colour probe directly (its readings are typed or come from a file), pictures and music made by a generator.
+Not there at all: decoding Nikon N-RAW and RED R3D, grading panels with a protocol of their maker, driving a film scanner (its scans are steadied and heard: Media, Film scans), reading a colour probe directly (its readings are typed or come from a file), pictures and music made by a generator.
 
 ## Known limits
 
@@ -103,13 +103,13 @@ Those that a film can meet.
 - **Targets**: a trim has no keyframes, windows or curves, and thumbnails are made without it.
 - **Auto grade** raises an exposure by at most 0.12 stop without proof in the picture and never lowers it. It takes out at most a moderate cast.
 - **Colour charts**: very small charts are not found. In HDR, "as shown" brings colours outside of Rec.709 no nearer.
-- **LUTs** of 17 points are a little off for strong grades; 33 and 65 are not. `.cube` files have no place for windows and keys.
+- **LUTs** can be off by more than can be seen, most of all with log footage, strong grades and few points; the save says by how much. Where it can be seen, 65 points are never farther off than fewer. `.cube` files have no place for windows and keys.
 - **External mattes** are of nodes of clips, not of groups and timelines.
 - **Sizing** of input, node, output and reference is numbers and presets, without handles in the viewer.
 - **Depth** is a guess where a recording has none of its own ([Effects](effects.md)).
 - **Plug-ins** are not in packages and archives. In a node of a grade a plug-in is drawn again with every picture. Kernels have no structures, templates, preprocessor, `while` or `switch`.
 - **Particles**: at most 30,000. Those whose nodes follow other parameters, and large flocks, are slow. What takes too long is worked out to a time and stands still there; a warning says when.
-- **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it.
+- **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it. Outlines that an earlier version found stay as they are. Where they are not on this Mac (the cache was emptied, the film comes from another Mac), Make outlines again finds them as this version does, and they may lie otherwise: look at them.
 - **Covering faces, plates and screens** misses some; a check says what it did not judge ([Effects](effects.md)).
 - **Sky Replacement** may miss parts of a white sky, or take glass that shows the sky for sky, where they hardly differ from what is beside them. Check with Show Mask.
 - **Camera shake** (effect): beside small bright lights it may overshoot, in HDR up to one and a half times.

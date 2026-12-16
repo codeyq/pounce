@@ -1,6 +1,6 @@
 //! `Headless::consistency_audit`: the rules of ui-spec that a machine can check, over one built frame in both languages.
 use super::grammar::{HIT_DENSE, VERBS};
-use super::{Flags, Headless, Node, Role, Shortcut, Ui};
+use super::{Flags, Headless, Node, Role, Ui};
 use crate::color::Color;
 use crate::i18n::{Lang, lang, set_thread_lang};
 use crate::render::{Clip, Inst, LayerBuf, Op, TextRun};
@@ -247,32 +247,12 @@ fn icons(ui: &Ui, out: &mut Out) {
         out.add("2.18", i.clone(), "no such icon");
     }
 }
-/// Reserved by macOS.
-const RESERVED: &[&str] = &[
-    "cmd+q",
-    "cmd+h",
-    "alt+cmd+h",
-    "cmd+m",
-    "cmd+tab",
-    "cmd+space",
-    "ctrl+space",
-    "cmd+`",
-    "ctrl+cmd+space",
-    "shift+cmd+3",
-    "shift+cmd+4",
-    "shift+cmd+5",
-    "ctrl+up",
-    "ctrl+down",
-    "ctrl+left",
-    "ctrl+right",
-    "ctrl+cmd+q",
-    "alt+cmd+escape",
-];
 fn commands(ui: &Ui, out: &mut Out) {
     for (s, a, b) in ui.cmds.conflicts() {
         out.add("G-14", s.label(), format!("bound to {a} and {b}"));
     }
-    let reserved: Vec<Shortcut> = RESERVED.iter().filter_map(|s| Shortcut::parse(s)).collect();
+    // (keys that never come to the window, as the application says: the system's, and those that the menu bar does first)
+    let reserved = ui.cmds.never();
     let mut names: BTreeMap<(u8, &str), &str> = BTreeMap::new();
     for c in ui.cmds.iter() {
         if c.en.is_empty() || c.zh.is_empty() {

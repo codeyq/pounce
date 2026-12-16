@@ -42,12 +42,21 @@ pub enum ChapterFault {
 pub const CHAPTER_MIN: Time = Time(Time::SECOND.0 * 10);
 /// The chapters of `a` to `b`, in order: the markers that are chapters; where a timeline has none, those that have a name. Hidden markers are none.
 pub fn chapters(s: &Sequence, a: Time, b: Time) -> Vec<ChapterAt> {
-    let marked = s.markers.iter().any(|m| m.chapter.is_some() && !m.off);
-    let is = |m: &&Marker| !m.off && m.t >= a && m.t < b && if marked { m.chapter.is_some() } else { !m.name.trim().is_empty() };
-    let mut list: Vec<&Marker> = s.markers.iter().filter(is).collect();
+    let is = chapter_of(s, a, b);
+    let mut list: Vec<&Marker> = s.markers.iter().filter(|m| is(m)).collect();
     list.sort_by_key(|m| (m.t, m.id));
     let end = |i: usize| list.get(i + 1).map_or(b, |m| m.t);
     list.iter().enumerate().map(|(i, m)| ChapterAt { marker: m.id, title: m.title().into(), t: m.t, end: end(i), thumb: m.thumb() }).collect()
+}
+/// Whether `chapters` of `a` to `b` has any, without making the list (the window asks in every frame).
+pub fn has_chapters(s: &Sequence, a: Time, b: Time) -> bool {
+    let is = chapter_of(s, a, b);
+    s.markers.iter().any(|m| is(m))
+}
+/// Which markers of `a` to `b` are chapters.
+fn chapter_of(s: &Sequence, a: Time, b: Time) -> impl Fn(&Marker) -> bool {
+    let marked = s.markers.iter().any(|m| m.chapter.is_some() && !m.off);
+    move |m: &Marker| !m.off && m.t >= a && m.t < b && if marked { m.chapter.is_some() } else { !m.name.trim().is_empty() }
 }
 /// What is wrong with chapters that begin at `a`; a fault of all of them names no marker.
 pub fn chapter_faults(list: &[ChapterAt], a: Time, min: Time) -> Vec<(ChapterFault, Option<Id>)> {
@@ -99,7 +108,7 @@ mod tests {
         Sequence { rate: R, markers, ..Default::default() }
     }
     fn m(id: Id, at: i64, name: &str, chapter: Option<(&str, i64)>) -> Marker {
-        Marker { id, t: f(at), name: name.into(), chapter: chapter.map(|(t, n)| Chapter { title: t.into(), thumb: f(n) }), ..Default::default() }
+        Marker { id, t: f(at), name: name.into(), chapter: chapter.map(|(t, n)| Box::new(Chapter { title: t.into(), thumb: f(n) })), ..Default::default() }
     }
     #[test]
     fn markers_that_are_chapters_else_named_ones() {
@@ -117,6 +126,26 @@ mod tests {
         assert_eq!(chapters(&q, Time::ZERO, f(1000)).iter().map(|c| c.marker).collect::<Vec<_>>(), [1]);
         // the picture is never before the timeline
         assert_eq!(m(1, 10, "", Some(("", -99))).thumb(), Time::ZERO);
+    }
+    /// What the window asks in every frame says what the list says, without making it.
+    #[test]
+    fn whether_there_are_chapters_is_what_the_list_says() {
+        let all = vec![m(1, 480, "note to myself", None), m(2, 240, "two", Some(("", 5))), m(3, 0, "", Some((" One ", 24))), m(4, 900, "", None)];
+        let mut films = vec![s(vec![]), s(vec![m(4, 900, "", None)]), s(vec![m(1, 480, " ", None)]), s(all.clone())];
+        let mut off = s(all);
+        off.markers.iter_mut().filter(|m| m.chapter.is_some()).for_each(|m| m.off = true);
+        films.push(off.clone());
+        off.markers.iter_mut().for_each(|m| m.off = true);
+        films.push(off);
+        let mut seen = vec![];
+        for q in &films {
+            for (a, b) in [(0, 1000), (1, 240), (1, 241), (481, 1000), (0, 0)] {
+                let has = has_chapters(q, f(a), f(b));
+                assert_eq!(has, !chapters(q, f(a), f(b)).is_empty(), "{a}..{b} of {:?}", q.markers.iter().map(|m| m.id).collect::<Vec<_>>());
+                seen.push(has);
+            }
+        }
+        assert!(seen.contains(&true) && seen.contains(&false));
     }
     #[test]
     fn faults_are_said_of_the_chapter_that_has_them() {

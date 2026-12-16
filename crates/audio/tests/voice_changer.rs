@@ -64,3 +64,57 @@ fn voices_of_other_kinds() {
     assert!(hi > 0.1 && lo < hi * 0.3, "it beats: {lo} {hi}");
     assert!(late.windows(2).all(|w| w[0] == w[1]), "one latency: {late:?}");
 }
+/// The latency it says is the one there is, whatever kind is chosen: a voice rich in overtones that wavers comes out of each kind where it comes out of
+/// a pitch shift of the same semitones (with the latency that one says), not later nor earlier. (A voice so high that what a kind filters below turns
+/// its phase little.)
+#[test]
+fn every_kind_is_as_late_as_it_says() {
+    let n = SR as usize * 2;
+    let tau = std::f64::consts::TAU;
+    let mut ph = 0.0f64;
+    let x: Vec<f32> = (0..n)
+        .flat_map(|i| {
+            let t = i as f64 / SR as f64;
+            ph += 330.0 * (1.0 + 0.02 * (tau * 3.0 * t).sin()) / SR as f64;
+            let v = (0.3 * (1..=8).map(|k| (tau * k as f64 * ph).sin() / k as f64).sum::<f64>()) as f32;
+            [v, v]
+        })
+        .collect();
+    let mut bad = vec![];
+    for (style, semitones, formant) in [("child", 5.0, 0.0), ("deep", -5.0, 1.0), ("robot", 0.0, 1.0), ("monster", -9.0, 0.0), ("cartoon", 9.0, 0.0)] {
+        let (y, _) = through(&fx(style), &x);
+        let mut e = Effect::new(2, "pitch_shift");
+        let s = schemas::audio_fx("pitch_shift").unwrap();
+        e.params.set_f(s, "semitones", semitones).unwrap();
+        e.params.set_f(s, "formant", formant).unwrap();
+        let (z, _) = through(&e, &x);
+        let (a, b): (Vec<f32>, Vec<f32>) = (y.iter().step_by(2).copied().collect(), z.iter().step_by(2).copied().collect());
+        let c = |l: i64| (30000..80000).map(|i| b[i] as f64 * a[(i as i64 + l) as usize] as f64).sum::<f64>();
+        let lag = (-100i64..=100).max_by(|p, q| c(*p).total_cmp(&c(*q))).unwrap();
+        println!("{style}: {lag} samples after a pitch shift of {semitones} semitones");
+        if lag.abs() > 16 {
+            bad.push(format!("{style}: {lag} samples"));
+        }
+    }
+    assert!(bad.is_empty(), "not as late as it says: {bad:?}");
+}
+/// A kind keyframed (cartoon, then child from 1 s): before the change it is as high as a cartoon, after it as high as a child, at once, and it is never
+/// quiet between (pieces of 5 ms).
+#[test]
+fn a_kind_keyframed_is_heard_at_once() {
+    let n = SR as usize * 2;
+    let x: Vec<f32> = (0..n).flat_map(|i| { let v = 0.4 * (std::f64::consts::TAU * 220.0 * i as f64 / SR as f64).sin() as f32; [v, v] }).collect();
+    let mut e = fx("cartoon");
+    let s = schemas::audio_fx("voice_changer").unwrap();
+    let child = s.defs[0].choices.iter().position(|c| *c == "child").unwrap() as f32;
+    e.params.set_keys(s, "style", vec![Keyframe::new(Time::ZERO, 4.0), Keyframe::new(Time::from_secs(1.0), child)]).unwrap();
+    let (y, _) = through(&e, &x);
+    let l: Vec<f32> = y.iter().step_by(2).copied().collect();
+    let ups = |a: usize, b: usize| (a..b).filter(|i| l[*i - 1] < 0.0 && l[*i] >= 0.0).count() as f64 * SR as f64 / (b - a) as f64;
+    let (before, after) = (ups(12000, 46000), ups(50000, 84000));
+    let (cartoon, kid) = (220.0 * 2f64.powf(9.0 / 12.0), 220.0 * 2f64.powf(5.0 / 12.0));
+    let quiet = l[24000..72000].chunks(240).filter(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt() < 0.05).count();
+    println!("before {before:.1} Hz ({cartoon:.1}), after {after:.1} Hz ({kid:.1}); {quiet} quiet pieces of 5 ms");
+    assert!((before / cartoon - 1.0).abs() < 0.03 && (after / kid - 1.0).abs() < 0.03, "before {before:.1} Hz, after {after:.1} Hz");
+    assert_eq!(quiet, 0, "quiet around the change");
+}

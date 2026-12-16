@@ -881,11 +881,9 @@ fn unshared(a: &Project, b: &Project) -> usize {
             n += grade(g)
         }
     }
-    for (id, s) in &a.sequences {
-        let old = b.sequences.get(id);
-        if old.is_some_and(|o| Arc::ptr_eq(o, s)) {
-            continue;
-        }
+    // (a timeline that is not read holds nothing but its place in the text of its file)
+    for s in a.sequences.others(&b.sequences).filter_map(|id| a.sequences.read_get(id)) {
+        let old = b.sequences.read_get(&s.id);
         n += size_of::<Sequence>();
         for t in s.tracks() {
             let was = old.and_then(|o| o.track(t.id));
@@ -956,9 +954,10 @@ impl Ready {
         if saves::kept(path).is_some() {
             return Ready::unsaved(path);
         }
-        // looked at before it is read: a change in between is found later
-        let disk = Disk::of(path);
-        let p = serialize::load_project(path)?;
+        // what is known of its file is of the text that is read, once: a change since is found later
+        let text = serialize::text_of(path)?;
+        let disk = Disk::of_bytes(path, text.as_bytes());
+        let p = serialize::load_text(path, path, text)?;
         saves::remember(path, &p.uuid);
         if let Some(d) = &disk {
             saves::seen(path, &p.uuid, d.seen(), None)
@@ -1214,6 +1213,7 @@ impl Document {
     ) -> Result<(R, u64)> {
         // (what was undone and is replaced now may be a lot: it is dropped when the step was told)
         let mut gone = vec![];
+        let began = std::time::Instant::now();
         let (r, p, rev) = {
             let mut h = self.hist.lock();
             if opened.is_some_and(|o| o != self.opened()) {
@@ -1299,6 +1299,9 @@ impl Document {
             life::did(|| format!("the step '{label}' of the project"));
             (r, p, rev)
         };
+        // (what an edit takes until it is the state: perf_stats scope=project)
+        static COMMIT: std::sync::OnceLock<Arc<pn_base::perf::Stat>> = std::sync::OnceLock::new();
+        COMMIT.get_or_init(|| pn_base::perf::stat("edit.commit")).add(began.elapsed().as_secs_f32() * 1e3);
         self.notify(&p, rev);
         Ok((r, rev))
     }
@@ -1997,7 +2000,9 @@ impl Document {
     /// The same for whoever must not wait long: an agent that asks something. The look goes on when the time is over (a volume that does not
     /// answer), and what it finds is known then. Looks that took long are not made for every question.
     pub fn refresh_soon(self: &Arc<Self>, how: Looked, most: Duration) {
-        if self.snapshot().media.is_empty() {
+        // (of what was never read nobody can tell what became of it: no thread is asked where there is nothing else)
+        let known = |m: &Arc<MediaItem>| !m.path.is_empty() && { let i = m.imported(); (i.file_size, i.mtime_ns, i.fingerprint) != (0, 0, 0) };
+        if !self.snapshot().media.values().any(known) {
             return;
         }
         let g = *self.last_look.lock();
@@ -2770,7 +2775,7 @@ fn differs(a: &Project, b: &Project) -> bool {
     let clips =
         |x: &Track, y: &Track| x.clips.len() != y.clips.len() || x.clips.iter().zip(&y.clips).any(|(x, y)| !Arc::ptr_eq(x, y) && x != y);
     let tracks = |x: &Sequence, y: &Sequence| x.tracks().zip(y.tracks()).any(|(x, y)| !Arc::ptr_eq(x, y) && clips(x, y));
-    let quick = a.sequences.values().zip(b.sequences.values()).any(|(x, y)| !Arc::ptr_eq(x, y) && tracks(x, y));
+    let quick = a.sequences.differ(&b.sequences).any(|((_, x), y)| !Arc::ptr_eq(x, y) && tracks(x, y));
     quick || a != b
 }
 /// Where there are timelines one of them is the open one, as after opening the file.

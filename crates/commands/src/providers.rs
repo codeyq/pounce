@@ -2,9 +2,9 @@
 //! collab-review-services). Pounce has no model of that kind and talks to no service: a provider does, with the person's own key and at their cost.
 //!
 //! A provider is a folder with `provider.json` and a program. The person puts it on this Mac, reads all of it and allows it, for exactly what it is: its mark is that of
-//! every file in it, and what runs is the copy that was read, looked at again right before. No agent puts one here, allows one or changes what it may spend; an agent may
-//! ask for a run, and the person is asked with what it costs and what leaves this Mac (`rights::Right::Provider`), unless they have said what it may spend in a day without
-//! asking. Its key is in the keychain, or the provider's own business: it is handed over in the one pipe to the program, and is in no project, no file, no log, no answer.
+//! every file in it, and what runs is the copy that was read, looked at again right before. No agent puts one here or allows one; an agent may ask for a run, and the
+//! person is asked in the window, each time, with what it costs and what leaves this Mac (`rights::Right::Provider`); without a window it does not run for an agent. Its key
+//! is in the keychain, or the provider's own business: it is handed over in the one pipe to the program, and is in no project, no file, no log, no answer.
 //!
 //! The program gets the path of a file (`job.json`) and answers in lines of JSON. docs/DEVELOPING.md says how one is written.
 use crate::review_service::{Service, Trouble, asked};
@@ -83,6 +83,11 @@ impl Manifest {
                 ensure!([p.each, p.second].iter().all(|x| (0.0..=1e6).contains(x)), "{MANIFEST}: a price is 0 or more");
             }
         }
+        // (what it has cost today is one amount, of one currency)
+        let mut of = self.kinds.values().filter_map(|k| k.price.as_ref()).map(|p| p.currency.as_str());
+        if let Some(one) = of.next() {
+            ensure!(of.all(|c| c == one), "{MANIFEST}: every price is in one currency");
+        }
         ensure!(self.timeout.is_none_or(|t| (1.0..=7200.0).contains(&t)), "{MANIFEST}: timeout is 1 to 7200 seconds");
         Ok(())
     }
@@ -137,10 +142,12 @@ fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     out.sort();
     Ok(out)
 }
-/// A file as a person reads it: whatever an interpreter may read as a text is one, also where some of its bytes are no letters (each is written out). None: a program of the
-/// processor, a picture.
+/// A file as a person reads it: whatever an interpreter may read as a text is one, also where some of its bytes are no letters (each is written out). A shell runs the lines
+/// of any file that it is given, with a byte 0 in it or after the beginning of a picture: so every file is shown. None: a program of the processor (Mach-O), which it runs
+/// as it is.
 fn words_of(b: &[u8]) -> Option<String> {
-    if b.contains(&0) && !b.starts_with(b"#!") {
+    const LOADED: [[u8; 4]; 4] = [[0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf], [0xce, 0xfa, 0xed, 0xfe]];
+    if LOADED.iter().any(|m| b.starts_with(m)) {
         return None;
     }
     let mut out = String::with_capacity(b.len());
@@ -230,8 +237,6 @@ struct Added {
     at: u64,
     /// What the person has allowed: this mark. Empty: nothing.
     allowed: String,
-    /// What it may spend in a day without the person being asked each time.
-    per_day: f64,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -242,7 +247,7 @@ pub struct Spent {
     pub cost: Option<f64>,
     pub currency: String,
     pub by: String,
-    /// The run that it was for: it is noted before it begins, so that what may be spent in a day is spent once.
+    /// The run that it was for: it is noted before it begins, and what came of it is noted with it.
     #[serde(skip_serializing_if = "String::is_empty")]
     run: String,
 }
@@ -275,13 +280,13 @@ fn state() -> Result<State> {
 fn change<R>(f: impl FnOnce(&mut State) -> Result<R>) -> Result<R> {
     let _one = STATE.lock();
     std::fs::create_dir_all(support_dir())?;
-    // (the window and commands of a terminal at once: what may be spent in a day is spent once by all of them)
+    // (the window and commands of a terminal at once: what each of them notes is kept)
     let all = std::fs::File::create(support_dir().join(".Providers.lock"))?;
     all.lock()?;
     let mut s = state()?;
     let r = f(&mut s)?;
     (s.format, s.version) = (FORMAT.into(), 1);
-    // (what was spent today is all there: the amount of a day is for the whole of it)
+    // (what was spent today is all there: it is shown whole)
     let (n, today) = (s.spent.len().saturating_sub(500), day(versions::unix_now()));
     let mut i = 0;
     s.spent.retain(|x| {
@@ -299,7 +304,6 @@ pub struct Known {
     pub id: String,
     pub provider: Result<Provider, String>,
     pub allowed: bool,
-    pub per_day: f64,
 }
 fn known(a: &Added) -> Known {
     let provider = read(&place(&a.id, &a.hash)).and_then(|p| {
@@ -307,7 +311,7 @@ fn known(a: &Added) -> Known {
         Ok(p)
     });
     let allowed = provider.as_ref().is_ok_and(|p| !a.allowed.is_empty() && p.hash == a.allowed);
-    Known { id: a.id.clone(), provider: provider.map_err(|e| format!("{e:#}")), allowed, per_day: if allowed { a.per_day } else { 0.0 } }
+    Known { id: a.id.clone(), provider: provider.map_err(|e| format!("{e:#}")), allowed }
 }
 /// Nothing of them runs, whoever asks and whatever was allowed, as long as this version holds them back.
 fn in_this_version() -> Result<()> {
@@ -357,15 +361,14 @@ pub(crate) fn add(from: &Path) -> Result<Provider> {
     })?;
     read(&to)
 }
-/// The person has read exactly this and allows it. `per_day`: what it may spend in a day without their being asked.
-pub(crate) fn allow(id: &str, hash: &str, per_day: f64) -> Result<()> {
+/// The person has read exactly this and allows it. Each run of it is paid with their word (`rights::Right::Provider`).
+pub(crate) fn allow(id: &str, hash: &str) -> Result<()> {
     let k = find(id)?;
     let p = k.provider.map_err(|e| anyhow!("{id}: {e}"))?;
     ensure!(p.hash == hash, "provider {id} is another one than the one that was read: read it again. Nothing was done");
-    ensure!((0.0..=1e6).contains(&per_day), "per_day: 0 or more");
     change(|s| {
         let a = s.providers.iter_mut().find(|a| a.id == id).context("the provider is gone")?;
-        (a.allowed, a.per_day) = (p.hash.clone(), per_day);
+        a.allowed = p.hash.clone();
         Ok(())
     })
 }
@@ -424,33 +427,18 @@ pub fn cost_text(c: &Option<(f64, String)>) -> String {
 fn day(at: u64) -> String {
     sys::local_time(at as i64).chars().take(10).collect()
 }
-/// What was spent today, and what of the day's allowance is left; what costs nobody knows how much is never without asking.
-pub fn today(id: &str) -> Result<(f64, f64)> {
+/// What was spent today, of what is known.
+pub fn today(id: &str) -> Result<f64> {
     let (s, now) = (state()?, day(versions::unix_now()));
-    let spent: f64 = s.spent.iter().filter(|x| x.id == id && day(x.at) == now).filter_map(|x| x.cost).sum();
-    let k = s.providers.iter().find(|a| a.id == id).map(known);
-    Ok((spent, (k.map_or(0.0, |k| k.per_day) - spent).max(0.0)))
-}
-/// The person has said that it may, without being asked.
-pub fn unasked(p: &Provider, cost: &Option<(f64, String)>) -> bool {
-    match cost {
-        Some((x, _)) => today(&p.manifest.id).is_ok_and(|(_, left)| left > 0.0 && *x <= left + 1e-9),
-        None => false,
-    }
+    Ok(s.spent.iter().filter(|x| x.id == id && day(x.at) == now).filter_map(|x| x.cost).sum())
 }
 pub fn spent() -> Result<Vec<Spent>> {
     Ok(state()?.spent)
 }
-/// Before a run: what it costs counts from now on. `within`: nobody was asked about it, so it has to be within what the person lets it spend today.
-fn reserve(p: &Provider, kind: &str, cost: &Option<(f64, String)>, by: &str, within: bool) -> Result<String> {
+/// Before a run: what it costs counts from now on.
+fn reserve(p: &Provider, kind: &str, cost: &Option<(f64, String)>, by: &str) -> Result<String> {
     let run = sys::unguessable::<8>().map(|b| format!("{b:02x}")).concat();
     change(|s| {
-        if within {
-            let now = day(versions::unix_now());
-            let spent: f64 = s.spent.iter().filter(|x| x.id == p.manifest.id && day(x.at) == now).filter_map(|x| x.cost).sum();
-            let may = s.providers.iter().find(|a| a.id == p.manifest.id).map(known).map_or(0.0, |k| k.per_day);
-            ensure!(cost.as_ref().is_some_and(|c| spent + c.0 <= may + 1e-9 && may > 0.0), "what provider {} may spend today without the person being asked is used up: call again, and they are asked. Nothing was made", p.manifest.id)
-        }
         s.spent.push(Spent { at: versions::unix_now(), id: p.manifest.id.clone(), kind: kind.into(), cost: cost.as_ref().map(|c| c.0), currency: cost.as_ref().map(|c| c.1.clone()).unwrap_or_default(), by: by.into(), run: run.clone() });
         Ok(run)
     })
@@ -529,9 +517,31 @@ impl Work {
     }
     /// A file that it is given.
     pub fn give(&self, name: &str, b: &[u8]) -> Result<PathBuf> {
-        let f = self.0.join("in").join(name);
-        std::fs::write(&f, b)?;
-        Ok(f)
+        self.write(&self.0.join("in").join(name), b)
+    }
+    fn write(&self, f: &Path, b: &[u8]) -> Result<PathBuf> {
+        std::fs::write(f, b)?;
+        Ok(f.into())
+    }
+    /// Its program as it was allowed, in the folder of this run, whose name nobody knows; its other files beside it, as they lie in its folder. A shell reads its script
+    /// as it goes: what somebody writes into the copy in the library meanwhile is not run. Every file is read once, and what is written here is what was read, held to the
+    /// mark that the person allowed. A run that is asked again (busy, signed in again) has a copy of its own.
+    fn program(&self, p: &Provider) -> Result<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let to = self.0.join(format!("program-{}", sys::unguessable::<8>().map(|b| format!("{b:02x}")).concat()));
+        let (mut left, mut marks) = (BYTES, vec![]);
+        for (name, f) in files(&p.dir)? {
+            let b = pn_base::bounded::read_through_no_link(&f, left).with_context(|| format!("'{name}' cannot be read"))?;
+            left = left.saturating_sub(b.len() as u64);
+            marks.push(json!([name, plain::mark(&b)]));
+            let t = to.join(&name);
+            std::fs::create_dir_all(t.parent().context("no folder")?)?;
+            let runs = name == p.manifest.program || std::fs::metadata(&f).is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
+            self.write(&t, &b)?;
+            std::fs::set_permissions(&t, std::fs::Permissions::from_mode(if runs { 0o500 } else { 0o400 }))?;
+        }
+        ensure!(plain::mark(json!(marks).to_string().as_bytes()) == p.hash, "it was changed since it was allowed: it was not run");
+        Ok(to.join(&p.manifest.program))
     }
     fn out(&self) -> PathBuf {
         self.0.join("out")
@@ -614,7 +624,8 @@ fn once(p: &Provider, work: &Work, job: &Value, c: &Ctx) -> Result<Value, Troubl
     let file = work.0.join("job.json");
     std::fs::write(&file, job.to_string()).map_err(|e| no(e.to_string()))?;
     let key = key(&p.manifest.id, &now.hash);
-    let mut cmd = Command::new(now.dir.join(&now.manifest.program));
+    let program = work.program(&now).map_err(|e| no(format!("{e:#}")))?;
+    let mut cmd = Command::new(program);
     hooks::bare(&mut cmd);
     // (an interpreter that keeps compiled text beside its program would make another program of it)
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
@@ -688,13 +699,14 @@ fn once(p: &Provider, work: &Work, job: &Value, c: &Ctx) -> Result<Value, Troubl
             return Err(no(if late { format!("it did not end within {} s and was asked to; what it may have cost is not known here", time.as_secs_f64()) } else { "cancelled: it was asked to end; what it may have cost is not known here".into() }));
         }
     };
-    // (something that it has left behind may go on writing)
+    // (something that it has left behind may go on writing; then it is asked to end with it, whatever it was given: its group, of which it was the first)
     let t1 = Instant::now();
     while t1.elapsed() < Duration::from_secs(2)
         && let Ok(l) = rx.recv_timeout(Duration::from_millis(200))
     {
         heard(l)
     }
+    let _ = Command::new("/bin/kill").args(["-TERM", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     let Some(mut v) = answer else {
         let e = said(&erx.recv_timeout(Duration::from_millis(200)).unwrap_or_default(), key.as_deref());
         let how = match status.code() {
@@ -722,6 +734,10 @@ fn once(p: &Provider, work: &Work, job: &Value, c: &Ctx) -> Result<Value, Troubl
         return Err(no(format!("it ended with {}", status.code().unwrap_or(-1))));
     }
     Ok(v)
+}
+/// What a program says that it cost: an amount, however large (what it is is said, never dropped).
+pub fn said_cost(v: &Value) -> Option<f64> {
+    v["cost"].as_f64().filter(|x| x.is_finite() && *x >= 0.0)
 }
 /// A provider as a service that is asked again when it is busy or away, and that signs in again once.
 pub struct Program<'a> {
@@ -772,10 +788,9 @@ impl Service for Program<'_> {
         work().is_ok_and(|w| self.run(&w, json!({"op": "renew"})).is_ok_and(|v| v["ok"] == true))
     }
 }
-/// Has it make something: what it answered, and the folder with it. What it cost is noted, whatever came of it. `within`: nobody was asked, and it has to be within what
-/// the person lets it spend today.
-pub fn generate(p: &Provider, kind: &str, job: Value, work: &Work, known: &Option<(f64, String)>, within: bool, c: &Ctx) -> Result<Value> {
-    let run = reserve(p, kind, known, c.actor, within)?;
+/// Has it make something: what it answered, and the folder with it. What it cost is noted, whatever came of it.
+pub fn generate(p: &Provider, kind: &str, job: Value, work: &Work, known: &Option<(f64, String)>, c: &Ctx) -> Result<Value> {
+    let run = reserve(p, kind, known, c.actor)?;
     let s = Program { p: p.clone(), c, about: json!({"op": "generate", "kind": kind, "cost": known.as_ref().map(|(x, cur)| json!({"amount": x, "currency": cur}))}) };
     let began = std::cell::Cell::new(false);
     let r = asked(&s, "make it", &|d| s.wait(d), &|| {
@@ -784,6 +799,6 @@ pub fn generate(p: &Provider, kind: &str, job: Value, work: &Work, known: &Optio
         began.set(!matches!(r, Err(Trouble::Busy(_) | Trouble::Away(_) | Trouble::Expired)));
         r
     });
-    settle(&run, began.get(), r.as_ref().ok().and_then(|v| v["cost"].as_f64()).filter(|x| (0.0..=1e6).contains(x)));
+    settle(&run, began.get(), r.as_ref().ok().and_then(said_cost));
     r.map_err(|e| anyhow!("{}", format!("{e:#}").replacen("review service", "provider", 1)))
 }

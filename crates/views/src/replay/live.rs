@@ -82,7 +82,7 @@ pub(crate) fn frame(l: &mut Live, s: &Session, ui: &mut Ui) {
 }
 fn stop(l: &mut Live, ui: &mut Ui) {
     if l.records {
-        ui.set_recording(false)
+        ui.set_recording(false);
     }
     *l = Live::default();
 }

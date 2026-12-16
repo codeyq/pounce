@@ -31,6 +31,8 @@ The source is what is selected in the Pool. `I` and `O` mark its part; on the ti
 | Fit to fill | `⇧\` | Changes the speed so that the source fills in to out |
 | Ripple overwrite | `⌥.` | Replaces the clip; what follows moves by the difference |
 
+macOS uses `F11` for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.
+
 Only the picture, or only the sound, of a source: Insert, Overwrite, Append and Place on top with `⌃` (picture) or `⌃⌥` (sound) added to their keys. They also stand in the menu of a recording in the Pool, under Place.
 
 When four marks do not agree, Pounce asks beside the pointer: fit with a speed, or which of the four marks is left out.
@@ -102,6 +104,7 @@ Gapless storyline (menu of the timeline, or View, Toggles) makes the first video
 - Clips on other tracks are connected to the picture below them, with a line, and go where it goes. Markers, subtitles and levels go along too.
 - What would cover another clip goes to the next free track.
 - Connect to storyline (menu Clip) connects the chosen clips to the picture below them anew.
+- A compound clip in the storyline whose inside gets shorter ends with what it shows, at any speed and at any depth; what follows moves up. The same when the work of two people is merged.
 
 A timeline whose first track has gaps is changed after they are closed (Close all gaps); the message names them. Lifting a clip out of the storyline is refused, because it would leave a gap.
 
@@ -132,11 +135,12 @@ A take is another source for the same place: select media in the Pool and a clip
 ## Speed
 
 - `⌘R` opens the speed of the clip: per cent, or the frames of the source that are shown in a second.
+- A speed at which the pictures of a clip are held unevenly (one frame and two by turns, as a time-lapse at 69 %) is seen as a stutter. The command `speed` says so in its answer, with the even speeds beside it; Frame blend or Optical flow makes frames between them.
 - Reverse, Freeze frame (`⌥F`), Fill the gap.
 - **Freeze and introduce** (menu Clip): the picture at the playhead stands still for two and a half seconds and comes slowly closer. Whoever is in it keeps their colour, all else turns grey, and a name with a line under it comes where there is room. The words are chosen then: type who it is. Music goes on; a shutter is heard, on a track of its own.
 - **Ramps**: Slow start, Slow end, Speed up, Flash in, Flash out, Bullet time, Hero, Montage. The speed lane on the clip has boundaries that can be dragged; `⌥`-press on it makes a new one. The speed of each stretch can be typed in the Inspector under Speed.
 - **Speed to the beat** (menu Clip): the chosen pictures go slow on a beat of the music and fast towards the next one. They keep their place and length, and begin and end with the same pictures. The beat is that of the longest clip of sound alone on the timeline.
-- **Zoom to the beat** and **Shake to the beat** (menu Clip): on the beats of the music the chosen pictures come closer for a moment, or shake, and go back; between the beats they are as they were. Where the beats come fast, every second or fourth one is taken. Clips that already move (zoom or position with keyframes) are left as they are; Shake makes the picture a little larger all the time, so that no edge shows.
+- **Zoom to the beat** and **Shake to the beat** (menu Clip): on the beats of the music the chosen pictures come closer for a moment, or shake, and go back; between the beats they are as they were. Where the beats come fast, every second or fourth one is taken. Clips that already move (zoom or position with keyframes) are left as they are, and so are, for Shake, clips that orient along the path. Shake makes the picture a little larger all the time, about the middle of what is seen, so that no edge comes into the frame that was not there before.
 - **Dolly zoom** (menu Clip): record while the camera goes towards somebody or away from them. Pounce finds them and gives the clip keyframes for zoom and position, so that they stay as large as they are and what is behind them seems to come or go.
 - **Zoom in on screen recording** (menu Clip): in a recording of a screen the picture comes closer to where somebody types, points or opens something, goes on to the next place, and away when nothing happens or the page changes. It goes by what changes in the picture, so any screen recording will do. What it makes are keyframes of zoom and position.
 - **Text behind subject** (menu Clip): large words lie behind whoever or whatever is in the picture at the playhead. Pounce puts the words on one track and a copy of the clip on the track above, of which only the subject is seen. Type your own words; move and style them like any title.
@@ -253,7 +257,7 @@ pounce call subtitle '{"op":"translate","track":"S1","language":"zh","provider":
 - Interpolation: Linear, Hold, Ease in, Ease out, Ease both, Bézier, Free curve, Motion path, Back, Bounce, Elastic, Spring. Loop keyframes, Ping-pong and Repeat onwards repeat them.
 - Once a parameter has keyframes, changing it at another time sets a new one. `R` on the parameter takes all away.
 - **Auto keyframe** (menu View, Toggles): what is changed at the playhead sets a keyframe, also the first one. While it plays, a control that is held and moved records its movement, with as few keyframes as it needs.
-- **Keyframes as a table**: a row for each moment, a column for each parameter; a cell that is typed sets its keyframe. Reverse keyframes plays what lies between the selected ones backwards.
+- **Keyframes as a table**: a row for each moment, a column for each parameter; a cell that is typed sets its keyframe, a double-click puts the default there. A cell takes what every number takes (sums, `+=5`, the unit); a value out of range stays in the cell with the range that is. Reverse keyframes plays what lies between the selected ones backwards.
 - **Keyframes go with** (Inspector of a clip) says what its keyframes do when it is trimmed or gets another speed: they stay on what they were set on (Stay on content), as far from its edges (Edges), or on the same part of it (Stretch). Those that come to lie outside are kept.
 - Pan and zoom (Push in, Pull out, Pan left and so on) makes a move of two ends; Pan and zoom rectangles shows them in the picture.
 
@@ -301,7 +305,7 @@ Known: levels are those of the clips with their volume, fades and faders, before
 
 ## Markers, flags, history
 
-`M` sets a marker, `⇧M` and `⌥M` go to the next and the previous. A marker has a name, a note, a colour and a length; as a chapter it goes into the movie. **Add chapter bar** (menu Timeline) lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters; after chapters were changed, use it again. Clip markers stay on the content of a clip. Flags (16 colours) and labels tell clips and media apart. Markers go with a ripple unless Ripple markers (menu Timeline) is off.
+`M` sets a marker, `⇧M` and `⌥M` go to the next and the previous. A marker has a name, a note, a colour and a length; a double press opens its note, `↩` its name. As a chapter it goes into the movie. **Add chapter bar** (menu Timeline) lays a bar along the lower edge of the picture that says how far the film is, with the names of its chapters; after chapters were changed, use it again. Clip markers stay on the content of a clip. Flags (16 colours) and labels tell clips and media apart. Markers go with a ripple unless Ripple markers (menu Timeline) is off.
 
 **Annotations.** Draw arrow, line, ellipse, rectangle or freehand (menu Mark, Annotate) draws on the picture of a marker, with colour and width. Annotations (menu View, Overlays) hides them. They are never part of the film; Burn in annotations in a job draws them into that file.
 
@@ -322,7 +326,7 @@ What costs more than the Mac can draw while it plays is drawn ahead, or made int
 
 ### The cache
 
-The list behind the cache, at the lower right of the window, has the render cache: Off, Smart (what cannot be drawn as fast as it plays, and marked ranges) or Marked ranges. It draws while nobody plays or records; a line over the ruler shows which frames are there. Pictures whose clips, effects or settings have changed are not shown.
+The list behind the cache, at the lower right of the window, has the render cache: Off, Smart (what cannot be drawn as fast as it plays, and marked ranges) or Marked ranges. It draws while nobody plays or records; a line over the ruler shows which frames are there. Pictures whose clips, effects or settings have changed are not shown. A run of numbered pictures (a time-lapse, plates) is kept picture by picture: one that is painted over is drawn again.
 
 - **Cache range** and **Do not cache range** (menu Playback) mark in to out, or where the selected clips, effects, nodes or tracks are.
 - **Cache alone** (menu Playback) keeps the picture of the selected clip, effect, node of a clip's grade or video track by itself. What comes after it can be changed and plays on the kept picture: the effects and nodes behind it, the clips beside it, the tracks above. Under Parts the list says how many of its pictures are there; the cross, or Do not cache alone, lets it go. It works in Smart and Marked ranges. Nodes of groups and of the timeline, nodes of a clip with effects behind them (cache the effect or the clip), adjustment clips, and effects that look at what lies behind them or at other times cannot be kept alone: cache their range.
@@ -340,6 +344,7 @@ Render in place (menu Clip) puts a ProRes movie of a clip in its place, in the f
 
 - In the movie are the effects, the grade, stabilisation, transform and speed. Opacity, blend mode, fades and transitions stay on the clip.
 - Settings, Timeline have the codec (ProRes 422 LT, 422, 422 HQ, 4444, 4444 XQ) and the handles: frames before and behind the clip, as far as there is material and never less than its transitions need. Only 4444 and 4444 XQ keep transparency; a clip that does not fill the frame is refused in the others.
+- It begins at once. Whether the clip fills the frame in every picture is looked at while it renders; where it does not, the movie is stopped and the reason is said.
 - The movie takes the place of the clip when it looks as the clip does now; otherwise the clip stays and the reason is said.
 - Revert to original brings the clip back as it was, at the place and length that the movie has now. The movie stays on the disk.
 

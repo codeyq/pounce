@@ -210,9 +210,10 @@ const RANGES: &[(&str, &str, f64, f64)] = &[
     ("capture", "after", 0.0, 60.0),
     ("capture", "speed", 5.0, 100.0),
     ("model", "seed", 0.0, 9e15),
-    ("model", "per_day", 0.0, 1e6),
     ("collab", "bytes", 0.0, 9e15),
     ("capture", "steps", -100.0, 100.0),
+    ("capture", "track", 0.0, 1.0),
+    ("capture", "advance", 0.0, 100.0),
     ("capture", "handles", 0.0, 250.0),
     ("capture", "preroll", 0.0, 30.0),
     ("media_text", "limit", 1.0, 100_000.0),
@@ -410,12 +411,16 @@ const LENGTHS: &[(&str, &str, u64, u64)] = &[
     ("compound", "offsets", 1, 1000),
     ("media_analyze", "cuts", 1, 5000),
 ];
+fn of<'a, T>(l: &'a [(&'a str, &'a str, T, T)], tool: &str, arg: &str) -> Option<&'a (&'a str, &'a str, T, T)> {
+    let on = |t: &str| l.iter().find(|x| x.0 == t && x.1 == arg);
+    on(tool).or_else(|| on("*"))
+}
+/// The range of a number that a tool takes: a field of the window has the same.
+pub fn range(tool: &str, arg: &str) -> Option<(f64, f64)> {
+    of(RANGES, tool, arg).map(|x| (x.2, x.3))
+}
 /// Writes the ranges into the schema of a tool.
 pub fn bound(tool: &str, schema: &mut Value) {
-    fn of<'a, T>(l: &'a [(&'a str, &'a str, T, T)], tool: &str, arg: &str) -> Option<&'a (&'a str, &'a str, T, T)> {
-        let on = |t: &str| l.iter().find(|x| x.0 == t && x.1 == arg);
-        on(tool).or_else(|| on("*"))
-    }
     for (k, p) in schema["properties"].as_object_mut().into_iter().flatten() {
         let list = p["type"] == "array";
         let n = if list { &mut p["items"] } else { &mut *p };

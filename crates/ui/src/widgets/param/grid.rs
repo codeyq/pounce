@@ -156,6 +156,8 @@ pub struct SectionOut {
     pub more: bool,
     /// Its tool was pressed.
     pub tool: bool,
+    /// It is the head of an object (`Section::object`), and a double-click opens that.
+    pub opened: bool,
     pub resp: Response,
 }
 /// Section header of an inspector (C-25). A section is an object: click selects it as the subject, `D` and `R` act on it, dragging
@@ -172,6 +174,7 @@ pub struct Section<'a> {
     icon: &'a str,
     note: &'a str,
     tool: Option<(&'a str, Caption<'a>, bool)>,
+    object: bool,
 }
 impl<'a> Section<'a> {
     pub fn new(cap: impl Into<Caption<'a>>) -> Self {
@@ -187,7 +190,14 @@ impl<'a> Section<'a> {
             icon: "",
             note: "",
             tool: None,
+            object: false,
         }
+    }
+    /// It is the head of an object (an effect, a node): a double-click opens that object (`SectionOut::opened`) in an open section, as wherever it stands
+    /// (G-18, G-40); the arrow alone folds it. Else a double-click folds and unfolds it.
+    pub fn object(mut self, on: bool) -> Self {
+        self.object = on;
+        self
     }
     /// Key under which the open state is kept; default is the place of the section (which differs between pages).
     pub fn persist(mut self, key: &'a str) -> Self {
@@ -264,12 +274,12 @@ impl<'a> Section<'a> {
             ui.subject_at(r);
             ui.draw.slit(vec2(r.x + 4.2, r.cy()), 2.5, 12.0, t.accent, None);
         }
-        let mut out = SectionOut { open, toggled: false, reset: false, more: false, tool: false, resp: o };
+        let mut out = SectionOut { open, toggled: false, reset: false, more: false, tool: false, opened: self.object && o.double_clicked, resp: o };
         if (o.pressed || o.right_clicked) && !self.addr.is_empty() {
             ui.choose_subject(self.addr);
         }
         ui.push_scope_id(id, self.cap.key);
-        // Disclosure: opening is also the double-click of the section.
+        // Disclosure: opening is also the double-click of the section; that of an object opens it and what is in it.
         let indent = 12.0 * self.depth as f32;
         let dr = rect(r.x + 8.0 + indent, r.y, 10.0, r.h);
         let did = ui.id_of("open");
@@ -277,7 +287,7 @@ impl<'a> Section<'a> {
         ui.group_begin(id);
         let d = ui.interact(dh, did, Sense::PART);
         ui.draw.icon(dr, if open { "chevron_down" } else { "chevron_right" }, 10.0, if d.hovered { t.text_1 } else { t.text_3 });
-        if d.clicked || o.double_clicked {
+        if d.clicked || o.double_clicked && !(out.opened && open) {
             open = !open;
             ui.persist.set_bool(&pkey, open);
             ui.relayout();

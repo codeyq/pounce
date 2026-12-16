@@ -22,7 +22,15 @@ pub struct Film<'a> {
     pub per: [f32; 2],
     /// How strong the noise of luma and chroma is (1 x 1: standard deviations of code values).
     pub level: &'a Tex,
+    /// The same as frames that follow each other have it, of single pixels and of means of `COARSE` x `COARSE` (1 x 1 each): what the network's change is held to
+    /// (`fn_without`).
+    pub fine: &'a Tex,
+    pub coarse: &'a Tex,
+    /// `fine`, and up to a twentieth more where the picture has grain of its own (`nr_told`): there what comes out is held to the frames pixel by pixel too.
+    pub told: &'a Tex,
 }
+/// Pixels of the means that tell noise which is even from pixel to pixel (1 / `COARSE` of it is left in them) from what is blotchy, as a codec leaves it.
+pub const COARSE: u32 = 4;
 fn pso(name: &str, c: &[(u32, Const)]) -> Result<ComputePso> {
     gpu().compute_pipeline(&gpu().compile("vision.film_noise", include_str!("film_noise.metal"))?, name, c)
 }
@@ -66,7 +74,8 @@ struct Out {
     size: [i32; 2],
     border: [i32; 2],
     amount: f32,
-    pad: f32,
+    /// Frames around it that were fused.
+    frames: f32,
 }
 /// What the network sees of `w` x `h` places of four pixels from `at` (pixels) on: channels in layers of four.
 pub fn seen(cmd: &mut Cmd, f: &Film, [fused, low]: &[Tex; 2], own: &Tex, at: [i32; 2], (w, h): (usize, usize), o: &Buf) -> Result<()> {
@@ -105,8 +114,12 @@ pub fn clean(cmd: &mut Cmd, q: &Queue, net: &Net, f: &Film, made: &[Tex; 2], own
                 e.tex(1, f.frame);
                 e.tex(2, own);
                 e.tex(3, f.level);
+                e.tex(4, &made[0]);
+                e.tex(5, f.fine);
+                e.tex(6, f.coarse);
+                e.tex(7, f.told);
                 e.buf(0, &b);
-                e.data(1, &[Out { at, size: [tw as i32, th as i32], border: [EDGE as i32; 2], amount, pad: 0.0 }]);
+                e.data(1, &[Out { at, size: [tw as i32, th as i32], border: [EDGE as i32; 2], amount, frames: f.near.len().min(NEAR) as f32 }]);
                 e.dispatch(x.1, y.1);
             })
         }

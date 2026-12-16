@@ -36,6 +36,20 @@ pub enum MenuRole {
     BringAllToFront,
     Help,
 }
+impl MenuRole {
+    /// The key that the menu bar gives it, as the keymap writes it: the menu bar does what it says before the window hears it.
+    pub fn key(self) -> Option<&'static str> {
+        Some(match self {
+            MenuRole::Hide => "cmd+h",
+            MenuRole::HideOthers => "alt+cmd+h",
+            MenuRole::Quit => "cmd+q",
+            MenuRole::Close => "cmd+w",
+            MenuRole::Minimize => "cmd+m",
+            MenuRole::FullScreen => "ctrl+cmd+f",
+            MenuRole::About | MenuRole::Services | MenuRole::ShowAll | MenuRole::Zoom | MenuRole::BringAllToFront | MenuRole::Help => return None,
+        })
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct MenuItem {
     pub id: String,
@@ -204,7 +218,7 @@ fn resolve(ui: &Ui, i: &MenuItem) -> MenuItem {
         }
         // a name that says what it would do now needs no mark
         o.checked = o.checked.or(st.on.filter(|_| st.label.is_none()));
-        o.shortcut = o.shortcut.or(ui.cmds.shortcut(&i.id));
+        o.shortcut = o.shortcut.or(ui.cmds.shortcut(&i.id)).filter(|s| ui.cmds.free(*s));
         o.reason = o.reason.or(st.reason);
         o.curve = o.curve.or(st.curve);
     }

@@ -47,7 +47,11 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         "index" => {
             let r = sounds::index(&a.strings("paths"), &|x| (c.progress)(x, "looking at sounds"), &|| (c.cancelled)())?;
-            Ok(json!({"found": r.found, "added": r.added, "updated": r.updated, "gone": r.gone, "failed": r.failed.iter().take(50).map(|f| json!({"path": f.0, "reason": f.1})).collect::<Vec<_>>(), "failures": r.failed.len()}).into())
+            let mut o = json!({"found": r.found, "added": r.added, "updated": r.updated, "gone": r.gone, "failed": r.failed.iter().take(50).map(|f| json!({"path": f.0, "reason": f.1})).collect::<Vec<_>>(), "failures": r.failed.len()});
+            if !r.away.is_empty() {
+                o["warnings"] = json!(r.away.iter().map(|f| format!("{f} is not there now: its sounds stay in the list")).collect::<Vec<_>>())
+            }
+            Ok(o.into())
         }
         "search" => {
             let q = Query { text: a.str("text").unwrap_or("").into(), longer: a.f64("longer"), shorter: a.f64("shorter"), channels: a.u32("channels"), favourite: a.bool("favourite").unwrap_or(false), folder: a.str("folder").unwrap_or("").into() };

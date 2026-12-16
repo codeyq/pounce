@@ -403,6 +403,11 @@ fn find_of<'a>(tree: &'a Tree, to: &To, panel: Option<PanelId>, there: &dyn Fn(&
         To::Panel(_) | To::Time(_) | To::OnTrack(..) | To::Span(..) | To::Source(_) | To::Spot(_) => None,
     }
 }
+/// The number that stands beside the slider or the fader of the same value, in its row or its strip, seen or not yet.
+pub fn number_beside<'a>(tree: &'a Tree, control: &Node) -> Option<&'a Node> {
+    let row = control.path.rsplit_once('/').filter(|_| matches!(control.role, Role::Slider | Role::Fader) && !control.addr.is_empty())?.0;
+    tree.nodes.iter().find(|n| n.role == Role::Number && n.addr == control.addr && built(n) && n.path.rsplit_once('/').is_some_and(|x| x.0 == row))
+}
 /// The numbers of a value that has `all` of them, each where it stands, seen or not. A row of several has one address; parts of a wheel, strips and rows of one side have each their own.
 pub(super) fn numbers<'a>(tree: &'a Tree, addr: &str, all: usize, panel: Option<PanelId>) -> Vec<Option<&'a Node>> {
     let own = |n: &&Node| built(n) && !n.path.contains("/timeline/");

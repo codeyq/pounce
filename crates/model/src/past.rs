@@ -281,6 +281,10 @@ struct Near {
     snaps: Vec<u32>,
     story: u32,
     scores: u32,
+    /// Its timelines that are not read, as they are (`timelines`): an object + 1, 0 = none.
+    unread: u32,
+    /// Those timelines: what they were when it was put away, not what is read of them now.
+    later: crate::timelines::Timelines,
 }
 #[derive(Clone)]
 struct NearMedia {
@@ -505,6 +509,17 @@ impl Store {
         n.v.insert(b.no, b);
         Ok(id)
     }
+    /// The number of an object that is kept as it is, in memory: what is not to be written (`about`: how large it is, about).
+    fn keep_as_it_is<T: Send + Sync + 'static>(&mut self, n: &mut Needs, shared: &Arc<Shared>, x: T) -> Result<u32> {
+        let about = 256;
+        let b = self.block(What::Whole(Arc::new(x), about), shared);
+        shared.memory.fetch_add(about, Relaxed);
+        shared.whole.fetch_add(1, Relaxed);
+        let id = u32::try_from(self.objects.len())?;
+        self.objects.push(At { block: b.no, at: 0, len: 0 });
+        n.v.insert(b.no, b);
+        Ok(id)
+    }
     fn get<T: DeserializeOwned + Clone + Send + Sync + 'static>(&mut self, id: u32) -> Result<T> {
         let a = self.objects.get(id as usize).context("no such object")?;
         if let Some(b) = self.blocks[a.block as usize].upgrade()
@@ -659,10 +674,25 @@ impl Store {
             comps.insert(*id, at);
         }
         let mut seqs = BTreeMap::new();
-        for (id, s) in &p.sequences {
+        // (each timeline is asked once whether it is read: one that another thread reads meanwhile is kept one way or the other, never neither)
+        let parts = p.sequences.parted();
+        for (id, s) in &parts.read {
             let s = self.sequence(&mut n, shared, s, near)?;
-            seqs.insert(*id, s);
+            seqs.insert(**id, s);
         }
+        // (timelines that are not read are kept as they are, the text of their file: they are not read for it)
+        let later = parts.unread_only();
+        drop(parts);
+        let unread = match later.is_empty() {
+            true => 0,
+            false => match near.iter().find(|x| x.unread != 0 && x.later.same_slots(&later)) {
+                Some(x) => {
+                    self.needs(&mut n, x.unread - 1)?;
+                    x.unread
+                }
+                None => self.keep_as_it_is(&mut n, shared, later.clone())? + 1,
+            },
+        };
         let mut stills = vec![];
         for s in &p.stills {
             let known = near.iter().find_map(|x| x.p.stills.iter().zip(&x.stills).find(|(o, _)| o.id == s.id && Arc::ptr_eq(&o.grade, &s.grade) && *o == s).map(|o| *o.1));
@@ -717,24 +747,25 @@ impl Store {
         put_ids(&mut v, &snaps);
         put(&mut v, story as u64);
         put(&mut v, scores as u64);
+        put(&mut v, unread as u64);
         let root = self.bytes_in(&mut n, shared, &v)?;
         // consecutive states need the same blocks, mostly
         let same = near.iter().find(|x| x.kept.needs.len() == n.v.len() && x.kept.needs.iter().zip(n.v.keys()).all(|(a, b)| a.no == *b));
         let needs = same.map_or_else(|| n.v.into_values().collect(), |x| x.kept.needs.clone());
         let name = near.iter().find(|x| x.p.name == p.name).map_or_else(|| p.name.as_str().into(), |x| x.kept.name.clone());
-        Ok(Near { p: p.clone(), kept: Kept { root, name, needs }, media, comps, seqs, stills, snaps, story, scores })
+        Ok(Near { p: p.clone(), kept: Kept { root, name, needs }, media, comps, seqs, stills, snaps, story, scores, unread, later })
     }
     fn sequence(&mut self, n: &mut Needs, shared: &Arc<Shared>, s: &SequenceRef, near: &[&Near]) -> Result<NearSeq> {
         let mut tracks = BTreeMap::new();
         for t in s.tracks() {
             let known = near.iter().find_map(|x| {
-                x.p.sequences.get(&s.id)?.track(t.id).filter(|o| Arc::ptr_eq(o, t))?;
+                x.p.sequences.read_get(&s.id)?.track(t.id).filter(|o| Arc::ptr_eq(o, t))?;
                 x.seqs.get(&s.id)?.tracks.get(&t.id).cloned()
             });
             let of = match known {
                 Some(of) => of,
                 None => {
-                    let old = near.iter().find_map(|x| Some((x.p.sequences.get(&s.id)?.track(t.id)?, x.seqs.get(&s.id)?.tracks.get(&t.id)?)));
+                    let old = near.iter().find_map(|x| Some((x.p.sequences.read_get(&s.id)?.track(t.id)?, x.seqs.get(&s.id)?.tracks.get(&t.id)?)));
                     self.track(n, shared, t, old.map(|(t, o)| (&**t, o)))?
                 }
             };
@@ -780,7 +811,7 @@ impl Store {
         p.foreign = self.foreign.get(r.get()? as usize).context("no such notes")?.clone();
         p.path = r.text()?;
         let (items, comps, timelines) = (r.pairs()?, r.pairs()?, r.pairs()?);
-        let (stills, snaps, story, scores) = (r.ids()?, r.ids()?, r.id()?, r.id()?);
+        let (stills, snaps, story, scores, unread) = (r.ids()?, r.ids()?, r.id()?, r.id()?, r.id()?);
         let mut media = BTreeMap::new();
         for (id, at) in &items {
             let (m, of) = match near.iter().find(|x| x.media.get(id).is_some_and(|m| m.at == *at)) {
@@ -844,7 +875,13 @@ impl Store {
             Some(x) => x.p.scores.clone(),
             None => Arc::new(self.get::<Vec<crate::score::Score>>(scores)?),
         };
-        Ok(Near { p: Arc::new(p), kept: kept.clone(), media, comps, seqs, stills, snaps, story, scores })
+        let later = match unread {
+            0 => Default::default(),
+            _ => self.get::<crate::timelines::Timelines>(unread - 1)?,
+        };
+        // (what was read since in it is read in this one too, and the same object: those that it has read stay)
+        p.sequences.join(later.clone());
+        Ok(Near { p: Arc::new(p), kept: kept.clone(), media, comps, seqs, stills, snaps, story, scores, unread, later })
     }
     fn sequence_back(&mut self, id: Id, at: u32, near: &[&Near]) -> Result<(SequenceRef, NearSeq)> {
         let d = self.bytes(at)?;
@@ -858,7 +895,7 @@ impl Store {
             for at in r.ids()? {
                 let known = near.iter().find_map(|x| {
                     let (t, of) = x.seqs.get(&id)?.tracks.iter().find(|t| t.1.at == at)?;
-                    Some((x.p.sequences.get(&id)?.track(*t)?.clone(), of.clone()))
+                    Some((x.p.sequences.read_get(&id)?.track(*t)?.clone(), of.clone()))
                 });
                 let (t, of) = match known {
                     Some(k) => k,
@@ -866,7 +903,7 @@ impl Store {
                         let there = clips.get_or_insert_with(|| {
                             let mut m = HashMap::new();
                             for x in near.iter().rev() {
-                                let (Some(s), Some(o)) = (x.p.sequences.get(&id), x.seqs.get(&id)) else { continue };
+                                let (Some(s), Some(o)) = (x.p.sequences.read_get(&id), x.seqs.get(&id)) else { continue };
                                 for t in s.tracks() {
                                     if let Some(o) = o.tracks.get(&t.id) {
                                         m.extend(o.bodies.iter().copied().zip(t.clips.iter().cloned()))
@@ -1238,5 +1275,51 @@ impl Past {
             spent: Duration::from_nanos(self.spent.load(Relaxed)),
             ..Default::default()
         }
+    }
+}
+#[cfg(test)]
+mod kept_unread {
+    use super::*;
+    use crate::*;
+    /// A film of reels that are read later (core-scale, `timelines`), opened from its file.
+    fn opened(dir: &std::path::Path) -> ProjectRef {
+        let r = pn_base::FrameRate::new(25, 1);
+        let mut p = Project { name: "Kept".into(), ..Project::for_new() };
+        let m = p.add_media(MediaItem { name: "M.MOV".into(), path: "/no/such/disk/M.MOV".into(), offline: true, ..Default::default() });
+        for n in 0..6 {
+            let clips = (0..20).map(|i| Arc::new(Clip { id: p.new_id(), media: m, name: format!("c{i}"), start: r.from_frame(50 * i), dur: r.from_frame(50), ..Default::default() })).collect();
+            let t = Arc::new(Track { id: p.new_id(), kind: TrackKind::Video, clips, ..Default::default() });
+            p.active_sequence = p.add_sequence(Sequence { name: format!("Reel {n}"), rate: r, width: 320, height: 180, video: vec![t], ..Default::default() });
+        }
+        let f = dir.join("kept.pounce");
+        Document::new(p).save(Some(&f)).unwrap();
+        Arc::new(crate::serialize::load_project(&f).unwrap())
+    }
+    /// A state is put away while a reel is not read; the reel is read (a person opens it, another thread reads it) and a state without it is put away;
+    /// two more states, so that neither is near any more. The state without the reel comes back without it: what the first kept of its unread reels is
+    /// what they were then, and the second has none of it that it has not (`Near::later`), though both have the same unread now.
+    #[test]
+    fn a_state_keeps_the_reels_that_were_not_read_when_it_was_put_away() {
+        let dir = std::env::temp_dir().join(format!("pounce-kept-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p0 = opened(&dir);
+        let reel = *p0.sequences.all_keys().find(|k| !p0.sequences.is_read(k)).unwrap();
+        assert!(p0.sequences.unread() >= 4, "read later");
+        let past = Past::new(Limits { window: 0, ..Default::default() });
+        let renamed = |p: &ProjectRef, n: &str| Arc::new(Project { name: n.into(), ..Project::clone(p) });
+        past.pack(&p0).unwrap();
+        // (read meanwhile, in every state that has it)
+        let _ = p0.sequences.get(&reel);
+        let mut s = p0.sequences.clone();
+        s.retain_ids(|k| *k != reel);
+        let p1 = Arc::new(Project { sequences: s, name: "Without".into(), ..Project::clone(&p0) });
+        let k1 = past.pack(&p1).unwrap();
+        past.pack(&renamed(&p1, "Two")).unwrap();
+        past.pack(&renamed(&p1, "Three")).unwrap();
+        let back = past.unpack(&k1).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!back.sequences.contains_key(&reel), "the state without the reel came back with it");
+        assert_eq!(back.sequences.len(), p1.sequences.len());
     }
 }

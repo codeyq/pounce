@@ -37,6 +37,7 @@ pub const STRINGS: &[Entry] = &[
     ("ext.install_do", "Install", "安装"),
     ("ext.may", "Somebody else has made it. In Pounce it can: {what}.", "此面板由他人制作。它在 Pounce 中可以：{what}。"),
     ("ext.more", "The installed one cannot: {what}.", "已安装的版本不能：{what}。"),
+    ("ext.more_tools", "The installed one cannot call: {tools}.", "已安装的版本不能调用：{tools}。"),
     ("ext.with", "Commands: {tools}", "命令：{tools}"),
     ("ext.can_read", "see the project", "查看项目"),
     ("ext.can_edit", "change the project", "修改项目"),
@@ -119,11 +120,15 @@ pub fn chosen(s: &mut Session, ui: &mut Ui, path: &std::path::Path) {
     let (p, replaces) = (&o["panel"], o["replaces"] == true);
     let name = pn_base::plain::line(p["name"].as_str().unwrap_or(""));
     let mut body = may(p);
-    // one of this name is there: replacing it cannot be undone (I-4), and the new one may do more
+    // one of this name is there: replacing it cannot be undone (I-4), and the new one may do more: of scopes, and commands by name
     if replaces {
         body = format!("{}\n\n{body}", trf("ext.replace_body", &[("name", &name)]));
         if o["more"]["scopes"].as_array().is_some_and(|l| !l.is_empty()) {
             body += &format!("\n\n{}", trf("ext.more", &[("what", &can(&o["more"]["scopes"]))]))
+        }
+        let more = tools(&o["more"]["tools"]);
+        if !more.is_empty() {
+            body += &format!("\n\n{}", trf("ext.more_tools", &[("tools", &more.join(", "))]))
         }
     }
     let a = serde_json::json!({"op": "panel_install", "path": path, "overwrite": replaces, "hash": p["mark"]});

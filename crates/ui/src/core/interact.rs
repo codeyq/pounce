@@ -67,6 +67,9 @@ pub(crate) struct Active {
     pub win: super::WindowId,
 }
 use super::grammar::DRAG_THRESHOLD;
+/// What stood in the kept state when a gesture that changes it began (`Ui::kept_back`).
+#[derive(Default)]
+struct Kept(Vec<Option<String>>);
 
 /// Result of a widget.
 #[derive(Copy, Clone, Debug)]
@@ -558,6 +561,36 @@ impl Ui {
     /// Release the pointer capture (end of a cancelled gesture).
     pub fn release(&mut self) {
         self.m.active = None
+    }
+    /// Esc in the middle of a gesture on the view (an edge, a width, a scroll bar): the gesture ends, and whoever asks puts back what it had changed
+    /// (G-26, G-61). Asked before anything is done with the drag of this pass.
+    pub fn taken_back(&mut self, o: &Response) -> bool {
+        let back = (o.held || o.dragging) && self.input.take(Mods::NONE, Key::Escape);
+        if back {
+            self.release();
+            self.relayout();
+        }
+        back
+    }
+    /// The same for a gesture whose sizes are kept (`persist`): what stands under `keys` is as it was when the press began, also where nothing stood.
+    pub fn kept_back(&mut self, o: &Response, keys: &[&str]) -> bool {
+        let id = o.id.child("kept");
+        let on = o.held || o.dragging;
+        if on && (o.pressed || self.state_ref::<Kept>(id).is_none()) {
+            let now = keys.iter().map(|k| self.persist.get(k).map(str::to_string)).collect();
+            *self.state::<Kept>(id) = Kept(now);
+        }
+        let back = self.taken_back(o);
+        if on && o.held && !back {
+            return false;
+        }
+        for (k, v) in keys.iter().zip(self.remove_state::<Kept>(id).filter(|_| back).unwrap_or_default().0) {
+            match v {
+                Some(v) => self.persist.set(k, v),
+                None => self.persist.remove(k),
+            }
+        }
+        back
     }
     /// Capture the pointer for another widget (for example a curve point created by the press).
     pub fn grab(&mut self, id: Id) {
