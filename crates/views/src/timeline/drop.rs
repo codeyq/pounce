@@ -61,7 +61,7 @@ pub struct Drops {
     probe: Option<Latest<PathBuf, (), Option<Arc<MediaItem>>>>,
     files: HashMap<PathBuf, Option<Arc<MediaItem>>>,
     /// Clips of an import that ran in the background.
-    placed: Option<(Ticket<Vec<Id>>, Here)>,
+    placed: Option<(Ticket<Vec<Id>>, Here, Vec<Obj>)>,
 }
 /// First open target track of a kind.
 fn target(seq: &Sequence, k: TrackKind) -> Option<usize> {
@@ -191,10 +191,15 @@ impl Timeline {
     /// Looks at what is dragged over the tracks.
     pub(super) fn drops(&mut self, ui: &mut Ui, s: &mut Session, g: &Geom) {
         let mut d = std::mem::take(&mut self.drop);
-        if let Some((ids, here)) = d.placed.as_ref().and_then(|(t, h)| Some((t.poll()?, h.clone()))) {
+        if let Some((ids, here, was)) = d.placed.as_ref().and_then(|(t, h, was)| Some((t.poll()?, h.clone(), was.clone()))) {
             d.placed = None;
+            // (dropped a while ago: who chose something else meanwhile keeps that)
             if here.is(&s.app.engine.doc) {
-                arrived(s, &ids);
+                s.when_free(ui, move |s, _| {
+                    if (s.sel.is_empty() || s.sel.to_vec() == was || s.clip_follows()) && here.is(&s.app.engine.doc) {
+                        arrived(s, &ids)
+                    }
+                })
             }
         }
         let area = g.tracks();
@@ -528,7 +533,7 @@ impl Timeline {
         let new_audio = (kind == TrackKind::Audio && index.is_none()).then_some(l.base.audio.len() + 1);
         let name = format!("{} · {}", ui.cmds.label("media.import"), what(&l.sources));
         let parts = l.sources.iter().filter_map(|x| x.arg.clone().map(Part::Arg).or_else(|| x.path.clone().map(Part::File))).collect();
-        d.placed = Some((import_then_place(s, ui, name, parts, args, new_audio), s.app.here()));
+        d.placed = Some((import_then_place(s, ui, name, parts, args, new_audio), s.app.here(), s.sel.to_vec()));
     }
 }
 /// The command that makes it so: below everything the new track first, both as one step.
@@ -560,9 +565,7 @@ fn many(s: &Session, ids: &[Id]) -> String {
 }
 /// What a thread placed is selected: it may have been placed after this frame looked at the project.
 fn arrived(s: &mut Session, ids: &[Id]) {
-    let p = s.app.engine.doc.snapshot();
-    s.f.seq = p.active().cloned();
-    s.f.p = p;
+    s.renew();
     take_clips(s, ids);
 }
 /// What was made is selected.

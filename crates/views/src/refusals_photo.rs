@@ -202,6 +202,10 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the camera was {} for this clip; analyse it again with mode={}", "It was measured in another way: stabilise it again", "它以另一种方式分析过，请重新稳定"),
     // parts of a photo, and what is taken away
     ("nothing that the stroke is over stands out as one thing: a stroke over all of it takes it", "Nothing stands out there as one thing: paint over all of it", "此处没有可单独识别的物体，请涂抹整个物体"),
+    ("what was pressed on in '{}' does not stand out any more", "What was pressed on in {0} does not stand out there any more", "{0} 中点选的物体现在无法识别"),
+    ("nothing else can be meant where it was pressed on: a stroke over all of the thing says which one it is, and Paint and Erase mend the mask", "Nothing else stands out there: paint over all of the thing, or mend the mask with Paint and Erase", "此处没有其他可识别的物体，请涂抹整个物体，或用“涂抹”和“擦除”修补蒙版"),
+    ("again: nothing in this mask was pressed on; what is found by itself, or under a stroke, is one thing", "Nothing in this mask was pressed on", "此蒙版中没有点选的物体"),
+    ("the mask was changed while another result was looked for; ask for it again", "The mask was changed meanwhile: press Another result once more", "识别期间蒙版已改动，请再点一次“另一个结果”"),
     ("there is nothing around it to make it from: a smaller radius leaves more", "There is not enough around it to fill it: use a smaller brush", "周围可用于填补的内容不足，请用较小的画笔"),
     ("no red eye was found; how=red_eye with points=[[x, y]] takes the one that is there", "No red eye was found: choose Red eye and press on one", "未找到红眼，请选“红眼”并点一下眼睛"),
     ("there is no red pupil at {} of '{}'; radius (0.0005 to 0.5 heights of the photo) says how large it is", "There is no red pupil in {1}", "{1} 此处没有发红的瞳孔"),
@@ -242,7 +246,7 @@ pub(crate) const REFUSED: &[Line] = &[
 ];
 /// What was looked for in a photo is not there. Nothing went wrong.
 pub fn found_nothing(e: &str) -> bool {
-    const NOTHING: [&str; 18] = [
+    const NOTHING: [&str; 19] = [
         "no sky was found",
         "no water was found",
         "no plants were found",
@@ -257,6 +261,7 @@ pub fn found_nothing(e: &str) -> bool {
         "nobody was found behind",
         "nothing stands out from the background",
         "nothing that the stroke is over stands out",
+        "nothing else can be meant where it was pressed on",
         "no red eye was found",
         "there is no red pupil",
         "there is nothing around it to make it from",
@@ -278,6 +283,7 @@ mod tests {
             "there is nothing around it to make it from: a smaller radius leaves more",
             "there is no red pupil at [0.5, 0.5] of 'DSC1.jpg'; radius (0.0005 to 0.5 heights of the photo) says how large it is",
             "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it",
+            "nothing else can be meant where it was pressed on: a stroke over all of the thing says which one it is, and Paint and Erase mend the mask",
             "nobody was recognised in it; subject finds things",
             "nobody was recognised there; press on somebody",
             "no sky was found in it",

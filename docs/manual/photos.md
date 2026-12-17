@@ -34,9 +34,9 @@ Photos are chosen, developed and rendered on the Photo page (`⌘6`), in the sam
 Connect the camera and let the transfer program of its maker store the photos in a folder. Then choose **Shoot into an album…** (File menu, or the context menu of the albums) and that folder.
 
 - Photos that are written from then on come into the open album; without one, a new album has the name of the folder. An album that takes photos in has a camera as its icon.
-- While you look at the newest photo, the next one is shown as soon as it is there. While you look at another one, nothing moves.
+- While you look at the newest photo, the next one is shown as soon as it is there. While you look at another one, nothing moves. What you are in the middle of is finished first: a title that you type, an open menu or window, a slider, the crop, a brush, several chosen photos. Then the newest photo is shown.
 - A photo that is like the one before it joins its group and shares its edit; any other gets the settings of the one before.
-- Where the camera sends a JPEG first and the RAW afterwards, the RAW takes its place and keeps the stars, the crop, repairs, masks and effects that you gave the JPEG. Each photo that comes is one step of Undo.
+- Where the camera sends a JPEG first and the RAW afterwards, the RAW takes its place and keeps the stars, the crop, repairs, masks and effects that you gave the JPEG. If you are typing its title or have its menu open, it waits until you are done. Each photo that comes is one step of Undo.
 - A photo comes when it is complete: a RAW that is copied in over a network comes when all of it is there. A photo that its program writes again (its stars, for example) stays one photo.
 - While another open project is in front, its photos wait and come when you go back. If the folder goes away (the card is pulled out), Pounce says so, and photos come again when it is back.
 - Choose **Shoot into an album…** again to stop; closing the project stops it too. Photos that were in the folder before are left out. A project that is open to be looked at takes no photos.
@@ -65,13 +65,13 @@ To choose among photos of the same thing, show them beside each other (`⌥C`):
 
 ### Map
 
-**Map** (`⌥⇧M`) shows the photos of the album where they were taken; those that lie close together are one mark with their number. A press on a mark chooses its photos (`⇧` adds them), a double press comes nearer. Drag or scroll to move the map, pinch or `⌥`-scroll to come nearer; **Show all of them** in its menu brings all of them into view. The filter and the search of the strip count here too, and the search finds photos by place: `place:yes`, `place:no`, `place:48.85,2.35` (within 10 km) or `place:48.85,2.35,50` (within 50 km).
+**Map** (`⌥⇧M`) shows the photos of the album where they were taken; those that lie close together are one mark with their number. A press on a mark chooses its photos (`⇧` adds them, `⌘` adds them or takes them out), a double press comes nearer. Drag or scroll to move the map, pinch or `⌥`-scroll to come nearer; **Show all of them** in its menu brings all of them into view. The filter and the search of the strip count here too, and the search finds photos by place: `place:yes`, `place:no`, `place:48.85,2.35` (within 10 km) or `place:48.85,2.35,50` (within 50 km).
 
 Photos have the place that their camera wrote: phones, drones and cameras with a receiver. Other photos get one from the map's menu (right press):
 
 - **Put the chosen photos here** places them where you pressed.
 - **Places from a track…** reads GPX files of a phone, a watch or a receiver and places each photo where you were when it was taken: the chosen photos when several are chosen, else those of the album that have no place yet. The camera's clock is taken to be in the time zone that the photo names, else in that of this Mac. If it was set to another zone (say, it was not changed on a journey), choose that zone under **Camera clock** in the same menu: the photos of the last track are placed again by it, and the next track is read by it too (a command gives it as `offset`, in hours).
-- **Forget where the chosen photos are** takes back what was placed here; what the camera wrote counts again.
+- **Forget where the chosen photos are** takes back what was placed here; what the camera wrote counts again. On the mark of a photo that is not chosen, the menu has the name of that photo, and **Forget this place** is about it.
 
 Each is one step that `⌘Z` takes back. A sidecar (XMP) carries a place that was given here; rendered photos carry the place only when a command asks for it (`location`). With **Apple Maps on the photo map** switched on in Settings, Connections, the map is Apple Maps, fetched over the internet for the part that is seen (Apple learns roughly where the photos are). It is off at first; while it is off, or without a connection, there are only lines of latitude and longitude.
 
@@ -172,9 +172,9 @@ A mask limits a change to a part of the photo. Press **+ Mask** and choose:
 - Amount, Edge and Invert are below; Paint and Erase mend what was found. While you paint, Size, Softness and Flow are there too: Flow says how much of the mask one stroke makes.
 - All masks of a photo stand below Group and This photo, each with its name.
 - **Landscape**: water, plants, buildings, mountains or ground. Far hills with woods count as mountains, roads and snow as ground.
-- **Object**: paint roughly over a thing, draw a line around it, or press it. `[` and `]` change the size of the brush. In a group it is found in each photo.
+- **Object**: paint roughly over a thing, draw a line around it, or press it. A press takes what is there alone: the rider without the horse, the horse without the rider. Where a press can mean two things, one ball or all that lie together, **Another result** stands below the masks, with `1/2` beside it: it takes the other one, and pressed once more the first. `[` and `]` change the size of the brush. In a group it is found in each photo.
 - **Light range**: drag the ends of the band between black and white, and the small handles that make them soft, or type the numbers from 0 to 100. **Colour range**: press a colour in the photo; the pipettes choose another one or add one, a press on a swatch takes it out. Width says how much is like it, Softness how it ends. The mask is shown while you drag.
-- The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. `↩` renames it too; a double press opens it, as a press does.
+- The menu of a mask (right press) renames, duplicates, inverts, copies, resets or removes it and switches it off. **Find again** finds what an earlier version of Pounce found once more, as this one finds it; undo brings the old mask back. `↩` renames it too; a double press opens it, as a press does.
 - A chosen gradient has handles in the photo: at both ends, at its middle, and one that turns it.
 - In a group, what is found is found in each photo; gradients and ellipses lie at the same place of each; what is painted is of one photo. **One person** is the same one in all of them, wherever they stand: press on somebody in any photo. Where they are not in a photo the mask is empty, and the mask's chip counts it (`4/5`). Hair, clothes and parts of the face of one person go along.
 - Hold `D` while you paint: it takes away.
@@ -240,7 +240,7 @@ Soft proof (menu of a photo › Print and proof) shows the photo as it will be i
 
 **Save cutout…** cuts people out of each chosen photo, or the things that stand out of it where nobody is, and saves them as PNG files that are transparent around them.
 
-**Cover faces and plates** makes faces and number plates in the chosen photos unrecognisable. Look at the photos before you share them: faces from the side, small ones and unusual plates may be missed. One undo takes it away.
+**Cover faces and plates** makes faces and number plates in the chosen photos unrecognisable, and looks at the finished photos. The message names the photos in which somebody is still seen, those with people of whom no face was found (from behind, in a helmet), and those that could not be read. Look at the photos before you share them: faces from the side, faces smaller than 3 % of the height and unusual plates may be missed. One undo takes it away.
 
 ## By command
 

@@ -88,6 +88,7 @@ pub mod quality;
 pub mod reframe;
 mod register;
 pub mod search;
+pub mod small;
 pub mod shot;
 pub mod sky;
 pub mod stabilize;

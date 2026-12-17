@@ -113,7 +113,7 @@ fn text_that_is_kept_survives_escape() {
         let mut h = Headless::new(160.0, 200.0, 1.0);
         let mut s = String::from("Night");
         let mut f = |ui: &mut Ui| {
-            TextField::new("Notes").multiline(2.0, 6.0).keep().show(ui, &mut s);
+            TextField::new("Notes").multiline(2.0, 6.0).show(ui, &mut s);
         };
         h.step(0.0, &mut f);
         h.run(&format!("click Notes\nkey cmd+down\ntype  01\nkey enter\ntype b\nkey {key}"), &mut f).unwrap();

@@ -116,7 +116,7 @@ pub fn rich() -> (Project, Id) {
     p.notes = "n".into();
     p.vars.insert("client".into(), "ACME".into());
     p.folders = Folders { media: "Media".into(), proxies: "P".into(), stills: "S".into(), renders: "R".into(), cache: "C".into(), shots: vec!["Shots".into()] };
-    p.snapshots.push(Snapshot { uid: "s1".into(), name: "first".into(), note: "x".into(), author: "A".into(), at: 9, hash: "0".into(), state: Arc::new(serde_json::json!({"a": null})) });
+    p.snapshots.push(Snapshot { uid: "s1".into(), name: "first".into(), note: "x".into(), author: "A".into(), at: 9, hash: "0".into(), state: serde_json::json!({"a": null}).into() });
     p.handoffs.push(Handoff { uid: "h1".into(), name: "out".into(), at: 8 });
     let q = p.seq_mut(s).unwrap();
     let shapes = vec![Drawing { kind: DrawingKind::Arrow, points: vec![[0.1, 0.1], [0.5, 0.5]], color: "#ffffff".into(), width: 3.0 }];
@@ -181,7 +181,8 @@ fn settings(p: &mut Project, s: Id) {
     let id = p.new_id();
     p.queue.push(RenderJob { id, sequence: t, preset: "photo".into(), photos: Some(photos), ..Default::default() });
     let c = p.clip_mut(t, made.video[0]).unwrap();
-    (c.stream, c.flags, c.by_frame) = (1, vec![LabelColor::Pink, LabelColor::Teal], true);
+    (c.stream, c.flags, c.by_frame, c.way) = (1, vec![LabelColor::Pink, LabelColor::Teal], true, 1);
+    c.looked = Some(Arc::new(pn_model::looked::Looked { kinds: vec![pn_model::looked::Kind { kind: "faces".into(), parts: vec![[Time::ZERO, f(50)]], of: "1".into() }] }));
     c.markers.push(Marker { id: mark, t: f(3), name: "in the clip".into(), ..Default::default() });
     let q = p.seq_mut(t).unwrap();
     (q.bin, q.drop_frame, q.auto) = (bin, true, true);
@@ -193,11 +194,11 @@ fn settings(p: &mut Project, s: Id) {
     a1.afx.push(Effect::new(fx, "reverb"));
     let mut grade = default_grade(p);
     let (n, w, e, a, x) = (p.new_id(), p.new_id(), p.new_id(), p.new_id(), p.new_id());
-    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), who: vec![(1, [0.5, 0.5])], listed: true };
-    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], press: vec![0.5], kept: "1".into(), flow: 0.5, ..Default::default() })], on_picture: 2.5, ..Default::default() };
+    let outline = Outline { of: OutlineOf::EachPerson, at: Some([0.5, 0.5]), frame: 3, first: 1, last: 50, size: 512, quad: Some([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]), who: vec![(1, [0.5, 0.5])], listed: true, way: 1 };
+    let window = Window { id: w, kind: WindowType::Matte, name: "w".into(), disabled: true, invert: true, op: MaskOp::Subtract, points: vec![[0.1, 0.2]], outline: Some(outline), paint: vec![Arc::new(MaskStroke { points: vec![[0.5, 0.5]], press: vec![0.5], kept: "1".into(), flow: 0.5, pressed_at: Some([0.5, 0.5]), pressed_with: 0.02, meant: [2, 2], ..Default::default() })], on_picture: 2.5, ..Default::default() };
     let line = || vec![[0.0, 0.1], [1.0, 0.9]];
     let curves = Curves { y: line(), r: line(), g: line(), b: line(), hue_hue: line(), hue_sat: line(), hue_lum: line(), lum_sat: line(), sat_sat: line(), sat_lum: line() };
-    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, late_blue: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
+    grade.nodes.push(Node { id: n, kind: NodeType::Fx, label: "l".into(), hides: "person:1".into(), color: LabelColor::Pink, enabled: false, inputs: vec![grade.output], key_in: grade.output, curves, windows: vec![window], lut: "/l/c.cube".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: true, colors: vec![[0.1, 0.2, 0.3]] }], shared: "n".into(), shared_at: Time(7), locked: true, late_blue: true, warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }], ..Default::default() });
     (grade.output, grade.pipeline) = (n, look);
     let version = Arc::new(default_grade(p));
     let ids: Vec<Id> = (0..8).map(|_| p.new_id()).collect();

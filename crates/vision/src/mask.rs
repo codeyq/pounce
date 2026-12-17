@@ -17,6 +17,7 @@ pub mod figure;
 mod finish;
 mod hair;
 mod hat;
+mod hold;
 mod held;
 mod kept;
 mod named;
@@ -37,7 +38,7 @@ pub use photo::sky as sky_of_photo;
 pub use segment::{Follower, SegmentOptions, pick, segment, subject_at};
 #[doc(hidden)]
 pub use segment::segment_by;
-pub use touched::{Touched, again, touched};
+pub use touched::{Touched, again, again_as, alike, is_press, thing, things, touched};
 pub(crate) use segment::covered as covers;
 
 /// Where between `a` and `b` a place is, 0..1.
@@ -226,6 +227,10 @@ impl From<pn_model::OutlineOf> for Subject {
 pub fn has_face(p: &crate::frames::Picture) -> Result<bool> {
     Ok(!crate::landmarks::look_at_photo(p)?.is_empty())
 }
+/// The way in which this version looks for masks, skies, depth and faces. It goes up by one with every change by which the same outline comes out otherwise: what a version before found stays where it is
+/// (a film that is done does not change by itself), and is found this way when somebody has it made again (`Outline::way`, `Clip::way`, `mask op=make again`).
+/// 2: a sky holds the longer it was so (`hold`).
+pub const WAY: u32 = 2;
 /// Where the mask of an outline is kept: the name says everything it is made from.
 pub fn file(fingerprint: u64, stream: u32, o: &pn_model::Outline) -> PathBuf {
     cache::cached("masks", &name(fingerprint, stream, o))
@@ -342,8 +347,8 @@ fn find_piece(src: &Arc<dyn VideoSource>, media: u64, stream: u32, view: View, o
         return Ok(t);
     }
     // the neighbours steady its ends, so that nothing jumps from one piece to the next (the sky is looked for in every so many frames: the same ones as in a film without
-    // pieces, the one before this and the first of the next)
-    let (before, after) = if s.subject == Subject::Sky { (segment::SKY, 1) } else { (segment::REACH, segment::REACH) };
+    // pieces, those before this by which it is known what was said so far, and those after it that have a say in the last one of it and the first of the next: `hold`)
+    let (before, after) = if s.subject == Subject::Sky { (segment::LEAD, segment::SKY * hold::AFTER as i64 + 1) } else { (segment::REACH, segment::REACH) };
     let (a, b) = ((o.first - before).max(0), (o.last + after).min(end));
     let tracks = segment(src, media, stream, a, b, view, &s, ctl)?;
     let asked = pn_model::Outline { at: o.at.filter(|_| at.is_none()), ..o.clone() };
@@ -612,12 +617,14 @@ pub struct MaskTrack {
     pub first: i64,
     pub w: u32,
     pub h: u32,
+    /// `WAY` of the version that found it; 0: one before that was written.
+    pub way: u32,
     /// One packed mask per frame; empty = nothing there.
     frames: Vec<Vec<u8>>,
 }
 impl MaskTrack {
     pub fn new(media: u64, stream: u32, subject: Subject, instance: u32, first: i64, w: u32, h: u32) -> MaskTrack {
-        MaskTrack { media, stream, subject, instance, first, w, h, frames: vec![] }
+        MaskTrack { media, stream, subject, instance, first, w, h, way: WAY, frames: vec![] }
     }
     /// Masks of another size (a source whose pictures change size) are resampled.
     pub fn push(&mut self, m: &Mask) {
@@ -640,7 +647,7 @@ impl MaskTrack {
     /// The same of pictures that were turned by so many quarters clockwise. `media`: what those are known by.
     pub fn turned(&self, media: u64, quarters: u16) -> MaskTrack {
         let (w, h) = if quarters % 2 == 1 { (self.h, self.w) } else { (self.w, self.h) };
-        let mut out = MaskTrack::new(media, self.stream, self.subject, self.instance, self.first, w, h);
+        let mut out = MaskTrack { way: self.way, ..MaskTrack::new(media, self.stream, self.subject, self.instance, self.first, w, h) };
         for m in (self.first..).take(self.len()).map_while(|f| self.get(f)) {
             let from = |x: u32, y: u32| match quarters % 4 {
                 1 => (y, w - 1 - x),
@@ -661,6 +668,7 @@ impl MaskTrack {
         MaskTrack {
             first: self.first + from,
             frames,
+            way: self.way,
             ..MaskTrack::new(self.media, self.stream, self.subject, self.instance, 0, self.w, self.h)
         }
     }
@@ -745,6 +753,8 @@ struct Header {
     w: u32,
     h: u32,
     frames: usize,
+    #[serde(default)]
+    way: u32,
 }
 impl MaskTrack {
     /// Magic, JSON header, frame sizes, packed frames, checksum.
@@ -758,6 +768,7 @@ impl MaskTrack {
             w: self.w,
             h: self.h,
             frames: self.frames.len(),
+            way: self.way,
         };
         let json = serde_json::to_vec(&h).unwrap_or_default();
         let mut o = MAGIC.to_vec();
@@ -802,8 +813,15 @@ impl MaskTrack {
             first: h.first,
             w: h.w,
             h: h.h,
+            way: h.way,
             frames,
         })
+    }
+    /// Whether a file is there and this version found what is in it (`WAY`).
+    pub fn is_of_today(path: &Path) -> bool {
+        let Some(d) = pn_base::bounded::head(path, 4096).ok().filter(|d| d.len() > 12 && d.starts_with(MAGIC)) else { return false };
+        let n = u32::from_le_bytes([d[8], d[9], d[10], d[11]]) as usize;
+        d.get(12..12 + n.min(4096)).and_then(|json| serde_json::from_slice::<Header>(json).ok()).is_some_and(|h| h.way == WAY)
     }
     pub fn save(&self, path: &Path) -> Result<()> {
         write_atomic(path, &self.to_bytes())

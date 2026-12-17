@@ -126,6 +126,14 @@ pub fn strip(g: &mut Grid, ui: &mut Ui, s: &mut Session, o: &Obj) {
     let list = List { target, owner: 0, sound: true, fx };
     show(g, ui, s, "strip/fx", tr("fx.sound").text, &list, std::slice::from_ref(o));
 }
+/// The n-th effect of a kind on the picture or the sound of these clips, as the Inspector has it: of the first, and the same one of the others.
+pub(crate) fn of_kind(s: &Session, clips: &[Obj], sound: bool, kind: &str, n: usize) -> Option<Vec<Obj>> {
+    let Some(Obj::Clip(i)) = clips.first() else { return None };
+    let c = s.clip_ref(*i)?;
+    let list = List { target: String::new(), owner: *i, sound, fx: if sound { c.afx.clone() } else { c.fx.clone() } };
+    let at = list.fx.iter().enumerate().filter(|(_, e)| e.kind == kind).nth(n.checked_sub(1)?)?.0;
+    Some(same(s, &list, at, clips))
+}
 /// The same effect in every target clip: same kind, same turn.
 fn same(s: &Session, list: &List, n: usize, clips: &[Obj]) -> Vec<Obj> {
     let e = &list.fx[n];
@@ -332,7 +340,12 @@ fn found(g: &Grid, ui: &mut Ui, s: &mut Session, list: &List, n: usize, clips: &
                 if op != "make" {
                     a["subject"] = json!(op)
                 }
-                crate::verbs::grade::background(s, ui, &label, icon, "mask", a, |_| None)
+                // (what is found already is found again)
+                let again = matches!(o, Obj::Clip(c) if crate::verbs::vision::found_there(s, *c));
+                if again {
+                    a["again"] = json!(true)
+                }
+                crate::verbs::grade::background(s, ui, &label, icon, "mask", a, move |o| crate::verbs::vision::made_again(o, again).filter(|_| again).map(String::from))
             }
         }
         if e.kind == "sky" && on("from") == 1 {

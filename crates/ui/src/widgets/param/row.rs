@@ -188,7 +188,7 @@ impl Ui {
             self.m.text_of = f;
         }
         let mut c =
-            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, on_part: false, named: d.kind.numeric() || d.kind == ParamKind::Color, back: false, back_of: 0, clicked: false, keys: None };
+            ParamCtx { row, subject, acts: vec![], num, pressed: row.pressed || row.right_clicked, open: row.double_clicked, carry: None, on_name: false, on_part: false, named: d.kind.numeric() || d.kind == ParamKind::Color, back: false, back_of: 0, clicked: false, keys: None, comp: None };
         c.drag(self, &row);
         let outer = std::mem::replace(&mut self.m.param, pn_base::hash64(addr.as_bytes(), 0));
         // what stands in the row is one group; its numbers and what uses the arrows are stops of their own
@@ -200,6 +200,9 @@ impl Ui {
         }
         if c.pressed && !subject {
             self.choose_subject(&addr);
+        }
+        if (c.pressed || subject) && (c.pressed || self.m.subject_num.as_ref().is_none_or(|n| n.0 != addr)) {
+            self.m.subject_num = Some((addr.clone(), c.comp.or(c.keys).unwrap_or(0)));
         }
         let mut acts = std::mem::take(&mut c.acts);
         if c.back && self.is_enabled() {
@@ -871,13 +874,10 @@ impl Ui {
         // what an empty text means stands in the empty field
         let f = TextField::new(Caption::keyed("value", d.name)).mixed(v.mixed).tip(d.help).placeholder(if v.mixed { "—" } else { d.help });
         let o = if d.multiline {
-            f.multiline(3.0, 8.0).keep().at(body.pad(0.0, 1.0, 0.0, 1.0)).show(self, &mut s)
+            f.multiline(3.0, 8.0).at(body.pad(0.0, 1.0, 0.0, 1.0)).show(self, &mut s)
         } else {
             f.at(row.mid_strip(dim::CTL)).show(self, &mut s)
         };
-        if d.multiline && self.is_editing(fid) {
-            self.set_hint(tr("ui.text_keeps").text);
-        }
         if !(o.changed || o.ended || o.cancelled) {
             return;
         }
@@ -1017,6 +1017,10 @@ impl Ui {
         let c = c.to_string();
         const MINE: &[&str] = &["keyframe.set", "keyframe.prev", "keyframe.next", "param.expression"];
         if !(c.starts_with("object.") || MINE.contains(&c.as_str())) {
+            return;
+        }
+        // (an edge, or a slider that is no parameter, has the keyboard: it is stepped, whoever is drawn before it)
+        if c.starts_with("object.nudge") && self.value_has_keys() && self.m.part.as_ref().or(self.m.part_was.as_ref()).is_none() {
             return;
         }
         if let (Some(why), false) = (v.reason, matches!(c.as_str(), "object.copy" | "object.address" | "object.why")) {
@@ -1387,6 +1391,8 @@ pub struct ParamCtx {
     clicked: bool,
     /// The component that `[` and `]` change: the one of the part that has the keyboard, else the first.
     pub(crate) keys: Option<usize>,
+    /// The component whose number, dial or bar was pressed in this pass.
+    comp: Option<usize>,
 }
 impl ParamCtx {
     /// This part shows that component.
@@ -1421,6 +1427,9 @@ impl ParamCtx {
             (self.open, self.back, self.back_of) = (was, true, comps);
         }
         self.on_part |= o.hovered;
+        if (o.pressed || o.right_clicked) && comps.count_ones() == 1 {
+            self.comp = Some(comps.trailing_zeros() as usize)
+        }
     }
     /// (as `take`: the fader and the knob of a strip, which have no name beside them)
     pub(crate) fn take_part(&mut self, ui: &mut Ui, o: &Response) {
@@ -1432,6 +1441,9 @@ impl ParamCtx {
     pub(crate) fn take_number(&mut self, ui: &mut Ui, n: &NumOut, id: Id, comp: usize) {
         let o = &n.resp;
         self.take_field(ui, o);
+        if o.pressed || o.right_clicked {
+            self.comp = Some(comp)
+        }
         if n.back {
             (self.open, self.back, self.back_of) = (false, true, 1 << comp.min(3));
         } else if o.clicked && o.button == MouseButton::Left && !ui.is_editing(id) {

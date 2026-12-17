@@ -141,6 +141,8 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
         markers: _,
         others: _,
         hdrs_beside: _, // always empty: the grades have it (it is only written beside them)
+        looked: _, // what was seen of it, not what it is
+        shares_beside: _, // always empty: `shared` has it
         kind,
         media,
         sequence,
@@ -171,6 +173,7 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
         shared,
         group,
         by_frame,
+        way,
         trims,
         gen_params,
         generator,
@@ -196,7 +199,7 @@ fn done(a: &Clip, b: &Clip) -> Vec<&'static str> {
     let speed = (&a.speed, &a.reverse, &a.freeze, &a.retime, &a.flow, &a.preserve_pitch) != (speed, reverse, freeze, retime, flow, preserve_pitch) || a.remap != *remap;
     let fades = (&a.fade_in, &a.fade_out, &a.fade_in_part, &a.fade_out_part) != (fade_in, fade_out, fade_in_part, fade_out_part) || (&a.head, &a.tail) != (head, tail);
     let sound = (&a.audio, &a.afx, &a.channel_mode, &a.channel_order, &a.role) != (audio, afx, channel_mode, channel_order, role);
-    let picture = (&a.video, &a.stabilization, &a.key_origin, &a.keys_from, &a.by_frame, &a.life) != (video, stabilization, key_origin, keys_from, by_frame, life) || fades;
+    let picture = (&a.video, &a.stabilization, &a.key_origin, &a.keys_from, &a.by_frame, &a.way, &a.life) != (video, stabilization, key_origin, keys_from, by_frame, way, life) || fades;
     let colour = (&a.grade, &a.input, &a.grade_off, &a.angle_grade, &a.shared, &a.group, &a.trims) != (grade, input, grade_off, angle_grade, shared, group, trims);
     let words = (&a.gen_params, &a.runs, &a.burn, &a.data, &a.words) != (gen_params, runs, burn, data, words);
     kinds([cut && !text, speed, picture, colour, a.fx != *fx, words, sound, a.name != *name])

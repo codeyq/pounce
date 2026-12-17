@@ -2,6 +2,7 @@
 //! Two sides that each have some come together here, so that a save of one who shares a film loses none of the others.
 use crate::merge3::{self, Ctx};
 use crate::places::{Rule, Rules};
+use crate::states::{NamedState, StateHash};
 use crate::{MediaItem, Pictures, Project, Snapshot};
 use pn_base::*;
 use serde_json::{Map, Value, json};
@@ -94,35 +95,96 @@ pub fn hash(v: &Value) -> String {
 }
 /// What they hold, from the first one on, as far as they can be read: what lies behind one that is damaged cannot be.
 pub fn readable(l: &[Snapshot]) -> Vec<Value> {
-    let mut out: Vec<Value> = vec![];
-    for s in l {
-        let mut d = Value::clone(&s.state);
-        let v = match out.last() {
-            None => d,
-            Some(l) => {
-                let mut v = l.clone();
-                if apply(&mut v, &mut d).is_err() {
-                    break;
-                }
-                v
-            }
-        };
-        if hash(&v) != s.hash {
-            break;
-        }
-        out.push(v)
-    }
+    each(l).into_iter().map_while(|v| v).collect()
+}
+/// What each of them holds; None: it cannot be read. Behind one that is damaged only those can be that do not rest on it (`alone_of`).
+pub fn each(l: &[Snapshot]) -> Vec<Option<Value>> {
+    let mut out = Vec::with_capacity(l.len());
+    read(l, |v| out.push(v.cloned()));
     out
+}
+/// One after the other, and what the last of them holds.
+fn read(l: &[Snapshot], mut f: impl FnMut(Option<&Value>)) -> Option<Value> {
+    let mut v = None;
+    for (i, s) in l.iter().enumerate() {
+        v = behind(v, i == 0, s);
+        f(v.as_ref())
+    }
+    v
+}
+/// What one holds, whose one before it holds `v`.
+fn behind(v: Option<Value>, first: bool, s: &Snapshot) -> Option<Value> {
+    let mut d = Value::clone(&s.state);
+    let v = match (alone_of(&mut d), v) {
+        (Some(v), _) => v,
+        (None, _) if first => d,
+        (None, v) => {
+            let mut v = v?;
+            apply(&mut v, &mut d).ok()?;
+            v
+        }
+    };
+    (hash(&v) == *s.hash).then_some(v)
+}
+/// A difference that is all of a state, whatever was before it.
+pub(crate) fn alone(v: Value) -> Value {
+    json!({"r": v})
+}
+fn alone_of(d: &mut Value) -> Option<Value> {
+    d.as_object_mut().filter(|o| o.len() == 1)?.get_mut("r").map(Value::take)
+}
+/// What the last one holds; None: there is none, or it cannot be read.
+pub fn last(l: &[Snapshot]) -> Option<Value> {
+    read(l, |_| {})
+}
+/// Those of `l` without the one at `i`. Only the one behind it is made anew, as the difference to the one before: all others are what they are. None: that one cannot be read.
+pub fn without(l: &[Snapshot], i: usize) -> Option<Vec<Snapshot>> {
+    let mut out = l.to_vec();
+    out.remove(i);
+    if let Some(s) = out.get_mut(i) {
+        let (mut before, mut k) = (None, 0);
+        let next = read(&l[..i + 2], |v| {
+            k += 1;
+            if k == i {
+                before = v.cloned()
+            }
+        })?;
+        s.state = match before {
+            _ if i == 0 => next,
+            Some(b) => diff(&b, &next),
+            None => alone(next),
+        }
+        .into()
+    }
+    Some(out)
+}
+/// Those of `l` with the last one of `from`, which is `l` as it was and that one behind it.
+pub fn with_last(l: &[Snapshot], from: &[Snapshot]) -> Vec<Snapshot> {
+    let Some((new, before)) = from.split_last() else { return l.to_vec() };
+    let want: Vec<Snapshot> = l.iter().chain([new]).cloned().collect();
+    if l.len() == before.len() && l.iter().zip(before).all(|(a, b)| a.state.same(&b.state)) { want } else { made_of(want, l, from) }
+}
+/// Those that can be read, each as the difference to the one before, and those that cannot.
+pub fn sorted_out(l: &[Snapshot]) -> (Vec<Snapshot>, Vec<Snapshot>) {
+    let (mut whole, mut damaged) = (vec![], vec![]);
+    for (s, v) in l.iter().cloned().zip(each(l)) {
+        match v {
+            Some(v) => whole.push((s, v)),
+            None => damaged.push(s),
+        }
+    }
+    (chain(whole), damaged)
 }
 /// Each as the difference to the one before.
 pub fn chain(l: Vec<(Snapshot, Value)>) -> Vec<Snapshot> {
     let mut last: Option<Value> = None;
     l.into_iter()
         .map(|(mut s, v)| {
-            s.state = Arc::new(match &last {
+            s.state = match &last {
                 None => v.clone(),
                 Some(l) => diff(l, &v),
-            });
+            }
+            .into();
             last = Some(v);
             s
         })
@@ -138,9 +200,9 @@ fn made_of(want: Vec<Snapshot>, l: &[Snapshot], more: &[Snapshot]) -> Vec<Snapsh
         }
     }
     // (one of them may be another one on either side: its files lie elsewhere since, `stay`)
-    let mut states: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut states: BTreeMap<(String, StateHash), Value> = BTreeMap::new();
     for have in [more, l] {
-        states.extend(have.iter().map(|s| (s.uid.clone(), s.hash.clone())).zip(readable(have)))
+        states.extend(have.iter().zip(each(have)).filter_map(|(s, v)| Some(((s.uid.clone(), s.hash.clone()), v?))))
     }
     let (mut whole, mut damaged) = (vec![], vec![]);
     for s in want {
@@ -173,7 +235,7 @@ pub(crate) fn join(base: &[Snapshot], ours: &[Snapshot], theirs: &[Snapshot], c:
         return Ok(ours.to_vec());
     }
     // (all but what they hold)
-    let light = |l: &[Snapshot]| -> Result<Value> { Ok(Value::Array(l.iter().map(|s| serde_json::to_value(Snapshot { state: Arc::default(), ..s.clone() })).collect::<std::result::Result<_, _>>()?)) };
+    let light = |l: &[Snapshot]| -> Result<Value> { Ok(Value::Array(l.iter().map(|s| serde_json::to_value(Snapshot { state: NamedState::default(), ..s.clone() })).collect::<std::result::Result<_, _>>()?)) };
     let v = merge3::value(Some(&light(base)?), Some(&light(ours)?), Some(&light(theirs)?), "project", "snapshots", c).unwrap_or(json!([]));
     let mut want: Vec<Snapshot> = serde_json::from_value(v).context("the merged snapshots cannot be read")?;
     let had: BTreeSet<&str> = base.iter().map(|s| s.uid.as_str()).collect();
@@ -195,9 +257,9 @@ pub(crate) fn join(base: &[Snapshot], ours: &[Snapshot], theirs: &[Snapshot], c:
 }
 /// What a state holds: the film without its states, its way home and what belongs to the session.
 pub fn content(p: &Project) -> Result<Value> {
-    Ok(alone(crate::serialize::project_value(p)?))
+    Ok(bare(crate::serialize::project_value(p)?))
 }
-fn alone(mut v: Value) -> Value {
+fn bare(mut v: Value) -> Value {
     if let Some(o) = v.as_object_mut() {
         for k in ["snapshots", "handoffs", "ui"] {
             o.shift_remove(k);
@@ -211,7 +273,10 @@ fn folder(p: &Project) -> Option<&Path> {
 }
 /// The same as it is kept in the film: what lies with that is named from there too, as in its file, so that it is found again where the folder has moved to.
 pub fn kept(p: &Project) -> Result<Value> {
-    Ok(alone(crate::serialize::value_at(p, folder(p))?))
+    // (timelines that are not read are read apart for it, and stay unread in the film)
+    let sequences = if p.sequences.unread() > 0 { p.sequences.detached() } else { p.sequences.clone() };
+    let p = &Project { sequences, snapshots: vec![], ..p.clone() };
+    Ok(bare(crate::serialize::value_at(p, folder(p))?))
 }
 /// The film that a state of `p` holds (`readable`), with what it names where that is now.
 pub fn film(p: &Project, mut v: Value) -> Result<Project> {
@@ -221,9 +286,9 @@ pub fn film(p: &Project, mut v: Value) -> Result<Project> {
     as_here(p, &mut q);
     Ok(q)
 }
-/// The same of all of them, as far as they can be read.
+/// The same of all of them, those that can be read.
 pub fn films(p: &Project) -> Vec<Result<Project>> {
-    readable(&p.snapshots).into_iter().map(|v| film(p, v)).collect()
+    each(&p.snapshots).into_iter().flatten().map(|v| film(p, v)).collect()
 }
 /// A state names its files where they lay when it was kept. What is not there any more lies where the film has the same recording now, or beside others of its folder that the film has found elsewhere.
 fn as_here(p: &Project, q: &mut Project) {
@@ -277,8 +342,8 @@ pub fn stay(p: &mut Project, lie: &BTreeMap<Id, (String, String)>) {
     }
     let base = folder(p).map(Path::to_path_buf);
     let mut any = false;
-    let mut values = readable(&p.snapshots);
-    for v in &mut values {
+    let mut values = each(&p.snapshots);
+    for v in values.iter_mut().flatten() {
         let has = |v: &Value, id: &Id| v["media"].get(id.to_string()).is_some();
         if !lie.keys().any(|id| has(v, id)) {
             continue;
@@ -299,10 +364,9 @@ pub fn stay(p: &mut Project, lie: &BTreeMap<Id, (String, String)>) {
         }
     }
     if any {
-        let mut all = std::mem::take(&mut p.snapshots);
-        let rest = all.split_off(values.len());
-        p.snapshots = chain(all.into_iter().zip(values).map(|(s, v)| (Snapshot { hash: hash(&v), ..s }, v)).collect());
-        p.snapshots.extend(rest)
+        let (whole, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut p.snapshots).into_iter().zip(values).partition(|x| x.1.is_some());
+        p.snapshots = chain(whole.into_iter().filter_map(|(s, v)| { let v = v?; Some((Snapshot { hash: hash(&v).into(), ..s }, v)) }).collect());
+        p.snapshots.extend(rest.into_iter().map(|x| x.0))
     }
 }
 /// The folder that something went from and the one that it went to: the first in which both places differ, from behind.
@@ -323,11 +387,11 @@ mod tests {
     /// One who shares a film has moved media, so that a state of it names its files elsewhere (`stay`); another one has made a state meanwhile: both are there and can be read.
     #[test]
     fn a_state_that_names_its_files_elsewhere() {
-        let one = |uid: &str, at: u64, v: &Value| (Snapshot { uid: uid.into(), name: uid.into(), at, hash: hash(v), ..Default::default() }, v.clone());
+        let one = |uid: &str, at: u64, v: &Value| (Snapshot { uid: uid.into(), name: uid.into(), at, hash: hash(v).into(), ..Default::default() }, v.clone());
         let (a, b) = (json!({"media": {"7": {"path": "/old/B.mp4"}}, "n": 1}), json!({"media": {"7": {"path": "/new/B.mp4"}}, "n": 1}));
         let c = json!({"media": {"7": {"path": "/old/B.mp4"}}, "n": 2});
         let (ours, theirs) = (chain(vec![one("a", 1, &b)]), chain(vec![one("a", 1, &a), one("c", 2, &c)]));
-        let want: Vec<Snapshot> = [&ours[0], &theirs[1]].map(|s| Snapshot { state: Arc::default(), ..s.clone() }).into();
+        let want: Vec<Snapshot> = [&ours[0], &theirs[1]].map(|s| Snapshot { state: NamedState::default(), ..s.clone() }).into();
         for (l, more) in [(&theirs, &ours), (&ours, &theirs)] {
             let v = made_of(want.clone(), l, more);
             assert_eq!(readable(&v), [b.clone(), c.clone()]);

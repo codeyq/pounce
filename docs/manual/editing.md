@@ -358,7 +358,7 @@ A movie of a render in place is a picture of the output of the timeline: light a
 
 ## Macros
 
-Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. `macro` lists, edits, saves to files and imports them and gives them parameters. When nobody knows who made a macro (it is from an older version, or the agent that made it was removed) and it does more than edit, you are shown what it does and asked once whether it is yours.
+Record macro (menu Pounce, Macros) keeps the commands that you use, Run macro 1 to 9 run them again and can be given keys. A macro is for the clips that it was recorded on: where others are chosen, the notice says which clips it changed. `macro` lists, edits, saves to files and imports them and gives them parameters. When nobody knows who made a macro (it is from an older version, or the agent that made it was removed) and it does more than edit, you are shown what it does and asked once whether it is yours.
 
 ## Assembling by machine
 

@@ -468,7 +468,7 @@ pub struct Lens {
     pub across: bool,
 }
 /// The homography that takes four points to four others.
-fn four(a: &[P2; 4], b: &[P2; 4]) -> Option<Mat3> {
+pub fn four(a: &[P2; 4], b: &[P2; 4]) -> Option<Mat3> {
     let mut m = [[0.0f64; 9]; 8];
     for i in 0..4 {
         let ([x, y], [u, v]) = (a[i], b[i]);

@@ -10,7 +10,7 @@ use pn_base::*;
 use pn_commands::{App, UiHost};
 use pn_model::TrackKind;
 use pn_ui::core::{auto, doer::HOLDING};
-use pn_ui::prelude::{Event, Flags, FrameOut, Id as WidgetId, Persist, Role, Tree, Ui, Waker};
+use pn_ui::prelude::{AtHand, Event, Flags, FrameOut, Id as WidgetId, Persist, Role, Tree, Ui, Waker};
 use pn_ui::render::{FrameOpts, Renderer, png};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -34,6 +34,8 @@ struct Req {
     ran: Option<u32>,
     /// Who asked.
     by: String,
+    /// Since when it waits for the person to let go.
+    waits: Option<Instant>,
 }
 /// What becomes of a request: exactly one of them.
 const BEGUN: u8 = 1;
@@ -149,6 +151,7 @@ pub struct Host {
 }
 /// Longest wait for a person to let go of a button or a key.
 const HOLD: Duration = Duration::from_secs(2);
+const OPEN: &str = "the person has a menu or a popover open, or holds something, which is for what is chosen now";
 /// Where the person is asked something, nobody else presses: no answer is given by a hand that is not theirs, and none is prepared.
 const ASKED: &str = "a question is open in the window: the person at this Mac answers requests of agents and all other questions, nobody does by operating the interface, and nothing is pressed there meanwhile";
 /// Nobody else is in a replay.
@@ -175,7 +178,7 @@ impl Host {
         let state = Arc::new(AtomicU8::new(0));
         let limit = *self.limit.lock();
         let asked = Instant::now();
-        self.m.lock().queue.push_back(Req { what, reply: tx, state: state.clone(), ran: None, by: pn_model::actor() });
+        self.m.lock().queue.push_back(Req { what, reply: tx, state: state.clone(), ran: None, by: pn_model::actor(), waits: None });
         let w = self.waker.lock().clone();
         w.wake();
         loop {
@@ -231,6 +234,21 @@ impl Host {
             // a person is typing: what is typed comes first, as before a click; a request that would take the field away waits for it
             if let What::Control(op, a) = &r.what {
                 let moves = matches!(op.as_str(), "select" | "page" | "set_view" | "split") || op == "command" && r.ran.is_none() && !a["value"].is_null();
+                // (what is chosen stays as it is under an open menu or popover, and under a pull: they are for that)
+                let holds = match ui.at_hand() {
+                    Some(AtHand::Open | AtHand::Held) if moves => Some(OPEN),
+                    _ if op == "command" && r.ran.is_none() && ui.person_menu() => Some(OPEN),
+                    _ => None,
+                };
+                if let Some(why) = holds {
+                    if r.waits.get_or_insert_with(Instant::now).elapsed() < HOLD {
+                        self.m.lock().queue.push_back(r);
+                        ui.repaint();
+                    } else {
+                        let _ = r.reply.send(Err(anyhow!("{op} did nothing: {why}. Try it again when they are done")));
+                    }
+                    continue;
+                }
                 match if moves { ui.settle_first() } else { Some(true) } {
                     Some(true) => {}
                     None => {

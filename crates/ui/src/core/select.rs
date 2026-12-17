@@ -528,6 +528,10 @@ impl<'a, K: Clone + Eq + Hash + 'static> Items<'a, K> {
         if c.starts_with("object.") && ui.verbs_claimed() {
             return;
         }
+        // … and an edge or a slider its steps
+        if c.starts_with("object.nudge") && ui.value_has_keys() && ui.m.value_keys != self.id {
+            return;
+        }
         // the arrows are for the collection that has the keyboard, whatever is chosen elsewhere
         let goes = matches!(c.as_str(), "selection.prev" | "selection.next" | "selection.first" | "selection.last");
         let keys = ui.list_with_keys();

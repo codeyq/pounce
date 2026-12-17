@@ -117,6 +117,30 @@ fn contrast_is_what_was_chosen() {
 fn picture(r: &mut Rig) -> Vec<u8> {
     r.h.pixels().unwrap()
 }
+/// So many pixels of two pictures are not alike.
+fn unlike(a: &[u8], b: &[u8]) -> usize {
+    a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 8)).count()
+}
+/// More than this is no number in a bar that has changed.
+const FEW: usize = 400;
+/// The window is at rest: the picture of the viewer is there in full (with a full machine that takes seconds), and for longer than anything in the window lasts by itself nothing has changed. (The line
+/// "3 clips offline" has its colour for two seconds of the window's time and is as the panel then: where that fell between two pictures of a movement, it was taken for one.)
+fn at_rest(r: &mut Rig) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let was = picture(r);
+        let from = r.h.ui.time();
+        while r.h.ui.time() - from < 2.5 {
+            r.step();
+        }
+        let whole = r.sh.s.app.engine.playback.current().is_some_and(|c| c.complete) && !r.sh.s.viewer.draft;
+        if whole && unlike(&was, &picture(r)) <= FEW {
+            return;
+        }
+        assert!(std::time::Instant::now() < end, "the window never rests (the picture is there: {whole})");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
 /// What opens, closes, scrolls and moves, as scripts: (name, what is done before, what is done).
 const MOVES: [(&str, &str, &str); 7] = [
     ("a menu", "", "rclick edit/timeline/V1/header"),
@@ -148,23 +172,15 @@ fn reduced_motion_moves_nothing() {
                 r.run(before);
                 r.settle();
             }
-            // (pictures of the footage come in by themselves: what is seen is at rest before it is done)
-            for _ in 0..100 {
-                let was = picture(&mut r);
-                r.settle();
-                if picture(&mut r) == was {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            // (what comes or goes by itself is there or gone before it is done)
+            at_rest(&mut r);
             r.run(now);
             let at = picture(&mut r);
             r.settle();
             r.settle();
             let after = picture(&mut r);
-            let n = at.chunks(4).zip(after.chunks(4)).filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 8)).count();
             seen.insert(what);
-            if n > 400 {
+            if unlike(&at, &after) > FEW {
                 moved.entry(still).or_default().push(what);
             }
         }
@@ -250,6 +266,8 @@ fn text_is_as_large_as_was_chosen() {
         let o = Obj::Clip(r.clip(0));
         r.sh.s.click(o, None);
         r.settle();
+        // (the mark of a draft stands in the viewer until the picture is there in full, and is no control that a size takes away)
+        at_rest(&mut r);
         assert_eq!(r.h.ui.opts.scale, *k);
         let h = heights(&mut r);
         let drawn = r.h.ui.draw.scale;

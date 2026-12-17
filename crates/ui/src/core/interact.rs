@@ -116,7 +116,7 @@ pub struct Response {
     pub began: bool,
     /// Last change of an edit gesture (close the undo step).
     pub ended: bool,
-    /// The gesture was cancelled with Escape and the value restored.
+    /// The gesture was cancelled with Escape and the value restored. It was not let go then: `released` and `drag_ended` are never said beside it, so that nobody carries out what is taken back.
     pub cancelled: bool,
 }
 impl Response {
@@ -235,6 +235,7 @@ impl Ui {
         (u16::MAX, Id::NONE)
     }
     pub(crate) fn begin_interact(&mut self) {
+        self.m.cancelled = std::mem::replace(&mut self.m.cancelled_next, Id::NONE);
         let p = self.input.mouse;
         let (layer, hot) = if self.input.inside || self.input.any_down() { self.pick(p) } else { (u16::MAX, Id::NONE) };
         self.m.hot = hot;
@@ -502,6 +503,10 @@ impl Ui {
                 self.m.active = None;
             }
         }
+        // (Esc ended it, and nobody took that before: `end_commands`)
+        if self.m.cancelled == id && !id.is_none() {
+            (o.cancelled, o.released, o.drag_ended) = (true, false, false);
+        }
         // from the menu of the control
         if self.m.ask.press.is_some_and(|p| p.0 == id) && sense.has(Sense::CLICK) {
             self.m.ask.press = None;
@@ -572,6 +577,11 @@ impl Ui {
         }
         back
     }
+    /// Esc for what is on without being held (a tool, a range, something that is looked for): not while something is pulled, which comes first, whoever is asked before whom (G-26). One step per
+    /// press: the next Esc is for it.
+    pub fn esc_of_tool(&mut self) -> bool {
+        !self.m.active.is_some_and(|a| a.dragging) && self.m.dnd.is_none() && self.input.take(Mods::NONE, Key::Escape)
+    }
     /// The same for a gesture whose sizes are kept (`persist`): what stands under `keys` is as it was when the press began, also where nothing stood.
     pub fn kept_back(&mut self, o: &Response, keys: &[&str]) -> bool {
         let id = o.id.child("kept");
@@ -591,6 +601,26 @@ impl Ui {
             }
         }
         back
+    }
+    /// The same for a value of the view that its owner keeps: it is what it was when the press began. Asked before anything is done with the drag of this pass; true: it was
+    /// put back.
+    pub fn put_back<T: Clone + 'static>(&mut self, o: &Response, v: &mut T) -> bool {
+        let id = o.id.child("was");
+        if o.cancelled {
+            let was = self.remove_state::<Option<T>>(id).flatten();
+            let back = was.is_some();
+            if let Some(w) = was {
+                *v = w;
+                self.relayout();
+            }
+            return back;
+        }
+        if o.pressed {
+            *self.state::<Option<T>>(id) = Some(v.clone());
+        } else if !o.held && !o.dragging && self.state_ref::<Option<T>>(id).is_some() {
+            self.remove_state::<Option<T>>(id);
+        }
+        false
     }
     /// Capture the pointer for another widget (for example a curve point created by the press).
     pub fn grab(&mut self, id: Id) {

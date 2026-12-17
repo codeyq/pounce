@@ -5,7 +5,7 @@ use pn_model::*;
 use std::sync::Arc;
 
 /// Parameters that move a clip's picture in the frame.
-const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "distort_edge", "stab_strength", "stab_zoom", "input_position", "input_zoom", "input_rotation", "input_pitch", "input_yaw", "input_flip_h", "input_flip_v"];
+pub(crate) const MOVES: &[&str] = &["position", "zoom", "rotation", "orient", "anchor", "pitch", "yaw", "flip_h", "flip_v", "distort", "distort_edge", "stab_strength", "stab_zoom", "input_position", "input_zoom", "input_rotation", "input_pitch", "input_yaw", "input_flip_h", "input_flip_v"];
 
 /// What may be another one of a track: how many clips lie before it as they did, and the clips that are not the same ones any more.
 fn parts<'a>(old: &'a Track, new: &'a Track) -> (usize, &'a [ClipRef], &'a [ClipRef]) {

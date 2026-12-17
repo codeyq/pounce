@@ -71,7 +71,7 @@ pub fn paint(ui: &mut Ui, q: &Sequence, t: Time, pic: &Pic) {
 /// Drawing by hand; true while it goes on.
 pub fn draw(ui: &mut Ui, s: &mut Session, q: &Sequence, pic: &Pic) -> bool {
     let Some(mut m) = s.viewer.annotate.clone() else { return false };
-    if s.f.playing || ui.input.take(Mods::NONE, Key::Escape) {
+    if s.f.playing || ui.esc_of_tool() {
         s.viewer.annotate = None;
         ui.repaint();
         return false;
@@ -88,6 +88,14 @@ pub fn draw(ui: &mut Ui, s: &mut Session, q: &Sequence, pic: &Pic) -> bool {
     let round = |x: f32| (x * 1e5).round() / 1e5;
     let at = |p: Vec2| [round(((p.x - pic.rect.x) / pic.rect.w.max(1.0)).clamp(0.0, 1.0)), round(((p.y - pic.rect.y) / pic.rect.h.max(1.0)).clamp(0.0, 1.0))];
     let here = at(ui.input.mouse);
+    if o.cancelled {
+        // (what was drawn so far is given up, and the tool stays)
+        m.down = false;
+        m.points.clear();
+        s.viewer.annotate = Some(m);
+        ui.repaint();
+        return true;
+    }
     if o.pressed && o.button == MouseButton::Left {
         (m.down, m.points) = (true, vec![at(o.origin)]);
     } else if m.down && o.held {

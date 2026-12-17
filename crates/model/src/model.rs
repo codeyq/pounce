@@ -709,13 +709,19 @@ pub struct MaskStroke {
     #[serde(skip_serializing_if = "dflt")] pub kept: String,
     /// How much of it there is, 0..1: several strokes over each other come to more.
     #[serde(skip_serializing_if = "is_one32")] pub flow: f32,
+    /// Of a thing on a photo that somebody pressed on: where.
+    #[serde(skip_serializing_if = "Option::is_none")] pub pressed_at: Option<[f32; 2]>,
+    /// How wide that press was, heights of the photo (0: as wide as one is when nothing says it).
+    #[serde(skip_serializing_if = "dflt")] pub pressed_with: f32,
+    /// Of the things that the press can mean: which one this is, from 1, and how many there are. 0: nobody looked.
+    #[serde(skip_serializing_if = "dflt")] pub meant: [u8; 2],
 }
 impl MaskStroke {
     /// Strokes of a window, and points of one.
     pub const MOST: usize = 512;
     pub const POINTS: usize = 2048;
 }
-impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, media: 0, points: vec![], press: vec![], kept: String::new(), flow: 1.0 } } }
+impl Default for MaskStroke { fn default() -> Self { MaskStroke { erase: false, radius: 0.02, soft: 0.5, frame: 0, first: 0, last: 0, media: 0, points: vec![], press: vec![], kept: String::new(), flow: 1.0, pressed_at: None, pressed_with: 0.0, meant: [0; 2] } } }
 /// What a segmentation looks for.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", remote = "Self")]
@@ -765,6 +771,9 @@ pub struct Outline {
     #[serde(skip_serializing_if = "Vec::is_empty")] pub who: Vec<(Id, [f32; 2])>,
     /// It comes of a list of everything that was found: what the list had at this place, as it was; not what a press there is (which looks closer).
     #[serde(skip_serializing_if = "dflt")] pub listed: bool,
+    /// The way in which it was looked for when somebody had it made again (`pn_vision::mask::WAY` of that version); 0: as it was found first. Another way is another mask: the one before stays, and comes
+    /// back when making again is undone.
+    #[serde(skip_serializing_if = "dflt")] pub way: u32,
 }
 impl Outline {
     /// What it asks for in a photo. None: who is meant is not in it.
@@ -773,7 +782,7 @@ impl Outline {
             return Some(std::borrow::Cow::Borrowed(self));
         }
         let at = self.who.iter().find(|w| w.0 == media)?.1;
-        Some(std::borrow::Cow::Owned(Outline { of: self.of, at: Some(at), frame: self.frame, first: self.first, last: self.last, size: self.size, quad: self.quad, who: vec![], listed: self.listed }))
+        Some(std::borrow::Cow::Owned(Outline { of: self.of, at: Some(at), frame: self.frame, first: self.first, last: self.last, size: self.size, quad: self.quad, who: vec![], listed: self.listed, way: self.way }))
     }
 }
 
@@ -897,6 +906,8 @@ pub enum NodeType { #[default] Corrector, Parallel, Layer, Splitter, Combiner, F
 pub struct Node {
     pub id: Id, #[serde(rename = "type")] pub kind: NodeType,
     #[serde(skip_serializing_if = "dflt")] pub label: String,
+    /// Whom or what it covers in its clip, as `privacy` found them: `person:1, plate:2`. "" = it is no cover, whatever it is called (`edit::is_cover`).
+    #[serde(skip_serializing_if = "dflt")] pub hides: String,
     /// Marks the node in the graph.
     #[serde(skip_serializing_if = "dflt")] pub color: LabelColor,
     #[serde(skip_serializing_if = "is_true")] pub enabled: bool,
@@ -937,7 +948,7 @@ pub struct Node {
     /// Of a photograph: what it does was found for a rendering in which bright blue keeps its colour for longer, and so the photograph is rendered.
     #[serde(skip_serializing_if = "dflt")] pub late_blue: bool,
 }
-impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false, inside: 0, output: 0, late_blue: false } } }
+impl Default for Node { fn default() -> Self { Node { id: 0, kind: NodeType::Corrector, label: String::new(), hides: String::new(), color: LabelColor::None, enabled: true, held: false, pos: [0.0; 2], inputs: vec![0], key_in: 0, params: ParamSet::default(), curves: Curves::default(), shapes: vec![], windows: vec![], lut: String::new(), lut_mix: 1.0, fx: String::new(), strokes: vec![], warp: vec![], shared: String::new(), shared_at: Time::ZERO, locked: false, inside: 0, output: 0, late_blue: false } } }
 impl Window {
     /// Its points at a moment. Of two outlines with as many points each goes its way; of others the nearer one is there.
     pub fn points_at(&self, t: Time) -> std::borrow::Cow<'_, [[f32; 2]]> {
@@ -1020,6 +1031,10 @@ impl Serialize for Grade {
 impl<'de> Deserialize<'de> for Grade {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let mut g = Grade::deserialize(d)?;
+        // (up to 0.19.0 a cover was known by its name alone)
+        for n in g.nodes.iter_mut().filter(|n| n.hides.is_empty()) {
+            n.hides = n.label.strip_prefix(crate::edit::COVER).unwrap_or_default().into()
+        }
         // (what stands beside it is its: what a version before 8 kept; a file of before said it inside only)
         if let Some(h) = g.hdr_beside.take() {
             g.pipeline.hdr = Some(h)
@@ -1043,24 +1058,36 @@ impl Grade {
     pub fn node_mut(&mut self, id: Id) -> Option<&mut Node> { self.nodes.iter_mut().find(|n| n.id == id) }
     /// One node by itself: what the whole grade remembers of it is no longer true.
     pub fn set_enabled(&mut self, id: Id, on: bool) -> bool { self.node_mut(id).map(|n| (n.enabled, n.held) = (on, false)).is_some() }
-    /// Everything off; which nodes that took is remembered.
+    /// Everything off; which nodes that took is remembered. What covers somebody stays, and what it stands in: it goes off by its own switch alone.
     pub fn switch_off(&mut self) {
-        for n in &mut self.nodes {
+        let mut stays: Vec<Id> = self.nodes.iter().filter(|n| crate::edit::is_cover(n)).map(|n| n.id).collect();
+        let mut k = 0;
+        while let Some(i) = stays.get(k).copied() {
+            stays.extend(self.node(i).map(|n| n.inside).filter(|i| *i != 0 && !stays.contains(i)));
+            k += 1
+        }
+        for n in self.nodes.iter_mut().filter(|n| !stays.contains(&n.id)) {
             n.held = n.enabled || self.off && n.held;
             n.enabled = false
         }
         self.off = true
     }
+    /// Nothing of it is on, but for what covers somebody.
+    pub fn is_off(&self) -> bool {
+        let own = || self.nodes.iter().filter(|n| !crate::edit::is_cover(n));
+        !self.nodes.is_empty() && if own().next().is_some() { own().all(|n| !n.enabled) } else { self.nodes.iter().all(|n| !n.enabled) }
+    }
     /// Brings back exactly what went off with the whole. Without that memory (a project of an older version) a grade of which nothing is on goes on
     /// as a whole, and those nodes are returned; one with a node on is on, and its nodes stay as they are.
     pub fn switch_on(&mut self) -> Vec<Id> {
         let known = std::mem::take(&mut self.off);
-        let all = !known && self.nodes.iter().all(|n| !n.enabled);
+        let all = !known && self.is_off();
         let mut on = vec![];
         for n in &mut self.nodes {
             let held = std::mem::take(&mut n.held);
+            let was = n.enabled;
             n.enabled |= all || known && held;
-            if all {
+            if all && !was {
                 on.push(n.id)
             }
         }
@@ -1373,6 +1400,8 @@ pub struct Clip {
     /// A photo of an album that 0.4 saved: its perspective, its vignette and how large its effects are go by the frame of the album, as they did then (they go by the
     /// photo now, whatever the shape of its album is). Opening sets it where it makes a difference (`older`), so that the photo looks as it did.
     #[serde(skip_serializing_if = "dflt")] pub by_frame: bool,
+    /// The way (`Outline::way`) in which that was looked for in its recording which its effects go by (the sky, who and what is there, depth, faces), when somebody had it made again.
+    #[serde(skip_serializing_if = "dflt")] pub way: u32,
     /// What it has for targets (`trims`), by their names in order.
     #[serde(skip_serializing_if = "dflt")] pub trims: Vec<Arc<crate::trims::Trim>>,
     /// Title: schemas::title(); Generator: schemas::generator(generator).
@@ -1415,13 +1444,18 @@ pub struct Clip {
     /// The HDR light of its grade in use and of its versions, by their names, beside them: versions before 8 name versions by their place
     /// (`twin`). Only while the clip is written or read; it is always empty, and the grades have it (so it takes no more room than a pointer).
     #[doc(hidden)] #[serde(rename = "hdrs", skip_serializing_if = "Option::is_none")] pub hdrs_beside: Option<Box<crate::twin::ClipLights>>,
+    /// What it showed when somebody looked at it to cover who is in it (`looked`).
+    #[serde(skip_serializing_if = "Option::is_none")] pub looked: Option<Arc<crate::looked::Looked>>,
+    /// The version of its source that it shares, where it has covers behind that (`edit::is_cover`): versions up to 0.19.0 take them away with the next step, so that for them it is a
+    /// grade of its own (`twin`). Only while the clip is written or read; it is always empty, and `shared` has it.
+    #[doc(hidden)] #[serde(rename = "shares", skip_serializing_if = "Option::is_none")] pub shares_beside: Option<Box<crate::twin::Shares>>,
 }
 /// The HDR light of its grades stands beside them too (`twin`).
 impl Serialize for Clip {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match crate::twin::clip_out(self) {
-            None => Clip::serialize(self, s),
-            l => Clip::serialize(&Clip { hdrs_beside: l.map(Box::new), ..self.clone() }, s),
+        match (crate::twin::clip_out(self), crate::twin::shares_out(self)) {
+            (None, None) => Clip::serialize(self, s),
+            (l, of) => Clip::serialize(&Clip { hdrs_beside: l.map(Box::new), shared: if of.is_some() { String::new() } else { self.shared.clone() }, shares_beside: of.map(Box::new), ..self.clone() }, s),
         }
     }
 }
@@ -1431,12 +1465,15 @@ impl<'de> Deserialize<'de> for Clip {
         if let Some(l) = c.hdrs_beside.take() {
             crate::twin::clip_back(&mut c, *l)
         }
+        if let Some(x) = c.shares_beside.take() {
+            crate::twin::shares_back(&mut c, *x)
+        }
         Ok(c)
     }
 }
 impl Default for Clip {
     fn default() -> Self {
-        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), connected: Connection::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), by_ai: Default::default(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, by_frame: false, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None, hdrs_beside: None }
+        Clip { id: 0, link: 0, kind: ClipKind::Media, media: 0, sequence: 0, comp: 0, runs: vec![], stream: 0, conform_lock: false, input: Default::default(), burn: Default::default(), connected: Connection::default(), angle: 0, angle_grade: AngleGrade::Over, grade_off: false, takes: vec![], take: 0, name: String::new(), enabled: true, off_with: 0, label: LabelColor::None, flags: vec![], note: String::new(), by_ai: Default::default(), role: String::new(), start: Time::ZERO, dur: Time::ZERO, src_in: Time::ZERO, speed: 1.0, reverse: false, freeze: false, preserve_pitch: true, retime: RetimeMode::Nearest, flow: Flow::default(), remap: vec![], key_origin: Time::ZERO, video: ParamSet::default(), fx: vec![], grade: None, versions: vec![], shared: String::new(), group: 0, by_frame: false, way: 0, trims: vec![], gen_params: ParamSet::default(), generator: String::new(), stabilization: None, audio: ParamSet::default(), afx: vec![], channel_mode: 0, channel_order: vec![], fade_in: Time::ZERO, fade_out: Time::ZERO, fade_in_part: Beyond::default(), fade_out_part: Beyond::default(), life: Beyond::default(), head: None, tail: None, keys_go: KeysGo::Content, keys_from: None, markers: vec![], data: None, words: vec![], others: None, hdrs_beside: None, looked: None, shares_beside: None }
     }
 }
 /// d * |speed| rounded up (exact for rational speeds). Every source position is rounded this one way: a frame that starts exactly at

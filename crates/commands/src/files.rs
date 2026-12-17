@@ -961,10 +961,13 @@ mod tests {
             ("panels.rs", "write_atomic(", 1),
             ("recent.rs", "remove_file(", 1),
             ("recent.rs", "write_atomic(", 2),
-            ("steps.rs", "append_own(", 2),
-            // (Pounce's own: the steps of earlier sessions of a project that is locked with a key are not kept)
+            ("steps.rs", "append_own(", 1),
+            // (Pounce's own: steps that were put aside and are in the history again)
             ("steps.rs", "remove_file(", 1),
             ("steps.rs", "write_atomic(", 1),
+            // (Pounce's own: steps of earlier sessions that cannot be read are put aside; the newest of those stay, and none of a project that is locked with a key)
+            ("steps/kept.rs", "remove_file(", 2),
+            ("steps/kept.rs", "rename_new(", 1),
             // (the library: a look of an ACES Metadata File as a LUT, never over anything)
             ("tools/amf.rs", "write_output(", 1),
             ("tools/color.rs", "rename_new(", 4),
@@ -1047,7 +1050,7 @@ mod tests {
             // (the picture of a wipe: a new name)
             ("tools/vision/wipe.rs", "write_output(", 1),
             ("versions.rs", "fs::rename(", 1),
-            // (and the file of the steps of a project that is locked)
+            // (and the history of the photos of a project that is locked)
             ("versions.rs", "remove_file(", 2),
             ("versions.rs", "rename_new(", 1),
             ("updates.rs", "fs::copy(", 1),

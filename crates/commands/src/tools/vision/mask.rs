@@ -68,6 +68,11 @@ fn missing(s: &Shot, o: &Outline) -> Vec<Outline> {
     let Some(o) = o.in_photo(s.f.media.id) else { return vec![] };
     pieces(&o, first, last).into_iter().filter(|o| !at_home(&s.f, o).is_file()).collect()
 }
+/// Whether the masks of an outline that a clip needs are there as this version finds them (`mask::WAY`).
+fn today(s: &Shot, o: &Outline) -> bool {
+    let (first, last) = s.used();
+    o.in_photo(s.f.media.id).is_none_or(|o| pieces(&o, first, last).iter().all(|o| MaskTrack::is_of_today(&at_home(&s.f, o))))
+}
 /// Makes masks of clips.
 fn produce(c: &Ctx, todo: &[(Shot, Outline)]) -> Result<()> {
     let share = shares(todo.iter().map(|(s, o)| (o.last - o.first + 1) as f64 / s.f.fps()));
@@ -140,7 +145,7 @@ fn list(app: &App, a: &Args) -> Result<Out> {
         .collect();
     let windows: Vec<Value> = outlines(&app.project(), &s.clip)
         .iter()
-        .map(|x| json!({"window": format!("window:{}", x.window), "node": format!("node:{}/{}", x.owner, x.node), "outline": x.outline, "missing": !missing(&s, &x.outline).is_empty()}))
+        .map(|x| json!({"window": format!("window:{}", x.window), "node": format!("node:{}/{}", x.owner, x.node), "outline": x.outline, "missing": !missing(&s, &x.outline).is_empty(), "earlier": missing(&s, &x.outline).is_empty() && !today(&s, &x.outline)}))
         .collect();
     Ok(json!({"clip": cid(s.clip.id), "windows": windows, "files": files}).into())
 }
@@ -183,8 +188,24 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     // a clip, or every clip of the group that a node belongs to
     let shots = match group_of(app, &seq, a)? {
         Some((g, _)) => members(app, &seq, g)?,
-        None => vec![Shot::seen(app, &seq, a.clip("clip", app, &seq)?)?],
+        None => {
+            // (a node says whose it is)
+            let of_node = match a.str("target").filter(|_| a.bool("again") == Some(true) && a.get("clip").is_none()) {
+                Some(t) => match params::resolve(app, &seq, t)? {
+                    params::Target::Node(k, _) => Some(k),
+                    _ => {
+                        let clip = "<clip>";
+                        bail!("target: use a node address, node:{clip}/<node> or node:<group>/<node> (group:<id> for its first one)")
+                    }
+                },
+                None => None,
+            };
+            vec![Shot::seen(app, &seq, match of_node { Some(id) => id, None => a.clip("clip", app, &seq)? })?]
+        }
     };
+    if a.bool("again") == Some(true) {
+        return anew(app, c, a, &seq, &shots);
+    }
     let (mut todo, mut made) = (vec![], vec![]);
     for s in &shots {
         for x in outlines(&p, &s.clip) {
@@ -196,25 +217,11 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
         // what its effects go by, or what was asked for
         let mut wanted = pn_render::mattes::wanted(&p, &s.clip);
-        let asked = match a.str("subject") {
-            Some("depth") => Some(mask::depth()),
-            Some("sky") => Some(mask::sky()),
-            Some("faces") => Some(mask::faces()),
-            _ => None,
-        };
-        wanted.extend(asked.filter(|o| !wanted.contains(o)));
+        wanted.extend(asked_for(a, &s.clip).filter(|o| !wanted.contains(o)));
         for o in wanted {
             let parts = missing(s, &o);
             if !parts.is_empty() {
-                let what = match o.of {
-                    OutlineOf::Depth => "depth",
-                    OutlineOf::Sky => "sky",
-                    OutlineOf::Faces => "faces",
-                    OutlineOf::Surface => "surface",
-                    OutlineOf::People => "people",
-                    _ => "things",
-                };
-                made.push(format!("{what} of {}", cid(s.clip.id)))
+                made.push(called(&o, &s.clip))
             }
             todo.extend(parts.into_iter().map(|o| (s.clone(), o)))
         }
@@ -229,6 +236,107 @@ fn again(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         o["note"] = json!("found as this version finds them: where an earlier version had made them they may lie otherwise, look at them")
     }
     Ok(o.into())
+}
+/// What was asked for by its kind, as the effects of this clip would have it.
+fn asked_for(a: &Args, c: &Clip) -> Option<Outline> {
+    let o = match a.str("subject") {
+        Some("depth") => mask::depth(),
+        Some("sky") => mask::sky(),
+        Some("faces") => mask::faces(),
+        _ => return None,
+    };
+    Some(Outline { way: c.way, ..o })
+}
+fn called(o: &Outline, c: &Clip) -> String {
+    let what = match o.of {
+        OutlineOf::Depth => "depth",
+        OutlineOf::Sky => "sky",
+        OutlineOf::Faces => "faces",
+        OutlineOf::Surface => "surface",
+        OutlineOf::People => "people",
+        _ => "things",
+    };
+    format!("{what} of {}", cid(c.id))
+}
+/// `again`: masks that are there, too, as this version finds them (`mask::WAY`): those of the outlines of a clip or of a group, or of one node of it, and what the effects of the clip go by. One step; the
+/// masks from before keep their files, and undo brings them back. What this version found itself already is left alone.
+fn anew(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, shots: &[Shot]) -> Result<Out> {
+    use crate::tools::photo::parts;
+    let p = app.project();
+    let group = group_of(app, seq, a)?;
+    let only = match (group, a.str("target"), shots) {
+        (Some((_, n)), _, _) => Some(n).filter(|n| *n != 0),
+        (None, Some(t), [s]) => Some(node_of(app, seq, t, s.clip.id)?),
+        _ => None,
+    };
+    let meant = |owner: Id, node: Id, s: &Shot| owner == group.map_or(s.clip.id, |g| g.0) && only.is_none_or(|n| n == node);
+    let (mut todo, mut made) = (vec![], vec![]);
+    // (an outline of a group is made again in each of its clips when it is of an earlier version in one)
+    let (mut windows, mut clips, mut things, mut leads) = (std::collections::BTreeSet::new(), vec![], vec![], Default::default());
+    for s in shots {
+        windows.extend(outlines(&p, &s.clip).iter().filter(|x| meant(x.owner, x.node, s) && !today(s, &x.outline)).map(|x| (x.owner, x.node, x.window)))
+    }
+    for s in shots {
+        for x in outlines(&p, &s.clip).into_iter().filter(|x| windows.contains(&(x.owner, x.node, x.window))) {
+            made.push(format!("window:{}", x.window));
+            todo.extend(missing(s, &Outline { way: mask::WAY, ..x.outline }).into_iter().map(|o| (s.clone(), o)))
+        }
+        // (a surface is followed by the corners that somebody set: `fx op=corners` does it anew)
+        let mut wanted: Vec<Outline> = if only.is_none() { pn_render::mattes::wanted(&p, &s.clip) } else { vec![] };
+        wanted.extend(asked_for(a, &s.clip).filter(|o| !wanted.contains(o)));
+        wanted.retain(|o| o.of != OutlineOf::Surface);
+        if wanted.iter().any(|o| !today(s, o)) {
+            clips.push(s.clip.id);
+            for o in wanted {
+                made.push(called(&o, &s.clip));
+                todo.extend(missing(s, &Outline { way: mask::WAY, ..o }).into_iter().map(|o| (s.clone(), o)))
+            }
+        }
+        // what was pressed on in a photo is a stroke of its own
+        for (owner, node, w) in parts::things(&p, &s.clip).into_iter().filter(|x| meant(x.0, x.1, s)) {
+            for (i, _) in w.paint.iter().enumerate().filter(|(_, t)| t.media == s.f.media.id) {
+                if let Some(t) = parts::found_again(&p, &w, i, &s.f.media, &mut leads)? {
+                    made.push(format!("window:{}", w.id));
+                    things.push((owner, node, w.id, i, t))
+                }
+            }
+        }
+    }
+    made.sort();
+    made.dedup();
+    produce(c, &todo)?;
+    let answer = json!({"clips": shots.iter().map(|s| cid(s.clip.id)).collect::<Vec<_>>(), "made": made});
+    if made.is_empty() {
+        return Ok(with(answer, json!({"note": "everything is as this version finds it already"})).into());
+    }
+    let r = app.mutate(a, "Make outlines again", |p| {
+        for s in shots {
+            bound::same(p, seq.id, &s.clip, bound::Same::Part)?
+        }
+        for id in &clips {
+            p.clip_mut(seq.id, *id)?.way = mask::WAY
+        }
+        let mut of: std::collections::BTreeMap<Id, Vec<(Id, Id, Option<(usize, MaskStroke)>)>> = Default::default();
+        windows.iter().for_each(|(o, n, w)| of.entry(*o).or_default().push((*n, *w, None)));
+        things.iter().for_each(|(o, n, w, i, t)| of.entry(*o).or_default().push((*n, *w, Some((*i, t.clone())))));
+        for (owner, list) in of {
+            let node = list[0].0;
+            ed::mutate_graph(p, seq.id, owner, node, |g| {
+                for (n, w, t) in &list {
+                    let w = crate::there::node(g, *n)?.windows.iter_mut().find(|x| x.id == *w).context("the window is gone")?;
+                    match t {
+                        None => w.outline.as_mut().context("the window is gone")?.way = mask::WAY,
+                        Some((i, t)) => *w.paint.get_mut(*i).context("the window is gone")? = Arc::new(t.clone()),
+                    }
+                }
+                Ok(())
+            })?
+        }
+        Ok(())
+    });
+    let (_, info) = bound::kept(r, || "What was found again is not kept with a project: mask(op=make, again=true) finds it once more".into())?;
+    app.engine.playback.invalidate();
+    Ok(with(with(info, answer), json!({"note": "found as this version finds them; undo brings back those from before"})).into())
 }
 /// An outline window in the grade of a group: everything of a kind in each of its clips.
 fn of_group(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, group: Id, node: Id) -> Result<Out> {
@@ -306,7 +414,7 @@ fn object(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let (first, end) = s.range(app, a)?;
     let at = s.index(app, a, "at")?.clamp(first, end);
     let here = s.shows[at].2;
-    let place = point.map(|p| geom::apply(&s.to_source(at), p).map(|v| v as f32));
+    let place = point.map(|p| s.at_source(at, p).map(|v| v as f32));
     let h = (a.dur("handles", seq.rate)?.unwrap_or(Time::ZERO).max(Time::ZERO).secs() * s.f.fps()).round() as i64;
     let shown = s.shows[first..=end].iter().map(|x| x.2);
     let (lo, hi) = ((shown.clone().min().unwrap_or(0) - h).max(0), (shown.max().unwrap_or(0) + h).min(s.f.src.frame_count() - 1));
@@ -420,7 +528,7 @@ fn point_of(t: &MaskTrack, found: &[(Outline, MaskTrack)], s: &Shot, at: usize) 
     let here = s.shows[at].2;
     let others: Vec<Mask> = found.iter().filter(|x| !std::ptr::eq(&x.1, t)).filter_map(|x| x.1.get(here)).collect();
     let q = inner(&t.get(here)?, others.iter())?;
-    let p = geom::apply(&geom::inverse(&s.to_source(at)), q.map(|v| v as f64));
+    let p = s.at_frame(at, q.map(|v| v as f64));
     p.iter().all(|v| (0.0..1.0).contains(v)).then(|| p.map(|v| round(v, 4)))
 }
 /// What is called so: each thing that stands in the frame is looked at by the classifier of the system, and those that it calls so are followed.
@@ -528,13 +636,13 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
     let at = s.index(app, a, "at")?;
     ensure!(p.len() <= MaskStroke::POINTS, "points: at most {} of one stroke", MaskStroke::POINTS);
     ensure!(w.paint.len() < MaskStroke::MOST, "window:{} has {} strokes already: paint_clear takes them away", w.id, w.paint.len());
-    let m = s.to_source(at);
+    let m = s.way(at);
     let (sw, sh) = s.f.size();
     let own = sw / sh.max(1.0);
     let r = a.f64("radius").unwrap_or(0.02);
     ensure!((0.0005..=1.0).contains(&r), "radius: 0.0005 to 1 heights of the frame");
     // as wide in the picture of the media as it is in the frame
-    let (x, y) = (geom::apply(&m, p[0]), geom::apply(&m, [p[0][0], p[0][1] + r]));
+    let (x, y) = (m.source(p[0]), m.source([p[0][0], p[0][1] + r]));
     let radius = ((y[0] - x[0]) * own).hypot(y[1] - x[1]) as f32;
     let here = s.shows[at].2;
     let (first, last) = match a.get("from").is_some() || a.get("to").is_some() {
@@ -545,7 +653,7 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         }
         false => (here, here),
     };
-    let line: Vec<[f32; 2]> = p.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect();
+    let line: Vec<[f32; 2]> = p.iter().map(|p| m.source(*p).map(|v| v as f32)).collect();
     // (of a photo the picture is kept: strokes come one after the other)
     let kept = match a.bool("to_edges") {
         Some(true) if s.f.src.frame_count() == 1 => mask::keep(&*crate::tools::photo_repair::picture(&s.f.media)?, &line, radius),
@@ -567,6 +675,7 @@ fn paint(app: &App, a: &Args) -> Result<Out> {
         points: line,
         kept,
         flow: flow(a)?,
+        ..Default::default()
     });
     let (_, info) = app.mutate(a, "Paint over mask", |p| {
         bound::same(p, seq.id, &s.clip, bound::Same::Part)?;
@@ -648,9 +757,7 @@ fn window(app: &App, a: &Args, s: &Shot, t: &MaskTrack, (first, at, end): (usize
     }
     // in places of the timeline's frame
     let place = |i: usize, b: &geom::Box2| -> geom::Box2 {
-        let m = geom::inverse(&s.to_source(i));
-        let c: Vec<P2> =
-            [(b.x, b.y), (b.r(), b.y), (b.r(), b.b()), (b.x, b.b())].iter().map(|p| geom::apply(&m, [p.0 as f64, p.1 as f64])).collect();
+        let c: Vec<P2> = [(b.x, b.y), (b.r(), b.y), (b.r(), b.b()), (b.x, b.b())].iter().map(|p| s.at_frame(i, [p.0 as f64, p.1 as f64])).collect();
         let q = geom::bounds(&c);
         geom::Box2::new(q[0] as f32, q[1] as f32, (q[2] - q[0]) as f32, (q[3] - q[1]) as f32)
     };

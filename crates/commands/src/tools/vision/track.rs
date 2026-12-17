@@ -150,8 +150,8 @@ pub(super) fn follow(c: &Ctx, s: &Shot, r: Reach, what: &What, stop: &Stop, live
             // in the source frames that are shown
             let mut by: std::collections::HashMap<i64, Vec<Vec<P2>>> = Default::default();
             for (i, x) in s.shows.iter().enumerate() {
-                let m = s.to_source(i);
-                by.insert(x.2, hidden.get(i).map_or(vec![], |l| l.iter().map(|o| o.iter().map(|p| geom::apply(&m, *p)).collect()).collect()));
+                let m = s.way(i);
+                by.insert(x.2, hidden.get(i).map_or(vec![], |l| l.iter().map(|o| o.iter().map(|p| m.source(*p)).collect()).collect()));
             }
             let at = |f: i64| by.get(&f).cloned().unwrap_or_default();
             Ok(vec![track_behind(&s.f.src, &s.region(region, r.at), from, lo, hi, &o, &at, &ctl, |x, points| {
@@ -173,8 +173,7 @@ pub(super) fn follow(c: &Ctx, s: &Shot, r: Reach, what: &What, stop: &Stop, live
         What::Points(p) | What::Look(p, _) => {
             let adapt = if let What::Look(_, a) = what { *a } else { Adapt::default() };
             let po = PointOptions { adapt, ..Default::default() };
-            let m = s.to_source(r.at);
-            let p: Vec<P2> = p.iter().map(|p| geom::apply(&m, *p)).collect();
+            let p: Vec<P2> = p.iter().map(|p| s.at_source(r.at, *p)).collect();
             let t = track_points(&s.f.src, &p, from, lo, hi, 1920, &po, &ctl, |i, now| {
                 if let Some(l) = live {
                     l.points(i, now)
@@ -189,11 +188,11 @@ pub(super) fn follow(c: &Ctx, s: &Shot, r: Reach, what: &What, stop: &Stop, live
 pub(super) fn on_screen(s: &Shot, r: Reach, t: &PlaneTrack, region: &Region) -> PlaneTrack {
     let aspect = s.aspect();
     let radius = (geom::area(&region.outline_px(aspect, 1.0)) / std::f64::consts::PI).sqrt();
-    let from = s.to_source(r.at);
+    let about = geom::bounds(&region.outline_px(1.0, 1.0));
     let mut out = PlaneTrack { reference: r.at as i64, aspect, center: region.center(), radius, dof: t.dof, samples: vec![] };
     let mut add = |i: usize| -> bool {
         let Some(x) = t.at(s.shows[i].2) else { return false };
-        let m = geom::compose(&geom::inverse(&s.to_source(i)), &geom::compose(&geom::Mat3(x.matrix), &from));
+        let m = s.went(r.at, i, &geom::Mat3(x.matrix), about);
         out.push(PlaneSample { frame: i as i64, matrix: m.0, ..*x });
         true
     };
@@ -223,16 +222,16 @@ pub(super) fn summary(s: &Shot, t: &PlaneTrack) -> Value {
 
 /// What is said of features, in the source frame that is shown as number `at`.
 fn there(s: &Shot, at: usize, c: &Chosen) -> Chosen {
-    let m = s.to_source(at);
+    let m = s.way(at);
     let aspect = s.aspect();
     let (sw, sh) = s.f.size();
     let own = sw / sh.max(1.0);
     // a radius as long as it is upright in the picture
     let far = |p: P2, r: f64| {
-        let (a, b) = (geom::apply(&m, p), geom::apply(&m, [p[0] + r / aspect, p[1]]));
+        let (a, b) = (m.source(p), m.source([p[0] + r / aspect, p[1]]));
         ((b[0] - a[0]) * own).hypot(b[1] - a[1])
     };
-    Chosen { leave_out: c.leave_out.iter().map(|(p, r)| (geom::apply(&m, *p), far(*p, *r))).collect(), add: c.add.iter().map(|p| geom::apply(&m, *p)).collect() }
+    Chosen { leave_out: c.leave_out.iter().map(|(p, r)| (m.source(*p), far(*p, *r))).collect(), add: c.add.iter().map(|p| m.source(*p)).collect() }
 }
 fn chosen(a: &Args) -> Result<Chosen> {
     let leave_out = a
@@ -266,8 +265,7 @@ fn features(app: &App, a: &Args) -> Result<Out> {
     let dof = if a.str("model") == Some("planar") { Dof::PERSPECTIVE } else { Dof::SIMILARITY };
     let o = TrackOptions { dof, ..Default::default() };
     let list = pn_vision::cloud::features(&s.f.src, &s.region(&region, at), s.shows[at].2, &o, &there(&s, at, &chosen(a)?))?;
-    let back = geom::inverse(&s.to_source(at));
-    let rows: Vec<Value> = list.iter().map(|p| json!({"at": place(geom::apply(&back, p.p)), "by_hand": p.manual})).collect();
+    let rows: Vec<Value> = list.iter().map(|p| json!({"at": place(s.at_frame(at, p.p)), "by_hand": p.manual})).collect();
     Ok(json!({"window": format!("window:{}", win.id), "at": s.time(at), "features": rows}).into())
 }
 /// A correction of one frame: a key of the track there, which it goes through; the frames that were measured beside it stay as they are.
@@ -411,8 +409,7 @@ fn window(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 fn pair(c: &Ctx, s: &Shot, r: Reach, p: &[P2], stop: &Stop, live: &Report) -> Result<PlaneTrack> {
     let frames = s.shows[r.first..=r.end].iter().map(|x| x.2);
     let (lo, hi, from) = (frames.clone().min().unwrap_or(0), frames.max().unwrap_or(0), s.shows[r.at].2);
-    let m = s.to_source(r.at);
-    let p: Vec<P2> = p.iter().map(|p| geom::apply(&m, *p)).collect();
+    let p: Vec<P2> = p.iter().map(|p| s.at_source(r.at, *p)).collect();
     let progress = |x: f64| (c.progress)(x, "tracking");
     let ctl = Ctl { progress: &progress, cancelled: &|| false };
     let t = track_points(&s.f.src, &p, from, lo, hi, 1920, &PointOptions::default(), &ctl, |i, now| {

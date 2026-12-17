@@ -328,10 +328,28 @@ fn run_one(app: &App, c: &Ctx, a: &Args, m: &Macro) -> Result<Out> {
     let who = crate::doors::in_name(app, &m.by, &format!("{} ({hash})", m.name));
     steps.iter().try_for_each(|(t, a)| crate::meant::still(app, t, a, &m.means)).with_context(|| format!("the macro '{}' was not run", m.name))?;
     let run = || run_steps(app, c, a, m, &steps);
-    app.activity.set_up("macro", &who, || match find("macro") {
+    let was = app.project();
+    let mut o = app.activity.set_up("macro", &who, || match find("macro") {
         Some(t) => app.activity.for_all(app, c, t, a, run),
         None => run(),
-    })
+    })?;
+    // (its steps are for the things that they were recorded on, whatever is chosen: which those are is said)
+    let changed = changed(&was, &app.project());
+    if !changed.is_empty() && let Some(x) = o.json.as_object_mut() {
+        x.insert("changed".into(), json!(changed));
+    }
+    Ok(o)
+}
+/// The clips that are other ones than before; not those that came or went.
+fn changed(was: &Project, now: &Project) -> Vec<String> {
+    const MOST: usize = 20;
+    let mut v = vec![];
+    for q in now.sequences.values() {
+        let Some(old) = was.sequences.values().find(|x| x.id == q.id).filter(|x| !Arc::ptr_eq(x, q)) else { continue };
+        let before: std::collections::HashMap<Id, &ClipRef> = old.tracks().flat_map(|t| &t.clips).map(|c| (c.id, c)).collect();
+        v.extend(q.tracks().flat_map(|t| &t.clips).filter(|c| before.get(&c.id).is_some_and(|b| !Arc::ptr_eq(b, c) && b != c)).map(|c| format!("clip:{}", c.id)).take(MOST - v.len().min(MOST)))
+    }
+    v
 }
 fn run_steps(app: &App, c: &Ctx, a: &Args, m: &Macro, steps: &[(String, Value)]) -> Result<Out> {
     pn_model::spoken::as_of_04(m.version < NUMBERS, || run_in(app, c, a, m, steps))

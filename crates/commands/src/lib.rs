@@ -6,6 +6,7 @@ pub mod steps;
 pub mod strip;
 pub mod tiles;
 pub mod cloud;
+pub mod covers;
 pub mod sharing;
 pub mod together;
 pub mod undo;
@@ -17,6 +18,7 @@ pub mod bound;
 pub mod budget;
 mod ducking;
 mod keyed;
+mod named_media;
 mod nested;
 mod shared;
 mod check;
@@ -160,6 +162,9 @@ pub struct App {
     pub(crate) rights: Mutex<std::collections::HashSet<rights::Right>>,
     /// Agents of what Cargo starts write into the folder that it builds in (`pn_base::person::given`). A test of what they write where switches it off.
     pub with_cargo: std::sync::atomic::AtomicBool,
+    /// The person at the window is in the middle of something with what it shows: they write, hold a value, have a menu or a popover open, a tool is on. Said by the window; what would take the very thing
+    /// away that they are at waits (a RAW that takes the place of its picture: `photo op=follow`).
+    pub at_hand: std::sync::atomic::AtomicBool,
     /// The person is asked through the program that calls (`--allow ask`).
     pub(crate) asks: std::sync::atomic::AtomicBool,
     /// The command line of this session may review recipes (`--allow review`); an agent never.
@@ -233,8 +238,17 @@ thread_local! {
     static TOOL: Cell<&'static str> = const { Cell::new("") };
     /// The running command may change clips on locked tracks (it replaces or retimes whole timelines, or says what a file is called now).
     static OVER_LOCKS: Cell<bool> = const { Cell::new(false) };
+    /// The timeline that a call is for where it names none (`on_timeline`); 0: the open one.
+    static MEANT: Cell<Id> = const { Cell::new(0) };
     /// What a person starts here is waited for (it is not paced: `App::nobody_waits`).
     static WAITED: Cell<bool> = const { Cell::new(true) };
+}
+/// Calls that `f` makes on this thread and that name no timeline are for this one: the one that the person sees, where somebody else has opened another meanwhile. None, or one that is not there: the open one.
+pub fn on_timeline<R>(seen: Option<Id>, f: impl FnOnce() -> R) -> R {
+    let was = MEANT.replace(seen.unwrap_or(0));
+    let r = f();
+    MEANT.set(was);
+    r
 }
 impl App {
     /// What a person starts in `f` is work that nobody waits for (the camera look of photos that came in, behind what is shown): it goes at the pace of
@@ -369,6 +383,7 @@ impl App {
             commit: Default::default(),
             rights: Mutex::default(),
             with_cargo: std::sync::atomic::AtomicBool::new(true),
+            at_hand: Default::default(),
             asks: Default::default(),
             may_review: Default::default(),
             recipes_told: RwLock::default(),
@@ -441,6 +456,7 @@ impl App {
     pub fn seq_id(&self, a: &Args) -> Result<Id> {
         let p = self.project();
         match a.get("timeline").or(a.get("seq")) {
+            None | Some(Value::Null) if MEANT.get() != 0 && p.sequences.contains_key(&MEANT.get()) => Ok(MEANT.get()),
             None | Some(Value::Null) => Some(p.active_sequence).filter(|i| *i != 0 && p.sequences.contains_key(i)).context("no active timeline; create one with timeline(op=create)"),
             Some(Value::String(s)) if parse_id(s).is_none() => {
                 // (names, rates and lengths at a glance)
@@ -458,6 +474,17 @@ impl App {
     /// The call is only rehearsed: what is no edit of the document does not happen either.
     pub(crate) fn rehearsing(&self, a: &Args) -> bool {
         DRY.get() || a.bool("dry_run") == Some(true)
+    }
+    /// An edit of what is read before it, which may take a while: `f` reads the film, makes what is to be put into it, and edits; where the film is another one by then in what it was made of
+    /// (`Quicker`), all of it is done again, of the film as it is now. So nothing is lost that somebody else did meanwhile.
+    pub(crate) fn of_what_is<R>(&self, f: impl Fn() -> Result<R>) -> Result<R> {
+        for _ in 0..20 {
+            match f() {
+                Err(e) if e.is::<Quicker>() => {}
+                r => return r,
+            }
+        }
+        bail!("the history changed meanwhile: others change the same things all the time. Nothing was changed, try again")
     }
     /// One undoable edit honoring dry_run / expect_rev / label and batches. Returns (result, info json with rev + diff).
     pub fn mutate<R>(&self, a: &Args, label: &str, f: impl FnOnce(&mut Project) -> Result<R>) -> Result<(R, Value)> {
@@ -500,7 +527,7 @@ impl App {
                 tools::openfx::answered(self, &before, &mut draft)?
             }
             pn_model::edit::spread_photos(&before, &mut draft);
-            pn_model::edit::spread_nodes(&before, &mut draft, true)?;
+            let parted = shared::spread(&before, &mut draft)?;
             tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
             pn_model::queue::settle(&mut draft);
@@ -515,6 +542,8 @@ impl App {
             }
             ripple::tell(a, &mut info, &rip, &before, &draft);
             size::tell(&mut info, &followed);
+            shared::parted(&mut info, &before, &draft, &parted);
+            covers::tell(&mut info, &before, &draft);
             keyed::tell(a, force, &before, &draft)?;
             windows::left_behind(&before, &draft).into_iter().chain(windows::held(&before, &draft)).chain(windows::fades(&before, &draft)).chain(windows::shortened(&before, &draft)).chain(tools::color::another_space(&before, &draft)).chain(unheard::told(&before, &draft)).for_each(value::warn);
             if !dry {
@@ -530,7 +559,7 @@ impl App {
             let (r, followed) = pn_model::edit::following(|| ripple::scoped(a, &mut draft, f));
             let (r, rip) = r?;
             pn_model::edit::spread_photos(&before, &mut draft);
-            pn_model::edit::spread_nodes(&before, &mut draft, true)?;
+            let parted = shared::spread(&before, &mut draft)?;
             tools::mixer::linked(&before, &mut draft);
             tools::color::settle(&mut draft);
             pn_model::queue::settle(&mut draft);
@@ -545,6 +574,8 @@ impl App {
             nested::tell(a, force, &mut info, &before, &draft)?;
             keyed::tell(a, force, &before, &draft)?;
             shared::tell(a, &mut info, &before, &draft);
+            shared::parted(&mut info, &before, &draft, &parted);
+            covers::tell(&mut info, &before, &draft);
             self.tell_nested(&mut info, &before, &draft);
             follows::of(&before, &draft).told(self);
             windows::left_behind(&before, &draft).into_iter().chain(windows::held(&before, &draft)).chain(windows::fades(&before, &draft)).chain(windows::shortened(&before, &draft)).chain(tools::color::another_space(&before, &draft)).chain(unheard::told(&before, &draft)).chain(ducking::lost(&before, &draft)).for_each(value::warn);
@@ -567,7 +598,7 @@ impl App {
             }
             was = (person && pn_model::plugins::any_openfx()).then(|| before.clone());
             pn_model::edit::spread_photos(&before, p);
-            pn_model::edit::spread_nodes(&before, p, true)?;
+            let parted = shared::spread(&before, p)?;
             tools::mixer::linked(&before, p);
             tools::color::settle(p);
             pn_model::queue::settle(p);
@@ -579,6 +610,8 @@ impl App {
             nested::tell(a, force, &mut info, &before, p)?;
             keyed::tell(a, force, &before, p)?;
             shared::tell(a, &mut info, &before, p);
+            shared::parted(&mut info, &before, p, &parted);
+            covers::tell(&mut info, &before, p);
             self.tell_nested(&mut info, &before, p);
             follow = Some(follows::of(&before, p));
             windows::left_behind(&before, p).into_iter().chain(windows::held(&before, p)).chain(windows::fades(&before, p)).chain(windows::shortened(&before, p)).chain(tools::color::another_space(&before, p)).chain(unheard::told(&before, p)).chain(ducking::lost(&before, p)).for_each(value::warn);
@@ -793,9 +826,14 @@ impl App {
         }
         let _apart = (outer && ctx.actor != "person").then(|| self.activity.apart());
         // what lies on the disk now is what this call is about (the window looks by itself, and never waits for a disk)
-        if outer && ctx.actor != "person" {
-            self.engine.doc.refresh_soon(Looked::Glance, LOOK);
-        }
+        // (an edit waits for a look at what it names alone; that at all the others goes on beside it, and its answer waits for that)
+        let beside = (outer && ctx.actor != "person").then(|| match named_media::of(self, tool, &args) {
+            Some(these) => self.engine.doc.refresh_beside(Looked::Glance, LOOK, these),
+            None => {
+                self.engine.doc.refresh_soon(Looked::Glance, LOOK);
+                None
+            }
+        });
         // the process is not napped while a program's call is served (a call of the person is an event of the window, which needs nothing of this)
         let _working = (outer && ctx.actor != "person").then(sys::working);
         // a program that asks shows that the Mac is awake, whether or not the system said so, once the clocks have seen it sleep (or no sleep came): what stood
@@ -826,6 +864,9 @@ impl App {
                 r.map(chat::pictures_alone)
             }
         };
+        if let Some(Some(b)) = beside {
+            b.over()
+        }
         if let (Some((before, a)), Ok(_)) = (&wrote, &r) {
             tools::comp_code::written(self, ctx, before, &self.project(), a)
         }
@@ -1289,6 +1330,19 @@ fn warn(info: &mut Value, w: Option<String>) {
 }
 pub(crate) fn expected(a: &Args) -> Option<u64> {
     a.i64("expect_rev").map(|r| u64::try_from(r).unwrap_or(u64::MAX))
+}
+/// Somebody else has changed in the meantime what an edit was made of (`App::of_what_is`).
+#[derive(Debug)]
+pub(crate) struct Quicker;
+impl std::fmt::Display for Quicker {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("somebody else was quicker")
+    }
+}
+impl std::error::Error for Quicker {}
+/// What an edit was made of is as it was read.
+pub(crate) fn as_read(same: bool) -> Result<()> {
+    if same { Ok(()) } else { Err(Quicker.into()) }
 }
 /// Revisions count the changes of this process; a file that another one wrote makes them stale as well.
 fn unchanged_on_disk(doc: &Document, expect: Option<u64>) -> Result<()> {

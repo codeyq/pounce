@@ -80,6 +80,8 @@ pub struct Inspector {
 /// What something is being typed for, and what was chosen when that was seen last.
 pub struct TypedOn {
     what: What,
+    /// What it is called.
+    name: String,
     chosen: (Option<Obj>, usize),
 }
 /// Once per pass, before the panels: an object that something is typed for stays in its panel until the field has settled; a choice that
@@ -92,8 +94,24 @@ pub fn keep_typed(ui: &mut Ui, s: &mut Session) {
         return;
     }
     let chosen = (s.sel.lead.clone(), s.sel.len());
+    // somebody else took it away: what was typed for it is for nothing, and is said
+    let gone = s.typed_on.as_ref().is_some_and(|t| t.what != What::None && !t.what.is_there(s));
+    if let Some(t) = s.typed_on.take_if(|_| gone) {
+        let text = ui.edited_text().unwrap_or("").trim().to_string();
+        if !text.is_empty() {
+            let why = trf("inspector.gone", &[("n", &t.name)]);
+            s.toast(ui, Toast::new(ToastKind::Warn, trf("ui.not_taken", &[("name", &ui.typing_name().to_string()), ("text", &text), ("why", &why)])));
+        }
+        // (the next object has a field in its place, with what is its own)
+        ui.close_field(ui.typing_id());
+        return;
+    }
     match &mut s.typed_on {
-        None => s.typed_on = Some(TypedOn { what: What::of(s), chosen }),
+        None => {
+            let what = What::of(s);
+            let name = if let What::Objects(_, v) = &what { v.first().map(|o| s.name(o)).unwrap_or_default() } else { String::new() };
+            s.typed_on = Some(TypedOn { what, name, chosen })
+        }
         Some(t) if t.chosen != chosen => {
             t.chosen = chosen;
             if !s.clip_follows() {

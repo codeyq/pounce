@@ -185,9 +185,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let said: Vec<Toast> = std::mem::take(&mut *st.said.lock());
     let known = st.known.lock().clone();
     for t in said {
-        let p = s.app.engine.doc.snapshot();
-        s.f.seq = p.active().cloned();
-        s.f.p = p;
+        s.renew();
         s.toast(ui, t);
         ui.repaint()
     }

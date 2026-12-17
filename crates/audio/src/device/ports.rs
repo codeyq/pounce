@@ -58,6 +58,10 @@ fn made() -> &'static RwLock<Option<Arc<Virtual>>> {
 pub fn pretend(v: Arc<Virtual>) {
     *made().write() = Some(v)
 }
+/// It has those of the Mac again (a measurement with virtual ones is over).
+pub fn pretend_no_more() {
+    *made().write() = None
+}
 /// This process has virtual devices only.
 pub fn pretended() -> bool {
     made().read().is_some()

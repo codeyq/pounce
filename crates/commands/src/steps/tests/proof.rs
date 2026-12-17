@@ -226,9 +226,15 @@ fn the_same_films_come_back_as_from_the_version_before() {
                     (b, k)
                 };
                 let ((b, k), (c, l)) = (start(true), start(false));
-                assert!(k == l || !together && (k == 0 || l == 0), "seed {seed}, another start after edit {n}: {k} steps, {l} as before");
+                assert!(k == l || l == 0 || !together && k == 0, "seed {seed}, another start after edit {n}: {k} steps, {l} as before");
                 if k == l {
                     holds(&format!("seed {seed}, another start after edit {n}"), &b.engine.doc, &states(&c.engine.doc))
+                } else if k > 0 {
+                    // (the film is one of the steps but for what is no part of a state: the timeline that was looked at, the next number; jobs may have come since it was saved. 0.18.0 finds it nowhere)
+                    let apart = |p: &Project| Project { active_sequence: 0, next_id: 0, origins: Default::default(), queue: vec![], ..p.clone() };
+                    let (is, was) = (states(&b.engine.doc), states(doc));
+                    assert_eq!(is.len(), was.len(), "seed {seed}, another start after edit {n}");
+                    is.iter().zip(&was).enumerate().for_each(|(i, (a, b))| same(&format!("seed {seed}, another start after edit {n}, step {i}"), &apart(&a.2), &apart(&b.2)))
                 }
                 starts.push(k);
                 put(&doc.snapshot(), &x);
@@ -603,7 +609,9 @@ fn a_full_disk_loses_no_step_that_is_still_open() {
         holds(&format!("full after {} of {size}, {failed} writes failed", size * n / 24), &c.engine.doc, &truth);
     }
 }
-/// Edits one right after the other while the history is being written by another thread, as the window writes it: every one is in it.
+/// Edits one right after the other while the history is being written by another thread, as the window writes it: every one is in it. (How many edits go by between two writes is a matter of
+/// this Mac and what else it does, 12 to 4,895 writes for the same 300 edits: then it is edited on, at each write, until it was written often enough to ask something. One right after the
+/// other they would come quicker than they are written, and be more than are kept.)
 #[test]
 fn what_is_edited_while_it_is_written_is_in_it() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -623,10 +631,18 @@ fn what_is_edited_while_it_is_written_is_in_it() {
                 s
             });
             let mut d = Dice(seed * 1001);
-            for n in 0..300 {
+            let (mut n, began) = (0, std::time::Instant::now());
+            let goes_on = || !writer.is_finished() && began.elapsed() < std::time::Duration::from_secs(180);
+            while (n < 300 || writes.load(SeqCst) <= 20) && goes_on() {
+                let was = writes.load(SeqCst);
                 let (tool, args) = drawn(&mut d, &doc.snapshot(), n);
                 _ = call(&a, if n % 2 == 0 { "person" } else { "agent:t" }, tool, args);
+                n += 1;
+                while n > 300 && writes.load(SeqCst) == was && goes_on() {
+                    std::thread::sleep(std::time::Duration::from_micros(200))
+                }
             }
+            println!("seed {seed}: {n} edits, {} writes, {} steps", writes.load(SeqCst), doc.history().len());
             over.store(true, SeqCst);
             writer.join().unwrap()
         });

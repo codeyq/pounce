@@ -1,8 +1,9 @@
 //! Faces over time: tracks, open eyes, and "find this person".
 //!
 //! Vision has no public identity descriptor. Identity is compared through image feature prints of aligned, light-normalized face crops, averaged over
-//! a whole face track and centered on the collection (what all faces have in common says nothing about who it is). That separates people well
-//! within a project; it is not a biometric and its result is a suggestion the user can merge, split and name.
+//! a whole face track, each without the print of the same face out of focus (that there is a face, how it is lit and turned says nothing about who it is). It is not a biometric and its result is a suggestion
+//! that the user looks at: photographs of two people are at times as alike as two of one. Where a mistake does harm, `sightings` tells apart what is not
+//! sure.
 use crate::apple::{self, Face, Landmarks};
 use crate::frames::*;
 use crate::geom::Box2;
@@ -38,6 +39,8 @@ pub struct FaceTrack {
     pub samples: Vec<FaceSample>,
     /// Mean descriptor, unit length; empty when no sample was good enough.
     pub print: Vec<f32>,
+    /// The same of the face with nothing fine in it (`soft`): what two prints have in common that says nothing about who it is.
+    pub soft: Vec<f32>,
     /// Face proportions (see `proportions`), mean over the good samples.
     pub shape: Vec<f32>,
     /// Samples behind `print`.
@@ -220,47 +223,126 @@ fn proportions(p: &Picture, f: &Face) -> Option<Vec<f32>> {
     v.iter().all(|x| x.is_finite() && x.abs() < 8.0).then_some(v)
 }
 
+/// A picture at an eighth of its size, and large again: the same light, turn and colours, and nothing that tells one face from another.
+fn soft(p: &Picture) -> Picture {
+    const N: usize = 8;
+    let (w, h) = (p.w as usize, p.h as usize);
+    let (lw, lh) = ((w / N).max(1), (h / N).max(1));
+    let mut low = vec![[0f32; 4]; lw * lh];
+    for y in 0..h.min(lh * N) {
+        for x in 0..w.min(lw * N) {
+            let c = &p.bgra[(y * w + x) * 4..];
+            let l = &mut low[y / N * lw + x / N];
+            (0..3).for_each(|k| l[k] += c[k] as f32);
+            l[3] += 1.0
+        }
+    }
+    // (where the middle of a pixel lies between those of the small ones)
+    let at = |i: usize, n: usize| {
+        let u = ((i as f32 + 0.5) / N as f32 - 0.5).clamp(0.0, (n - 1) as f32);
+        (u as usize, (u as usize + 1).min(n - 1), u.fract())
+    };
+    let mut bgra = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let (a, b, v) = at(y, lh);
+        for x in 0..w {
+            let (c, d, u) = at(x, lw);
+            let g = |i: usize, j: usize, k: usize| low[j * lw + i][k] / low[j * lw + i][3].max(1.0);
+            bgra.extend((0..3).map(|k| ((g(c, a, k) * (1.0 - u) + g(d, a, k) * u) * (1.0 - v) + (g(c, b, k) * (1.0 - u) + g(d, b, k) * u) * v) as u8));
+            bgra.push(255)
+        }
+    }
+    Picture { w: p.w, h: p.h, bgra }
+}
+
 // ------------------------------------------------------------------ tracks
 /// Links detections of consecutive samples into tracks.
 pub struct FaceTracker {
     media: u64,
     open: Vec<Open>,
-    done: Vec<FaceTrack>,
+    done: Vec<Piece>,
     next: u32,
     /// Samples a face may be missing.
     patience: u32,
+    /// So many samples are a piece at most (`closely`); 0: a track is one.
+    long: usize,
+}
+/// A part of a track of which the pictures right after each other look alike: it shows one face, as far as they can say.
+#[derive(Clone, Debug)]
+pub struct Piece {
+    /// Has the `id` of the whole track.
+    pub track: FaceTrack,
+    /// It follows on the piece before it without a break: only its length ended that one. false: what is seen in this place looks otherwise than a moment before (a cut, somebody who comes
+    /// in front), so it may be somebody else.
+    pub goes_on: bool,
+    /// It ended because it was long enough.
+    pub full: bool,
 }
 struct Open {
     t: FaceTrack,
+    goes_on: bool,
+    /// Place of it in the last sample, and how it looked there (`look`).
+    last: Box2,
+    look: Vec<f32>,
     missing: u32,
-    sum: Vec<f32>,
+    /// Of the prints, and of the soft ones.
+    sum: [Vec<f32>; 2],
     shapes: Vec<Vec<f32>>,
     /// Merit of the descriptors taken so far: only better views are worth another one.
     taken: Vec<f32>,
 }
 const PRINTS: usize = 6;
+/// Of a piece, which is short.
+const PIECE_PRINTS: usize = 2;
+/// How alike (`look`) a face is to itself in the next picture. Of photographs of people that were moved a little, turned, made darker, noisy or soft 1 in 100 is less alike, of those of two people
+/// 1 in 400 is more.
+const CLOSE: f32 = 0.8;
+/// The brightness of what is in a box, small, without its mean, of unit length: what two pictures right after each other are compared by.
+fn look(p: &Picture, b: &Box2) -> Vec<f32> {
+    const N: usize = 12;
+    let at = |i: usize, from: f32, size: f32, k: f32| (from + size * (i as f32 + 0.5) / (2 * N) as f32) * k;
+    let mut v = vec![0.0; N * N];
+    for y in 0..2 * N {
+        for x in 0..2 * N {
+            v[y / 2 * N + x / 2] += luma(p, at(x, b.x, b.w, p.w as f32), at(y, b.y, b.h, p.h as f32));
+        }
+    }
+    let mean = v.iter().sum::<f32>() / v.len() as f32;
+    v.iter_mut().for_each(|x| *x -= mean);
+    unit(&mut v);
+    v
+}
+/// What is in this box looks as it did a moment ago: boxes of a detector tremble, so the best of small moves counts.
+fn close(p: &Picture, b: &Box2, before: &[f32]) -> bool {
+    [1.0, 0.92, 1.09].iter().any(|k| {
+        let b = b.scaled(*k);
+        (4..13).map(|i| i % 9).any(|i: i32| dot(before, &look(p, &Box2::new(b.x + (i % 3 - 1) as f32 * 0.08 * b.w, b.y + (i / 3 - 1) as f32 * 0.08 * b.h, b.w, b.h))) >= CLOSE)
+    })
+}
 impl FaceTracker {
     pub fn new(media: u64) -> FaceTracker {
-        FaceTracker { media, open: vec![], done: vec![], next: 1, patience: 2 }
+        FaceTracker { media, open: vec![], done: vec![], next: 1, patience: 2, long: 0 }
+    }
+    /// For who has to know that a track shows one person from its beginning to its end: it comes in pieces (`pieces`) of `long` samples at most, and a new one begins where what is seen
+    /// looks otherwise than in the sample before.
+    pub fn closely(media: u64, long: usize) -> FaceTracker {
+        FaceTracker { long: long.max(1), ..FaceTracker::new(media) }
     }
     /// Everything before this frame belongs to another shot.
     pub fn cut(&mut self) {
-        for o in std::mem::take(&mut self.open) {
-            self.done.push(o.finish());
-        }
+        self.done.extend(std::mem::take(&mut self.open).into_iter().map(Open::finish));
     }
     /// Faces found in one sampled picture.
     pub fn add(&mut self, frame: i64, p: &Picture, found: &[Face]) -> Result<()> {
         // the best overlapping pairs first
         let mut pairs: Vec<(f32, usize, usize)> = vec![];
         for (i, o) in self.open.iter().enumerate() {
-            let Some(last) = o.t.samples.last() else { continue };
             for (j, f) in found.iter().enumerate() {
-                let (a, b) = (last.bounds.center(), f.bounds.center());
-                let size = (last.bounds.h + f.bounds.h) * 0.5;
+                let (a, b) = (o.last.center(), f.bounds.center());
+                let size = (o.last.h + f.bounds.h) * 0.5;
                 let away = (a[0] - b[0]).hypot(a[1] - b[1]) / size.max(1e-4);
-                let alike = (last.bounds.h / f.bounds.h.max(1e-4)).ln().abs();
-                let iou = last.bounds.iou(&f.bounds);
+                let alike = (o.last.h / f.bounds.h.max(1e-4)).ln().abs();
+                let iou = o.last.iou(&f.bounds);
                 if iou > 0.1 || (away < 1.0 + 0.5 * o.missing as f32 && alike < 0.5) {
                     pairs.push((iou * 2.0 - away - alike, i, j));
                 }
@@ -271,7 +353,7 @@ impl FaceTracker {
         for (_, i, j) in pairs {
             if !used[i] && !taken[j] {
                 (used[i], taken[j]) = (true, true);
-                self.open[i].push(frame, p, &found[j])?;
+                self.done.extend(self.open[i].push(frame, p, &found[j], self.long)?);
             }
         }
         for (i, u) in used.iter().enumerate() {
@@ -279,15 +361,9 @@ impl FaceTracker {
         }
         for (j, t) in taken.iter().enumerate() {
             if !t {
-                let mut o = Open {
-                    t: FaceTrack { media: self.media, id: self.next, ..Default::default() },
-                    missing: 0,
-                    sum: vec![],
-                    shapes: vec![],
-                    taken: vec![],
-                };
+                let mut o = Open::new(self.media, self.next, false);
                 self.next += 1;
-                o.push(frame, p, &found[j])?;
+                o.push(frame, p, &found[j], self.long)?;
                 self.open.push(o);
             }
         }
@@ -299,12 +375,36 @@ impl FaceTracker {
     }
     pub fn finish(mut self) -> Vec<FaceTrack> {
         self.cut();
-        self.done.sort_by_key(|t| (t.first(), t.id));
+        self.done.sort_by_key(|p| (p.track.first(), p.track.id));
+        self.done.into_iter().map(|p| p.track).collect()
+    }
+    /// The pieces of every track after each other, the tracks as they begin.
+    pub fn pieces(mut self) -> Vec<Piece> {
+        self.cut();
+        let mut begins: HashMap<u32, i64> = HashMap::new();
+        for p in &self.done {
+            begins.entry(p.track.id).and_modify(|f| *f = p.track.first().min(*f)).or_insert(p.track.first());
+        }
+        self.done.sort_by_key(|p| (begins[&p.track.id], p.track.id, p.track.first()));
         self.done
     }
 }
 impl Open {
-    fn push(&mut self, frame: i64, p: &Picture, f: &Face) -> Result<()> {
+    fn new(media: u64, id: u32, goes_on: bool) -> Open {
+        Open { t: FaceTrack { media, id, ..Default::default() }, goes_on, last: Box2::default(), look: vec![], missing: 0, sum: Default::default(), shapes: vec![], taken: vec![] }
+    }
+    /// The next sample of it. Gives the piece that ended with the one before it.
+    fn push(&mut self, frame: i64, p: &Picture, f: &Face, long: usize) -> Result<Option<Piece>> {
+        let mut ended = None;
+        if long > 0 {
+            let close = self.look.is_empty() || close(p, &f.bounds, &self.look);
+            let full = self.t.samples.len() >= long;
+            if !self.t.samples.is_empty() && (!close || full) {
+                ended = Some(Piece { full, ..std::mem::replace(self, Open::new(self.t.media, self.t.id, close)).finish() })
+            }
+            self.look = look(p, &f.bounds);
+        }
+        self.last = f.bounds;
         let eyes = eye_openness(p, f);
         let eye_distance = f
             .landmarks
@@ -325,28 +425,30 @@ impl Open {
         };
         let m = merit(&s);
         let usable = eye_distance * p.h as f32 >= 14.0 && f.yaw.abs() < 0.8;
-        if usable && (self.taken.len() < PRINTS || self.taken.iter().all(|t| m > t + 0.02)) && self.taken.len() < PRINTS * 2 {
+        let prints = if long > 0 { PIECE_PRINTS } else { PRINTS };
+        if usable && (self.taken.len() < prints || self.taken.iter().all(|t| m > t + 0.02)) && self.taken.len() < prints * 2 {
             if let Some(c) = aligned_crop(p, f, 224) {
-                let mut v = apple::feature_print(&c)?;
-                unit(&mut v);
-                if self.sum.is_empty() {
-                    self.sum = vec![0.0; v.len()];
+                for (sum, c) in self.sum.iter_mut().zip([&c, &soft(&c)]) {
+                    let mut v = apple::feature_print(c)?;
+                    unit(&mut v);
+                    sum.resize(v.len(), 0.0);
+                    sum.iter_mut().zip(&v).for_each(|(a, b)| *a += b * m.max(0.05));
                 }
-                self.sum.iter_mut().zip(&v).for_each(|(a, b)| *a += b * m.max(0.05));
                 self.taken.push(m);
             }
         }
         self.shapes.extend(proportions(p, f));
         self.t.samples.push(s);
-        Ok(())
+        Ok(ended)
     }
-    fn finish(mut self) -> FaceTrack {
-        unit(&mut self.sum);
+    fn finish(mut self) -> Piece {
+        self.sum.iter_mut().for_each(|s| unit(s));
+        let [print, soft] = self.sum;
         let n = self.shapes.len() as f32;
         if let Some(d) = self.shapes.first().map(|s| s.len()) {
             self.t.shape = (0..d).map(|k| self.shapes.iter().map(|s| s[k]).sum::<f32>() / n).collect();
         }
-        FaceTrack { print: self.sum, evidence: self.taken.len() as u32, ..self.t }
+        Piece { goes_on: self.goes_on, full: false, track: FaceTrack { print, soft, evidence: self.taken.len() as u32, ..self.t } }
     }
 }
 fn unit(v: &mut [f32]) {
@@ -358,7 +460,7 @@ fn unit(v: &mut [f32]) {
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
-/// Face tracks of frames `from..=to`, sampling every `step` frames. `view` must be a display view. `cuts`: first frames of shots.
+/// Face tracks of frames `from..=to`, sampling every `step` frames, each of one person (`by_person`). `view` must be a display view. `cuts`: first frames of shots.
 pub fn analyze(
     src: &Arc<dyn VideoSource>,
     media: u64,
@@ -369,7 +471,7 @@ pub fn analyze(
     cuts: &[i64],
     ctl: &Ctl,
 ) -> Result<Vec<FaceTrack>> {
-    let mut t = FaceTracker::new(media);
+    let mut t = FaceTracker::closely(media, HALF_A_SECOND);
     let mut last = from;
     read(src, Order::new(from, to).every(step), &Want::picture(1280, view), ctl, |f| {
         let p = f.picture.context("no picture")?;
@@ -380,7 +482,21 @@ pub fn analyze(
         t.add(f.index, &p, &apple::faces(&p, true, true)?)?;
         Ok(true)
     })?;
-    Ok(t.finish())
+    Ok(by_person(&t.pieces()))
+}
+/// Samples in a piece, where six are taken a second.
+pub const HALF_A_SECOND: usize = 3;
+/// What was followed `closely`, parted where somebody else begins: who crosses another one, comes in front, or stands in the same place behind a cut has a track of their own.
+pub fn by_person(pieces: &[Piece]) -> Vec<FaceTrack> {
+    let mut v: Vec<(std::ops::Range<usize>, usize)> = vec![];
+    for s in sightings(pieces) {
+        // (a stretch in which a face is turned away goes with who was seen before it)
+        match v.last_mut().filter(|l| l.1 == s.person && l.0.end == s.pieces.start && pieces[l.0.start].track.id == pieces[s.pieces.start].track.id) {
+            Some(l) => l.0.end = s.pieces.end,
+            None => v.push((s.pieces, s.person)),
+        }
+    }
+    v.into_iter().map(|(r, _)| together(&pieces[r])).collect()
 }
 
 // ------------------------------------------------------------------ people
@@ -390,77 +506,101 @@ pub struct Known {
     pub same: Vec<(usize, usize)>,
     pub different: Vec<(usize, usize)>,
 }
-/// How alike two people must be to be grouped, on the scale of `Comparison::likeness`.
-pub const SAME: f32 = 0.3;
+/// How alike two tracks must be to be grouped, on the scale of `Comparison::likeness`. Photographs of 251 people (Open Images V7, each filmed seven ways) were parted into two halves, by
+/// photograph; chosen on one of them, and as good on the other.
+pub const SAME: f32 = 0.68;
+/// And where a mistake does harm: above 0.77 nobody there is taken for somebody else, in films of one person to all of them.
+pub const SURE: f32 = 0.8;
+/// How much each of the proportions differs from picture to picture of one face, in distances of the eyes: measured on those photographs.
+const SPREAD: [f32; 5] = [0.0113, 0.0142, 0.0189, 0.0273, 0.0502];
+/// Proportions speak against two tracks from so many spreads on, so much for each, and no more than the last.
+const APART: [f32; 3] = [3.0, 0.06, 0.4];
+/// Where all are alike by their prints and half of the pairs differ by more than so many spreads, they are several people who look alike (drawn ones do).
+const SEVERAL: f32 = 2.0;
+/// What is left of two prints of one face when what a collection has in common is taken out.
+const RELATIVE: f32 = 0.3;
+/// Raw descriptors of one drawn face over different tracks are at least this alike; below `VARIED` they are certainly different ones.
+const ALIKE: f32 = 0.95;
+const VARIED: f32 = 0.93;
 
 /// Prepared descriptors of a set of tracks.
 pub struct Comparison {
+    /// The prints without those of the same faces out of focus; empty where those are not there.
     v: Vec<Vec<f32>>,
     shape: Vec<Vec<f32>>,
     raw: Vec<Vec<f32>>,
-    /// The collection shows clearly different faces, so what they have in common can be taken out.
+    /// Without what this collection has in common, and that it can be told: it shows clearly different faces.
+    own: Vec<Vec<f32>>,
     centered: bool,
-    spread: Vec<f32>,
+    /// By their prints they are all one person, and by their proportions they are not.
+    lookalikes: bool,
+}
+fn without(v: &[f32], mean: &[f32]) -> Vec<f32> {
+    let mut c: Vec<f32> = v.iter().zip(mean).map(|(a, b)| a - b).collect();
+    unit(&mut c);
+    c
+}
+/// How far two faces are apart by their proportions, in spreads of one face.
+fn apart(a: &[f32], b: &[f32]) -> Option<f32> {
+    (a.len() == SPREAD.len() && b.len() == a.len()).then(|| (a.iter().zip(b).zip(SPREAD).map(|((x, y), s)| ((x - y) / s).powi(2)).sum::<f32>() / a.len() as f32).sqrt())
 }
 impl Comparison {
     pub fn new(tracks: &[FaceTrack]) -> Comparison {
         let raw: Vec<Vec<f32>> = tracks.iter().map(|t| t.print.clone()).collect();
-        let used: Vec<&Vec<f32>> = raw.iter().filter(|v| !v.is_empty()).collect();
-        let dim = used.first().map(|v| v.len()).unwrap_or(0);
-        let n = used.len() as f32;
-        // two people in one picture, or descriptors far apart: there is somebody to tell apart
-        let varied = (0..used.len()).any(|i| (0..i).any(|j| dot(used[i], used[j]) < VARIED));
-        let centered = used.len() >= 4 && varied;
-        let mean: Vec<f32> = (0..dim).map(|d| used.iter().map(|v| v[d]).sum::<f32>() / n).collect();
-        let v = raw
-            .iter()
-            .map(|v| {
-                let mut c: Vec<f32> = v.iter().zip(&mean).map(|(a, b)| if centered { a - b } else { *a }).collect();
-                unit(&mut c);
-                c
-            })
-            .collect();
         let shape: Vec<Vec<f32>> = tracks.iter().map(|t| t.shape.clone()).collect();
-        let k = shape.iter().map(|s| s.len()).max().unwrap_or(0);
-        let spread = (0..k)
-            .map(|d| {
-                let x: Vec<f32> = shape.iter().filter_map(|s| s.get(d).copied()).collect();
-                let m = x.iter().sum::<f32>() / x.len().max(1) as f32;
-                (x.iter().map(|v| (v - m).powi(2)).sum::<f32>() / x.len().max(1) as f32).sqrt().max(0.03)
-            })
-            .collect();
-        Comparison { v, shape, raw, centered, spread }
+        let used: Vec<&Vec<f32>> = raw.iter().filter(|v| !v.is_empty()).collect();
+        let n = used.len().max(1) as f32;
+        let known = tracks.iter().all(|t| t.soft.len() == t.print.len());
+        let v: Vec<Vec<f32>> = if known { tracks.iter().map(|t| without(&t.print, &t.soft)).collect() } else { vec![] };
+        let lookalikes = known && {
+            // (of many tracks some pairs say it)
+            let all = raw.len() * raw.len().saturating_sub(1) / 2;
+            let step = all.div_ceil(4000).max(1) | 1;
+            let pairs = || (1..raw.len()).flat_map(|i| (0..i).map(move |j| (i, j))).step_by(step).filter(|(i, j)| !raw[*i].is_empty() && !raw[*j].is_empty());
+            let middle = |mut x: Vec<f32>| {
+                x.sort_by(f32::total_cmp);
+                x.get(x.len() / 2).copied()
+            };
+            middle(pairs().map(|(i, j)| dot(&v[i], &v[j])).collect()).is_some_and(|m| m > SAME) && middle(pairs().filter_map(|(i, j)| apart(&shape[i], &shape[j])).collect()).is_some_and(|m| m > SEVERAL)
+        };
+        let relative = lookalikes || !known;
+        let varied = relative && (0..used.len()).any(|i| (0..i).any(|j| dot(used[i], used[j]) < VARIED));
+        let centered = used.len() >= 4 && varied;
+        let dim = used.first().map_or(0, |v| v.len());
+        let common: Vec<f32> = (0..if centered { dim } else { 0 }).map(|d| used.iter().map(|v| v[d]).sum::<f32>() / n).collect();
+        let own = if centered { raw.iter().map(|v| without(v, &common)).collect() } else { vec![] };
+        Comparison { v, shape, raw, own, centered, lookalikes }
     }
     /// -1..1; people are taken for the same above `SAME`. Tracks without a descriptor are like nobody.
     pub fn likeness(&self, i: usize, j: usize) -> f32 {
-        if self.v[i].is_empty() || self.v[j].is_empty() {
+        if self.raw[i].is_empty() || self.raw[j].is_empty() {
             return -1.0;
         }
         // in a uniform collection the raw similarity has to be very high; mapped so that both scales share the threshold
-        let face = if self.centered {
-            dot(&self.v[i], &self.v[j])
+        let own = || if self.centered { dot(&self.own[i], &self.own[j]) + SAME - RELATIVE } else { (dot(&self.raw[i], &self.raw[j]) - ALIKE) / (1.0 - ALIKE) * (1.0 - SAME) + SAME };
+        let l = if self.v.is_empty() {
+            own()
         } else {
-            (dot(&self.raw[i], &self.raw[j]) - ALIKE) / (1.0 - ALIKE) * (1.0 - SAME) + SAME
+            // proportions only speak against: many people share them, few differ much from themselves
+            let [from, each, most] = APART;
+            let l = dot(&self.v[i], &self.v[j]) - apart(&self.shape[i], &self.shape[j]).map_or(0.0, |a| ((a - from) * each).clamp(0.0, most));
+            if self.lookalikes { l.min(own()) } else { l }
         };
-        let (a, b) = (&self.shape[i], &self.shape[j]);
-        let form = if a.is_empty() || a.len() != b.len() {
-            0.0
-        } else {
-            (a.iter().zip(b).zip(&self.spread).map(|((x, y), s)| ((x - y) / s).powi(2)).sum::<f32>() / a.len() as f32).sqrt()
-        };
-        // proportions only speak against: many people share them, few differ by two standard deviations from themselves
-        (face - 0.10 * (form - 1.2).clamp(0.0, 2.0)).clamp(-1.0, 1.0)
+        l.clamp(-1.0, 1.0)
+    }
+    /// What the prints of two tracks say by themselves, for two that follow each other in one place: there are no others that they have to be told from.
+    fn alone(&self, i: usize, j: usize) -> f32 {
+        if self.v.is_empty() { self.likeness(i, j) } else { dot(&self.v[i], &self.v[j]) }
     }
 }
-/// Raw descriptors of the same person over different tracks are at least this alike; below `VARIED` they are certainly different people.
-const ALIKE: f32 = 0.95;
-const VARIED: f32 = 0.93;
 
 /// Groups tracks by person; returns one person number per track, numbered by first appearance. Tracks without a usable descriptor get their own
 /// person. Faces seen in the same picture are never grouped, whatever they look like.
 pub fn group(tracks: &[FaceTrack], known: &Known) -> Vec<usize> {
+    group_above(tracks, &Comparison::new(tracks), known, SAME)
+}
+fn group_above(tracks: &[FaceTrack], c: &Comparison, known: &Known, least: f32) -> Vec<usize> {
     let n = tracks.len();
-    let c = Comparison::new(tracks);
     let different: HashSet<(usize, usize)> = known.different.iter().map(|(a, b)| (*a.min(b), *a.max(b))).collect();
     let never = |i: usize, j: usize| {
         let (a, b) = (&tracks[i], &tracks[j]);
@@ -472,7 +612,7 @@ pub fn group(tracks: &[FaceTrack], known: &Known) -> Vec<usize> {
     // two groups are joined when their members are alike on average, so at least two of them are: what is not connected by such pairs stays apart
     for from in (0..n).step_by(ROWS) {
         let near: Vec<Vec<usize>> =
-            (from..(from + ROWS).min(n)).into_par_iter().map(|i| (0..i).filter(|j| c.likeness(i, *j) > SAME).collect()).collect();
+            (from..(from + ROWS).min(n)).into_par_iter().map(|i| (0..i).filter(|j| c.likeness(i, *j) > least).collect()).collect();
         for (i, v) in near.into_iter().enumerate() {
             v.into_iter().for_each(|j| islands.join(from + i, j))
         }
@@ -489,7 +629,7 @@ pub fn group(tracks: &[FaceTrack], known: &Known) -> Vec<usize> {
             });
             start[k].push(i)
         }
-        sets.extend(linked(start, |i, j| if never(i, j) { f32::NEG_INFINITY } else { c.likeness(i, j) }))
+        sets.extend(linked(start, least, |i, j| if never(i, j) { f32::NEG_INFINITY } else { c.likeness(i, j) }))
     }
     sets.iter_mut().for_each(|s| s.sort_unstable());
     sets.sort_by_key(|s| s.iter().map(|i| (tracks[*i].media, tracks[*i].first(), *i)).min());
@@ -500,6 +640,83 @@ pub fn group(tracks: &[FaceTrack], known: &Known) -> Vec<usize> {
         }
     }
     out
+}
+/// A stretch of a track that shows one person from its beginning to its end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sighting {
+    /// Pieces of the track, after each other.
+    pub pieces: std::ops::Range<usize>,
+    /// The same number only where descriptors are alike beyond doubt (`SURE`), or where nothing came between what is seen.
+    pub person: usize,
+    /// The same number where it may be the same person (`SAME`).
+    pub like: usize,
+}
+/// Pieces put together: what they say of one face.
+fn together(p: &[Piece]) -> FaceTrack {
+    let with: Vec<&FaceTrack> = p.iter().map(|p| &p.track).collect();
+    let long = with.iter().map(|t| t.print.len()).max().unwrap_or(0);
+    let (mut print, mut soft) = (vec![0.0; long], vec![0.0; long]);
+    for t in &with {
+        for (sum, v) in [(&mut print, &t.print), (&mut soft, &t.soft)] {
+            sum.iter_mut().zip(v).for_each(|(a, b)| *a += b * t.evidence as f32)
+        }
+    }
+    unit(&mut print);
+    unit(&mut soft);
+    let shapes: Vec<&Vec<f32>> = with.iter().map(|t| &t.shape).filter(|s| !s.is_empty()).collect();
+    let shape = (0..shapes.first().map_or(0, |s| s.len())).map(|k| shapes.iter().map(|s| s[k]).sum::<f32>() / shapes.len() as f32).collect();
+    FaceTrack { media: p[0].track.media, id: p[0].track.id, samples: with.iter().flat_map(|t| &t.samples).cloned().collect(), print, soft, shape, evidence: with.iter().map(|t| t.evidence).sum() }
+}
+/// Who is seen where, for whoever may not be wrong about it: no descriptor is certain, so what is not surely one person is told apart, and where nobody could look (a face that is turned
+/// away, or small) for longer than two pieces the stretch stands by itself, to be looked at by a person. `pieces`: those of every track after each other (`FaceTracker::pieces`).
+pub fn sightings(pieces: &[Piece]) -> Vec<Sighting> {
+    let c = Comparison::new(&pieces.iter().map(|p| FaceTrack { samples: vec![], ..p.track.clone() }).collect::<Vec<_>>());
+    let seen = |i: usize| !pieces[i].track.print.is_empty();
+    let of = |i: usize| (pieces[i].track.media, pieces[i].track.id);
+    // one after the other without a break, as long as no descriptor speaks against it
+    let mut runs: Vec<std::ops::Range<usize>> = vec![];
+    for (i, p) in pieces.iter().enumerate() {
+        let on = runs.last().is_some_and(|r| {
+            let before: Vec<f32> = r.clone().rev().filter(|j| seen(*j) && seen(i)).take(8).map(|j| c.alone(i, j)).collect();
+            p.goes_on && of(r.start) == of(i) && (before.is_empty() || before.iter().sum::<f32>() / before.len() as f32 > SAME)
+        });
+        match runs.last_mut().filter(|_| on) {
+            Some(r) => r.end = i + 1,
+            None => runs.push(i..i + 1),
+        }
+    }
+    let tracks: Vec<FaceTrack> = runs.iter().map(|r| together(&pieces[r.clone()])).collect();
+    let c = Comparison::new(&tracks);
+    let (sure, same) = (group_above(&tracks, &c, &Known::default(), SURE), group_above(&tracks, &c, &Known::default(), SAME));
+    let mut out: Vec<Sighting> = vec![];
+    for (k, r) in runs.iter().enumerate() {
+        // (somebody who was told apart for a moment and is surely the same)
+        match out.last_mut().filter(|o| o.person == sure[k] && of(o.pieces.start) == of(r.start)) {
+            Some(o) => o.pieces.end = r.end,
+            None => out.push(Sighting { pieces: r.clone(), person: sure[k], like: same[k] }),
+        }
+    }
+    // where no descriptor says who it is for long, it is seen by itself
+    out.into_iter()
+        .flat_map(|o| {
+            let mut v: Vec<(std::ops::Range<usize>, bool)> = vec![];
+            for i in o.pieces.clone() {
+                match v.last_mut().filter(|l| l.1 == seen(i)) {
+                    Some(l) => l.0.end = i + 1,
+                    None => v.push((i..i + 1, seen(i))),
+                }
+            }
+            let mut parts: Vec<(std::ops::Range<usize>, bool)> = vec![];
+            for (r, s) in v {
+                let alone = !s && r.clone().filter(|i| pieces[*i].full).count() > 1;
+                match parts.last_mut().filter(|l| !alone && !l.1) {
+                    Some(l) => l.0.end = r.end,
+                    None => parts.push((r, alone)),
+                }
+            }
+            parts.into_iter().map(move |(pieces, _)| Sighting { pieces, ..o.clone() }).collect::<Vec<_>>()
+        })
+        .collect()
 }
 /// Rows of the comparison of everything with everything that are in memory at once.
 const ROWS: usize = 512;
@@ -530,9 +747,9 @@ impl Joined {
         v
     }
 }
-/// Joins sets from the most alike pair down while their mean likeness exceeds `SAME` (average linkage). Chains of nearest neighbours find the same
+/// Joins sets from the most alike pair down while their mean likeness exceeds `least` (average linkage). Chains of nearest neighbours find the same
 /// joins as a search for the best pair each time, in a time that grows with the square of their number.
-fn linked(mut sets: Vec<Vec<usize>>, like: impl Fn(usize, usize) -> f32 + Sync) -> Vec<Vec<usize>> {
+fn linked(mut sets: Vec<Vec<usize>>, least: f32, like: impl Fn(usize, usize) -> f32 + Sync) -> Vec<Vec<usize>> {
     let n = sets.len();
     if n < 2 {
         return sets;
@@ -570,7 +787,7 @@ fn linked(mut sets: Vec<Vec<usize>>, like: impl Fn(usize, usize) -> f32 + Sync) 
             }
         }
         let gone = match best {
-            Some((m, b)) if m > SAME && Some(b) == before => {
+            Some((m, b)) if m > least && Some(b) == before => {
                 // each other's nearest: one set
                 chain.truncate(chain.len() - 2);
                 for x in alive.iter().filter(|x| **x != a && **x != b) {
@@ -580,7 +797,7 @@ fn linked(mut sets: Vec<Vec<usize>>, like: impl Fn(usize, usize) -> f32 + Sync) 
                 sets[b].extend(m);
                 a
             }
-            Some((m, b)) if m > SAME => {
+            Some((m, b)) if m > least => {
                 chain.push(b);
                 continue;
             }
@@ -620,7 +837,7 @@ mod tests {
         };
         let mut print = print;
         unit(&mut print);
-        FaceTrack { media, id, samples: vec![s(frames.0), s(frames.1)], print, shape: vec![], evidence: 3 }
+        FaceTrack { media, id, samples: vec![s(frames.0), s(frames.1)], print, soft: vec![], shape: vec![], evidence: 3 }
     }
     /// A descriptor: the face everybody shares plus what is individual plus variation.
     fn print(person: usize, variation: usize) -> Vec<f32> {
@@ -696,7 +913,7 @@ mod tests {
                 if bar.iter().any(|b| *b == (i, j) || *b == (j, i)) { f32::NEG_INFINITY } else { dot(&v[i], &v[j]) }
             };
             let start: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-            assert_eq!(ordered(linked(start.clone(), like)), ordered(plain(start, like)), "seed {seed}");
+            assert_eq!(ordered(linked(start.clone(), SAME, like)), ordered(plain(start, like)), "seed {seed}");
         }
     }
     #[test]

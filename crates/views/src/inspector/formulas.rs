@@ -196,12 +196,14 @@ fn one(ui: &mut Ui, s: &mut Session, i: &Item, name: &str, reason: Option<&str>)
         ui.set_focus(f, true);
     }
     let r = lines_of(ui, &text, 1.0, 6.0);
+    let esc = ui.input.peek_key().is_some_and(|k| k.key == Key::Escape);
     let f = TextField::new(Caption::keyed("text", tr("formula.text").text)).placeholder("value + 10 * sin(time)").multiline(1.0, 6.0).at(r).held().unavailable(reason).show(ui, &mut text);
     if f.cancelled {
-        text = standing.clone();
-        if i.text.is_none() {
-            s.win.formula.addr.clear()
-        }
+        text = standing.clone()
+    }
+    // (asked for, and left with nothing in it: there is no expression)
+    if i.text.is_none() && (f.cancelled || f.ended && esc && text.trim().is_empty()) {
+        s.win.formula.addr.clear()
     }
     if f.ended && text.trim() != standing.trim() {
         // (nothing left of it: its own value again)

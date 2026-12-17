@@ -66,6 +66,11 @@ pub(crate) struct Note {
     bad: bool,
     esc: bool,
 }
+impl Taken {
+    pub fn is_for(&self, id: Id) -> bool {
+        self.id == id
+    }
+}
 impl Typed {
     /// Opens with this text.
     pub fn begin(&mut self, text: String) {
@@ -117,6 +122,10 @@ impl Ui {
     /// The field that is being typed into.
     pub fn typing_id(&self) -> Id {
         if self.m.typing.is_none() { self.m.typing_was } else { self.m.typing }
+    }
+    /// What that field is called.
+    pub fn typing_name(&self) -> &str {
+        &self.m.typing_name
     }
     /// For whom a value that is refused keeps from doing something: the field, what is typed in it, and what it says.
     pub fn refused_text(&self) -> Option<String> {
@@ -189,7 +198,7 @@ impl Ui {
         }
     }
     fn typing_into(&mut self, id: Id, r: Rect, name: &str) {
-        (self.m.typing, self.m.typing_rect) = (id, r);
+        (self.m.typing, self.m.typing_rect, self.m.typing_message) = (id, r, false);
         self.m.typing_name = name.into();
         let param = self.m.param;
         let addr = self.m.params.iter().rev().find(|p| pn_base::hash64(p.addr.as_bytes(), 0) == param).map_or(String::new(), |p| p.addr.clone());

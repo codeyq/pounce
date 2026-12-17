@@ -418,8 +418,7 @@ fn take_back(s: &mut Session, c: &Chosen) {
     let doc = s.app.engine.doc.clone();
     if c.serial.is_some_and(|x| x == doc.position().1) {
         doc.undo();
-        let p = doc.snapshot();
-        (s.f.seq, s.f.p) = (p.active().cloned(), p);
+        s.renew();
     }
 }
 /// True: it is done.
@@ -981,7 +980,10 @@ fn open_clip(s: &mut Session, ui: &mut Ui, id: Id) {
             if let Some((g, n)) = s.f.p.comp(c.comp).map(|g| (g.id, g.output)) {
                 s.set_sub(if n != 0 { Obj::CompNode(g, n) } else { Obj::Clip(id) });
             }
-            ui.run("page.color");
+            // (the page of compositions shows it already)
+            if s.page != crate::session::Page::Compose {
+                ui.run("page.color");
+            }
         }
         ClipKind::Media => ui.run("go.source"),
     }

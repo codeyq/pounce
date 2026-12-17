@@ -75,6 +75,8 @@ const SAYS: [(&str, &str); 3] = [("all", "out.m.all"), ("camera", "out.m.camera"
 struct Settings {
     /// "" = none of them.
     preset: String,
+    /// The one that the values were changed from.
+    from: String,
     values: Map<String, Value>,
     /// Where the last one went, and whether it was of the whole album.
     folder: String,
@@ -183,13 +185,16 @@ fn body(ui: &mut Ui, s: &mut Session, album: Num) {
         if !p.is_empty() {
             x.values = values_of(&p)
         }
-        x.preset = p
+        (x.preset, x.from) = (p.clone(), p)
     }
     ui.space(6.0);
     let mut own = x.values.clone();
     rows(ui, &mut own, &x.preset);
     if own != x.values {
-        (x.values, x.preset) = (own, String::new())
+        // (values that are those of the preset again are the preset: a text that Esc takes back)
+        let was = if x.preset.is_empty() { std::mem::take(&mut x.from) } else { std::mem::take(&mut x.preset) };
+        let same = !was.is_empty() && own == values_of(&was);
+        (x.values, x.preset, x.from) = (own, if same { was.clone() } else { String::new() }, was)
     }
     ui.space(6.0);
     seen(ui, s, &x.values, if x.all { every.first() } else { chosen.first().or(every.first()) });

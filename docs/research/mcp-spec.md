@@ -184,7 +184,9 @@ of another one.
 | `commands/src/recent.rs` | `remove_file(` | 1 | own: pictures of projects that fell out of the list of recent ones, by the names in it |
 | `commands/src/recent.rs` | `write_atomic(` | 2 | own: the list of recent projects and their pictures, in the library |
 | `commands/src/review_service.rs` | `write_atomic(` | 1 | the comments of a review in the folder that was named for it: comments.json, which holds what both sides wrote |
-| `commands/src/steps.rs` | `remove_file(` | 1 | own: the undo steps of a project that was locked with a key |
+| `commands/src/steps.rs` | `remove_file(` | 1 | own: undo steps in the library that were put aside and are in the history again |
+| `commands/src/steps/kept.rs` | `remove_file(` | 2 | own: undo steps in the library: those that were put aside but for the newest, and all of a project that was locked with a key |
+| `commands/src/steps/kept.rs` | `rename_new(` | 1 | own: undo steps in the library that cannot be read are put aside under a free name, never over anything |
 | `commands/src/scripts/mod.rs` | `remove_file(` | 1 | library: a script by its name, which was read before; the answer has it whole, to put it back |
 | `commands/src/scripts/mod.rs` | `write_atomic(` | 1 | own: which scripts were reviewed on this Mac |
 | `commands/src/scripts/mod.rs` | `write_own(` | 1 | library: a script, over one of that name only with overwrite=true |

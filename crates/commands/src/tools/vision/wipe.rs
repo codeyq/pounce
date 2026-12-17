@@ -58,7 +58,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(_) => {
             let v: Vec<f64> = a.list("point").iter().filter_map(Value::as_f64).collect();
             ensure!(v.len() == 2, "point: [x, y] in fractions of the frame");
-            Some(geom::apply(&s.to_source(at), [v[0], v[1]]).map(|v| v as f32))
+            Some(s.at_source(at, [v[0], v[1]]).map(|v| v as f32))
         }
         None => None,
     };
@@ -90,7 +90,7 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         }
     };
     let (w, h) = pn_vision::frames::fit_size(seq.width.max(1), seq.height.max(1), SIZE);
-    let masks: Vec<(i64, Mask, geom::Mat3)> = all.iter().filter_map(|(f, j)| Some((*f, t_of.get(frame(*j))?, s.to_source(*j)))).collect();
+    let masks: Vec<(i64, Mask, Way)> = all.iter().filter_map(|(f, j)| Some((*f, t_of.get(frame(*j))?, s.way(*j)))).collect();
     let (passed, share) = passed(&masks, n, w, h);
     ensure!(
         share >= LEAST,
@@ -150,13 +150,13 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
 }
 /// For every place of the frame the share of the transition after which what passes has left it for the last time; a place that it never covers goes with the
 /// nearest one that it does. And how much of the frame it covers. `masks`: frame of the transition, what covers, frame -> picture of the mask (0..1).
-fn passed(masks: &[(i64, Mask, geom::Mat3)], n: i64, w: u32, h: u32) -> (Vec<f32>, f64) {
+fn passed(masks: &[(i64, Mask, Way)], n: i64, w: u32, h: u32) -> (Vec<f32>, f64) {
     let (w, h) = (w as usize, h as usize);
     let mut at = vec![-1f32; w * h];
     for (f, m, to) in masks {
         for y in 0..h {
             for x in 0..w {
-                let q = geom::apply(to, [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64]);
+                let q = to.source([(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64]);
                 if (0.0..=1.0).contains(&q[0]) && (0.0..=1.0).contains(&q[1]) && m.at([q[0] as f32, q[1] as f32]) > 0.5 {
                     at[y * w + x] = at[y * w + x].max((*f + 1) as f32 / n as f32)
                 }
@@ -208,7 +208,7 @@ mod tests {
         let mid = |f: i64| (f as f64 + 0.5) / n as f64 * 1.4 - 0.2;
         let r = 0.18;
         let disc = |f: i64| Mask { w, h, v: (0..w * h).map(|i| { let (x, y) = (((i % w) as f64 + 0.5) / w as f64, ((i / w) as f64 + 0.5) / w as f64); if (x - mid(f)).hypot(y - 0.28) < r { 255 } else { 0 } }).collect() };
-        let masks: Vec<_> = (0..n).map(|f| (f, disc(f), geom::Mat3::ID)).collect();
+        let masks: Vec<_> = (0..n).map(|f| (f, disc(f), Way { bent: None, m: geom::Mat3::ID })).collect();
         let (v, share) = passed(&masks, n, w, h);
         assert!((0.55..0.75).contains(&share), "{share}");
         for x in (4..w as usize - 30).step_by(9) {
@@ -222,8 +222,8 @@ mod tests {
         let row: Vec<f32> = (4..w as usize - 30).step_by(9).map(|x| v[3 * w as usize + x]).collect();
         assert!(row.windows(2).all(|p| p[1] >= p[0]) && row[0] > 0.0 && row[row.len() - 1] > row[0] + 0.4, "{row:?}");
         // what lies elsewhere in the picture lies elsewhere in the frame
-        let half = geom::Mat3([0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-        let (z, _) = passed(&masks.iter().map(|m| (m.0, m.1.clone(), half)).collect::<Vec<_>>(), n, w, h);
+        let half = Way { bent: None, m: geom::Mat3([0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]) };
+        let (z, _) = passed(&masks.iter().map(|m| (m.0, m.1.clone(), half.clone())).collect::<Vec<_>>(), n, w, h);
         assert!((z[50 * w as usize + 100] - v[50 * w as usize + 50]).abs() < 0.06, "{} {}", z[50 * w as usize + 100], v[50 * w as usize + 50]);
         assert_eq!(passed(&[], n, w, h).1, 0.0);
     }

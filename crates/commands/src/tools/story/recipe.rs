@@ -369,6 +369,17 @@ fn brief(v: &Value) -> Value {
         o.remove("diff");
         o.remove("rev");
     }
+    // (each part by itself: of what is long its beginning, and what is short beside it as it is)
+    if v.to_string().len() > 3000
+        && let Some(o) = v.as_object_mut()
+    {
+        for x in o.values_mut() {
+            let t = x.to_string();
+            if t.len() > 600 {
+                *x = json!(format!("{}…", t.chars().take(300).collect::<String>()))
+            }
+        }
+    }
     if v.to_string().len() > 3000 { json!(format!("{}…", v.to_string().chars().take(600).collect::<String>())) } else { v }
 }
 fn run_all(app: &App, c: &Ctx, a: &Args) -> Result<Out> {

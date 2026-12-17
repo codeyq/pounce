@@ -229,7 +229,7 @@ impl Files {
         if text.is_empty() {
             return;
         }
-        let p = pn_base::abs_path(text.trim_start_matches("file://"));
+        let p = pn_model::fence::leads(text);
         match std::fs::metadata(&p) {
             Ok(m) if m.is_dir() => {
                 media::been(ui, &p);

@@ -180,7 +180,7 @@ pub(super) fn lens_schema() -> &'static ParamSchema {
         let mut v: Vec<ParamDef> = ["distort", "distort_edge"].into_iter().filter_map(|k| of(schemas::clip_video(), k)).collect();
         v.extend(fringe.into_iter().flat_map(|s| ["red", "blue", "purple", "green", "radius"].into_iter().filter_map(move |k| of(s, k))));
         let text = |id: &'static str, en: &'static str, zh: &'static str| ParamDef { id, en, zh, ty: ParamType::Str, ..v[0].clone() };
-        v.extend([text("camera", "Camera", "摄影机"), text("lens", "Lens", "镜头"), text("focal_length", "Focal length", "焦距")].map(|d| ParamDef { def: [0.0; 4], ..d }));
+        v.extend([text("camera", "Camera", "摄影机"), text("lens", "Lens", "镜头"), text("focal_length", "Focal length", "焦距"), text("frame_size", "Frame size", "画面尺寸"), text("frame_rate", "Frame rate", "帧率")].map(|d| ParamDef { def: [0.0; 4], ..d }));
         v
     });
     static S: std::sync::LazyLock<ParamSchema> = std::sync::LazyLock::new(|| ParamSchema { id: "lens", en: "Lens", zh: "镜头", category: "lens", flags: 0, defs: DEFS.as_slice() });

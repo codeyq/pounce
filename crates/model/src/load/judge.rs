@@ -208,7 +208,7 @@ impl Judge<'_> {
     fn timelines(&mut self) {
         // ids that belong to changed objects, after and before
         let (mut new, mut old): (Vec<Id>, Vec<Id>) = (vec![], vec![]);
-        // clips that came from another track
+        // clips that came from another timeline
         let (mut elsewhere, mut asked): (Option<HashMap<Id, &ClipRef>>, usize) = (None, 0);
         let (a, b) = (self.a, self.b);
         // what compositions load lies in a timeline too
@@ -220,6 +220,8 @@ impl Judge<'_> {
                 continue;
             }
             self.timeline(s, o);
+            // clips that came from another track of it
+            let (mut mine, mut wanted): (Option<HashMap<Id, &ClipRef>>, usize) = (None, 0);
             let mixer = |s: &Sequence| s.master_fx.iter().chain(&s.fx).chain(s.buses.iter().flat_map(|b| &b.afx)).map(|e| e.id).collect::<Vec<Id>>();
             new.extend(mixer(s));
             old.extend(o.iter().flat_map(|o| mixer(o)));
@@ -250,12 +252,22 @@ impl Judge<'_> {
                         }
                         // a new one was nowhere before
                         if from.is_none() && c.id < b.next_id {
-                            let all = || b.sequences.values().flat_map(|s| s.tracks()).flat_map(|t| &t.clips);
-                            asked += 1;
+                            let own = || o.into_iter().flat_map(|o| o.tracks()).flat_map(|t| &t.clips);
+                            wanted += 1;
                             // (one or two are looked for as they come)
+                            from = match &mut mine {
+                                None if wanted <= 8 => own().find(|x| x.id == c.id),
+                                e => e.get_or_insert_with(|| own().map(|c| (c.id, c)).collect()).get(&c.id).copied(),
+                            };
+                        }
+                        if from.is_none() && c.id < b.next_id {
+                            // (of timelines that are not read only those that have its number can have it)
+                            let there = |id: Id| b.sequences.having_id(id).flat_map(|s| s.tracks()).flat_map(|t| &t.clips).find(|x| x.id == id);
+                            let read = || b.sequences.loaded().flat_map(|(_, s)| s.tracks()).flat_map(|t| &t.clips);
+                            asked += 1;
                             from = match &mut elsewhere {
-                                None if asked <= 8 => all().find(|x| x.id == c.id),
-                                e => e.get_or_insert_with(|| all().map(|c| (c.id, c)).collect()).get(&c.id).copied(),
+                                None if asked <= 8 => there(c.id),
+                                e => e.get_or_insert_with(|| read().map(|c| (c.id, c)).collect()).get(&c.id).copied().or_else(|| there(c.id)),
                             };
                         }
                         self.clip(s.rate, kind, c, from, &at);
@@ -370,7 +382,8 @@ impl Judge<'_> {
         all.extend(p.bins.iter().map(|x| x.id).chain(p.groups.iter().map(|x| x.id)).chain(p.stills.iter().map(|x| x.id)));
         all.extend(p.queue.iter().map(|x| x.id));
         all.extend(p.groups.iter().flat_map(|g| &g.fx).map(|e| e.id));
-        for s in self.a.sequences.values() {
+        // (of timelines that are not read those that have one of these numbers)
+        for s in self.a.sequences.having_ids(odd.iter().copied().collect()) {
             all.extend(s.markers.iter().map(|m| m.id));
             all.extend(s.master_fx.iter().chain(&s.fx).chain(s.buses.iter().flat_map(|b| &b.afx)).map(|e| e.id));
             for t in s.tracks() {

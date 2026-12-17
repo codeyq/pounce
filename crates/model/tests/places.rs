@@ -179,7 +179,7 @@ fn records_survive_files_and_damage_is_repaired() {
     let x = p.media_mut(m).unwrap();
     (x.good, x.limit) = (true, Some([Time::SECOND, Time::SECOND * 2]));
     x.fields.insert("scene".into(), "4".into());
-    p.snapshots.push(Snapshot { uid: "s".into(), name: "first".into(), at: 9, hash: "0".into(), state: Arc::new(serde_json::json!({"a": 1})), ..Default::default() });
+    p.snapshots.push(Snapshot { uid: "s".into(), name: "first".into(), at: 9, hash: "0".into(), state: serde_json::json!({"a": 1}).into(), ..Default::default() });
     assert_eq!(pn_model::validate::validate(&p), Vec::<String>::new());
     let mut q = project_from_str(&project_bytes(&p, None).unwrap(), None).unwrap();
     q.foreign = p.foreign.clone();

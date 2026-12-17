@@ -30,7 +30,9 @@ The **toggles**, in their order: Snapping (`N`), Linked selection (`⇧N`), Ripp
 - Nothing is removed while it only follows the playhead: press it first.
 - `⇧⌘/` (Why) explains a value or an automatic decision.
 - Numbers: drag them, or click and type; sums such as `1+2` are worked out, also in times (`1:00:00+12`), and `+=12` adds to what is there. A double-click puts a value back: on the number itself or its name, a slider, a knob, a fader, a wheel, a bar, the ends of a range, a handle in the picture, the line or the fade of a clip, or the automation line of a track (where it is double-clicked). A timecode is typed after a click or a double-click. A colour opens its picker with a click. A value that is not possible stays in the field with the range that is.
-- A double press on a divider between panels, the edge of a track or a column, a zoom or size slider or the line of a comparison puts it back. `Esc` while you drag one gives back the size that it had.
+- Text: in one line `↩` or a press elsewhere takes over what you typed, and `Esc` gives the old text back. In several lines (notes, expressions, scripts, the text of the prompter) `↩` makes a new line, and `⌘↩`, `Esc` and a press elsewhere all keep what you typed.
+- A double press on a divider between panels, the edge of a track or a column, a zoom or size slider or the line of a comparison puts it back. `Esc` while you drag one gives back the size that it had. While a tool is on (a colour is picked, an arrow, guide lines or a mask are drawn), `Esc` first takes back what you are dragging or drawing, and the next `Esc` puts the tool away.
+- What comes in by itself (a photo from a camera, a finished merge, a change that an agent makes) waits until you have finished what you are typing, dragging or choosing from a menu.
 - Two fingers pan, pinch or `⌘`-scroll zooms at the pointer, `Z` fits the panel under the pointer.
 
 ### Without a pointer

@@ -249,6 +249,8 @@ pub(super) struct MenuState {
     pub(super) over: Option<usize>,
     /// Row that was chosen.
     pub(super) picked: Option<usize>,
+    /// What the control is called that it was opened on.
+    of: String,
 }
 pub(super) const ITEM_H: f32 = 22.0;
 /// Height of the arrows of a menu that is longer than the window (C-13).
@@ -289,6 +291,7 @@ impl Ui {
         let id = r.id.child("ctx");
         if r.right_clicked && !r.unavailable {
             self.open_context_menu(id);
+            self.state::<MenuState>(id).of = self.called(r.id)
         }
         self.context_menu_at(id, menu)
     }
@@ -306,8 +309,20 @@ impl Ui {
     }
     pub(super) fn open_menu_at(&mut self, id: Id, owner: Id, anchor: Rect) {
         self.open_popup_ex(id, owner, true);
-        let from = self.input.mouse;
-        *self.state::<MenuState>(id) = MenuState { from, anchor, ..Default::default() };
+        // (opened by a key it is of what had the keyboard)
+        let by = if owner.is_none() { self.m.pressed_by_key } else { owner };
+        let (from, of) = (self.input.mouse, self.called(by));
+        *self.state::<MenuState>(id) = MenuState { from, anchor, of, ..Default::default() };
+    }
+    /// What lies at a place in the last pass is called: the smallest thing there that a hand acts on, else the panel.
+    fn called_at(&self, p: Vec2) -> Option<String> {
+        let here = |n: &&crate::core::Node| n.win == self.window_id() && n.visible.contains(p) && !n.label.is_empty() && n.role != Role::MenuItem;
+        let smallest = |of: &dyn Fn(Role) -> bool| self.m.tree.nodes.iter().filter(here).filter(|n| of(n.role)).min_by(|a, b| (a.visible.w * a.visible.h).total_cmp(&(b.visible.w * b.visible.h)));
+        smallest(&crate::core::control::is_control).or_else(|| smallest(&|r| r == Role::Panel)).map(|n| n.label.clone())
+    }
+    /// What a control of the last pass is called.
+    fn called(&self, id: Id) -> String {
+        self.m.tree.by_id(id).filter(|_| !id.is_none()).map_or(String::new(), |n| n.label.clone())
     }
     /// Draw a context menu opened with `open_context_menu`.
     pub fn context_menu_at(&mut self, id: Id, menu: impl FnOnce() -> Menu) -> Option<String> {
@@ -362,7 +377,7 @@ impl Ui {
         // what a right press opens ends with the same entry everywhere (C-59)
         let asked = !self.menu_end.is_empty() && self.m.popups.iter().any(|p| p.id == id && p.asked);
         let whole = asked.then(|| menu.clone().sep().cmd(self.menu_end));
-        let chosen = self.menu_level(id, anchor, side, min_w, whole.as_ref().unwrap_or(menu))?;
+        let chosen = self.menu_level(id, anchor, side, min_w, whole.as_ref().unwrap_or(menu), "")?;
         self.close_popups();
         let (cid, run) = chosen;
         if run {
@@ -373,14 +388,28 @@ impl Ui {
     }
     /// The same of a list of choices: the popover that its control lies in stays (C-09).
     pub(super) fn choice_popup(&mut self, id: Id, anchor: Rect, min_w: f32, menu: &Menu) -> bool {
-        let chosen = self.popup_open(id) && self.menu_level(id, anchor, Side::Over, min_w, menu).is_some();
+        let chosen = self.popup_open(id) && self.menu_level(id, anchor, Side::Over, min_w, menu, "").is_some();
         if chosen {
             self.close_popup(id);
         }
         chosen
     }
-    fn menu_level(&mut self, id: Id, anchor: Rect, side: Side, min_w: f32, menu: &Menu) -> Option<(String, bool)> {
+    /// `under`: the item whose menu it is.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_level(&mut self, id: Id, anchor: Rect, side: Side, min_w: f32, menu: &Menu, under: &str) -> Option<(String, bool)> {
         let t = self.theme;
+        // whose it is, for who listens: what its first line says (kind and name), else the item or the control that it was opened from
+        let says = menu.items.first().and_then(|i| match i.kind {
+            MenuKind::Object => Some(format!("{} {}", i.id, i.text).trim().to_string()),
+            MenuKind::Title => Some(i.text.clone()),
+            _ => None,
+        });
+        let of = || {
+            let st = self.state_ref::<MenuState>(id);
+            st.map(|s| s.of.clone()).filter(|s| !s.is_empty()).or_else(|| self.called_at(st?.anchor.center())).unwrap_or_default()
+        };
+        let name = says.filter(|s| !s.is_empty()).unwrap_or_else(|| if under.is_empty() { of() } else { under.into() });
+        self.m.menu_name = Some(if name.is_empty() { tr("ui.menu").text.into() } else { name });
         let rows: Vec<Row> = menu
             .items
             .iter()
@@ -637,6 +666,8 @@ impl Ui {
             // Paint.
             let seen = window(st.scroll);
             ui.draw.push_clip(seen);
+            // (the keys are the menu's: what is lit in it has them)
+            let keys = deepest;
             for (i, r) in rows.iter().enumerate() {
                 let rr = row_rect(i, st.scroll);
                 if rr.b() < seen.y || rr.y > seen.b() {
@@ -651,6 +682,7 @@ impl Ui {
                     }
                     MenuKind::Title => {
                         ui.draw.text_in(rect(rr.x + 8.0, rr.y, rr.w - 16.0, rr.h), &it.text, T10, t.text_3, Align::Left);
+                        ui.node(id.child(("title", i)), ("title", i), rr, Role::Text, &it.text, |_| {});
                         continue;
                     }
                     MenuKind::Labels => {
@@ -672,6 +704,10 @@ impl Ui {
                         ui.draw.text_elided(x, &it.text, T11.weight(600), t.text_1, Align::Left, Elide::Middle);
                         let c = ui.surface().line;
                         ui.draw.hline(rr.x, rr.b() - ui.draw.hair(), rr.w, c);
+                        let (kind, note) = (it.id.clone(), it.note.clone());
+                        ui.node(id.child("whose"), "whose", rr, Role::Text, format!("{kind} {}", it.text).trim(), |n| {
+                            n.value(note);
+                        });
                         continue;
                     }
                     MenuKind::Item => {}
@@ -735,7 +771,7 @@ impl Ui {
                 }
                 let (cmd, sc, why) = (it.cmd, it.shortcut, it.reason.clone());
                 ui.node(iid, it.id.as_str(), rr, Role::MenuItem, &it.text, |n| {
-                    n.flag(Flags::CHECKED, it.checked == Some(true)).flag(Flags::UNAVAILABLE, dis).flag(Flags::SELECTED, hi);
+                    n.flag(Flags::CHECKED, it.checked == Some(true)).flag(Flags::UNAVAILABLE, dis).flag(Flags::SELECTED, hi).flag(Flags::FOCUSED, keys && hi);
                     n.reason = why.unwrap_or_default();
                     n.shortcut = sc.map_or(String::new(), |s| s.label());
                     if cmd {
@@ -770,7 +806,7 @@ impl Ui {
                 if let Some(sub) = &rows[i].item.sub {
                     let rr = row_rect(i, scroll);
                     let a = rect(rr.x - 4.0, rr.y - 4.0, rr.w + 8.0, rr.h);
-                    if let Some(x) = ui.menu_level(id.child(i), a, Side::Right, 0.0, sub) {
+                    if let Some(x) = ui.menu_level(id.child(i), a, Side::Right, 0.0, sub, &rows[i].item.text) {
                         result = Some(x);
                     }
                 }

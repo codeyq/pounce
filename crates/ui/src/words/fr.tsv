@@ -3627,6 +3627,7 @@ Lens Reflections	Réflexions d’objectif
 Lens correction	Correction d’objectif
 Lens corrections	Corrections d’objectif
 Lens profile: {name}	Profil d’objectif : {name}
+The file names a zoom and not its focal length: look whether lines are straight	Le fichier indique un zoom, mais pas sa focale : vérifiez que les lignes sont droites
 Lens shift	Décentrement
 Less colour	Moins de couleur
 Let go of what is dragged first	Relâchez d’abord ce que vous faites glisser
@@ -4018,6 +4019,7 @@ Medium	Moyen
 Megaphone	Mégaphone
 Memory	Mémoire
 Memory for frames	Mémoire pour les images
+Menu	Menu
 Menu of the subject	Menu du sujet
 Merge	Fusion
 Merge 3D	Fusion 3D
@@ -5479,6 +5481,11 @@ Presets saved to {name}	Préréglages enregistrés dans {name}
 Press	Appuyer
 Press G to grab a still	Appuyez sur G pour capturer une image fixe
 Press a row to leave it visible	Cliquez sur une ligne pour la laisser visible
+It has no picture here, so it is covered: choose fewer clips to see it	Aucune image ici, donc c’est masqué : choisissez moins de clips pour la voir
+Perhaps {who} too: press it as well if its picture shows the same person	Peut-être aussi {who} : cliquez également dessus si l’image montre la même personne
+Press to leave every picture below visible that you have looked at; scroll to the others	Cliquez pour laisser visibles toutes les images ci-dessous que vous avez regardées ; faites défiler pour voir les autres
+{i} of {n} stay visible	{i} sur {n} restent visibles
+{name}, {i} of {n}	{name}, {i} sur {n}
 Press or paint · [ ] size · Esc ends	Cliquez ou peignez · [ ] taille · Échap termine
 Press the new shortcut · ⌫ removes it · Esc cancels	Appuyez sur le nouveau raccourci · ⌫ le retire · Esc annule
 Press to go to this step · press the step you came from to return	Cliquez pour aller à cette étape · cliquez sur l’étape d’origine pour revenir
@@ -7254,6 +7261,7 @@ The faces have not been found yet: Find the faces, in the effect	Les visages n�
 The fade is longer than {3}	Le fondu est plus long que {3}
 The fades are longer than {1}	Les fondus sont plus longs que {1}
 The field of view is 1 to 175 degrees	Le champ de vision va de 1 à 175 degrés
+The field that you were typing into is gone: these letters were not taken	Le champ où vous écriviez n’est plus là : ces lettres n’ont pas été prises
 The fields of the picture have another size	Les trames de l’image ont une autre taille
 The file and its folder are not there any more	Le fichier et son dossier n’existent plus
 The file cannot be read	Le fichier est illisible
@@ -7486,7 +7494,6 @@ The mask covers frames {0} to {1}: make it again for the longer clip	Le masque c
 The mask has to be made again	Le masque doit être recréé
 The mask is not on this Mac	Le masque n’est pas sur ce Mac
 The mask is of another clip	Le masque appartient à un autre clip
-The mask is on this Mac	Le masque est sur ce Mac
 The masks of {n} windows are not on this Mac, the windows cover nothing: {names}	Les masques de {n} fenêtres ne sont pas sur ce Mac, les fenêtres ne couvrent rien : {names}
 The master cannot be read: {0}	Le master ne peut pas être lu : {0}
 The master has no pictures	Le master n’a pas d’images
@@ -8204,6 +8211,8 @@ There is no memory for the encoder	Mémoire insuffisante pour l’encodeur
 There is no microphone	Il n’y a pas de micro
 There is no modifier {0}	Il n’y a pas de modificateur {0}
 There is no mosaic	Il n’y a pas de mosaïque
+There is no blur	Il n’y a pas de flou
+The clip was not looked at to its end	Le clip n’a pas été vérifié jusqu’à la fin
 There is no motion {0}	Il n’y a pas de mouvement {0}
 There is no move	Il n’y a pas de mouvement
 There is no picture to cut from	Il n’y a aucune image à monter
@@ -10447,7 +10456,6 @@ Two clips fade into the short one between them: separate all three together	Deux
 {0} is a proxy of this project	{0} est un proxy de ce projet
 {0} is a still	{0} est une image fixe
 {0} is a subtitle: subtitles follow the clips they are linked to	{0} est un sous-titre : les sous-titres suivent les clips auxquels ils sont liés
-{0} is a text: a control cannot set it	{0} est un texte : un contrôle ne peut pas le régler
 {0} is a title: place it on the timeline	{0} est un titre : placez-le dans la timeline
 {0} is a word	{0} est un mot
 {0} is a word of Pounce	{0} est un mot de Pounce
@@ -14089,3 +14097,89 @@ Menu at the pointer	Menu au pointeur
 Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	Ouvre le menu de l’endroit où se trouve le pointeur, comme un clic droit à cet endroit, même si rien n’est sélectionné.
 macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOS utilise {key} pour la luminosité de l’écran, sauf si c’est désactivé dans Réglages Système › Clavier › Raccourcis clavier › Écran
 The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	Les contours ont été refaits. S’ils avaient été faits par une version antérieure, ils peuvent différer : vérifiez-les.
+Found again as this version finds it. Undo brings back what was there.	Retrouvé comme cette version le trouve. Annuler rétablit ce qu’il y avait.
+It is as this version finds it already	C’est déjà ce que cette version trouve
+Find again	Rechercher à nouveau
+What was pressed on in {0} does not stand out there any more	Ce qui a été désigné dans {0} ne s’y détache plus
+{name} of what you work on	{name} de ce sur quoi vous travaillez
+{what} of {name} was changed, which is not shown here	{what} de {name} a été modifié, qui n’est pas affiché ici
+It has no effect of this kind	Il n’a aucun effet de ce type
+Select a window first	Sélectionnez d’abord une fenêtre
+Select a transition first	Sélectionnez d’abord une transition
+Height of the source timeline	Hauteur de la timeline source
+{what}. Not shown here: {photos}	{what}. Non affichées ici : {photos}
+Forget this place	Oublier ce lieu
+Two things can be meant where you pressed: this takes the other one, pressed once more the first	Là où vous avez cliqué, deux objets sont possibles : ceci prend l’autre, un nouveau clic revient au premier
+Something else meant? Press Another result, below the masks	Vous vouliez autre chose ? Cliquez sur « Autre résultat », sous les masques
+Nothing else stands out there: paint over all of the thing, or mend the mask with Paint and Erase	Rien d’autre ne s’y détache : peignez tout l’objet, ou corrigez le masque avec « Peinture » et « Effacer »
+Nothing in this mask was pressed on	Rien n’a été désigné dans ce masque
+The mask was changed meanwhile: press Another result once more	Le masque a été modifié entre-temps : cliquez de nouveau sur « Autre résultat »
+A control cannot set a text	Un contrôle ne peut pas régler un texte
+A control cannot set a colour	Un contrôle ne peut pas régler une couleur
+Controls are for values of clips, photos and the mixer	Les contrôles servent aux valeurs des clips, des photos et du mixeur
+A control cannot be used for this value	Un contrôle ne peut pas servir à cette valeur
+{0} is at {1}: move the control there first	{0} est à {1} : amenez d’abord le contrôle à cet endroit
+Only for photos, not for film	Seulement pour les photos, pas pour les films
+{0} has no effect of this kind	{0} n’a aucun effet de ce type
+{0} sends nothing to {1}	{0} n’envoie rien à {1}
+{name} has no {what}	{name} n’a pas « {what} »
+{name} has no effect of this kind	{name} n’a aucun effet de ce type
+{name}: {n} steps, for what it was recorded on: {what}	{name} : {n} étapes, pour ce sur quoi elle a été enregistrée : {what}
+{n} is not there any more	{n} n’existe plus
+{n} clips have grades of their own now: this step gave each another one. The shared version “{name}” is as it was	{n} clips ont maintenant leur propre étalonnage : cette étape en a donné un différent à chacun. La version partagée « {name} » est inchangée
+“{name}” is now a node of each of these {n} clips by itself: this step made it another one in each	« {name} » est maintenant un nœud propre à chacun de ces {n} clips : cette étape l’a rendu différent dans chacun
+These clips share {0} and have this change already	Ces clips partagent {0} et ont déjà cette modification
+The profile is of another part of the sensor, and was fitted to the one that this recording uses	Le profil vient d’une autre partie du capteur et a été adapté à celle qu’utilise cet enregistrement
+The profile may be of another part of the sensor: look whether lines are straight	Le profil vient peut-être d’une autre partie du capteur : vérifiez que les lignes sont droites
+Covered · nobody looked at {names}	Masqué · personne n’a regardé {names}
+Covered. Every finished picture is looked at now	Masqué. Chaque image finie est maintenant regardée
+Not looked at: {name} · {why}	Non regardé : {name} · {why}
+a title	un titre
+a generated picture	une image générée
+an adjustment clip changes what is below it	un clip d’effets modifie ce qui est dessous
+its media is offline	son média est hors ligne
+its pictures cannot be read	ses images ne peuvent pas être lues
+an effect draws another picture over it	un effet dessine une autre image par-dessus
+Somebody whose face was not found: {name}	Quelqu’un dont le visage n’a pas été trouvé : {name}
+Faces below {n} % of the height of the picture may be missed: look at wide shots yourself	Les visages de moins de {n} % de la hauteur de l’image peuvent manquer : regardez vous-même les plans larges
+Perhaps a face: it was seen in one picture	Peut-être un visage : vu dans une seule image
+Still seen in the finished pictures: {n}	Encore visibles dans les images finies : {n}
+Nobody else is seen in the finished pictures	Personne d’autre n’est visible dans les images finies
+Still seen	Encore visible
+Press to go there. Find looks again, also at who is seen here	Cliquez pour y aller. Rechercher regarde de nouveau, y compris qui est visible ici
+The finished pictures were not all looked at	Les images finies n’ont pas toutes été regardées
+Part of a face is seen	Une partie d’un visage est visible
+A number plate can be read: {text}	Une plaque est lisible : {text}
+A screen is seen	Un écran est visible
+Somebody, and no face was found	Quelqu’un, et aucun visage n’a été trouvé
+Writing is seen	Du texte est visible
+Something flat shows something	Un objet plat montre quelque chose
+Perhaps a number plate	Peut-être une plaque
+Something was not recognised here and may not be covered	Quelque chose n’a pas été reconnu ici et n’est peut-être pas masqué
+{n} frames were not looked at, and somebody may be seen there: choose Cover faces, plates and screens again ({names})	{n} images n’ont pas été vérifiées et quelqu’un peut y être visible : choisissez à nouveau Masquer visages, plaques et écrans ({names})
+{n} covers hide nothing: switch their nodes on, or delete them ({names})	{n} masquages ne cachent rien : activez leurs nœuds ou supprimez-les ({names})
+Covered by an earlier version of Pounce: look at every picture, or cover again ({names})	Masqué par une version antérieure de Pounce : regardez chaque image ou masquez à nouveau ({names})
+Rendered without grades, and so without covers: what they hide is seen ({names})	Rendu sans étalonnage, donc sans masquage : ce qui était caché est visible ({names})
+Covered clips get no handles where nobody looked: make them longer, cover them again and trim them back ({names})	Les clips masqués n’ont pas de poignées là où personne n’a vérifié : allongez-les, masquez à nouveau puis raccourcissez-les ({names})
+Files at the rate of the recording have frames that nobody looked at: look at them, or render at the rate of the timeline ({names})	Les fichiers à la cadence de l’enregistrement contiennent des images que personne n’a vérifiées : regardez-les ou rendez à la cadence de la timeline ({names})
+A clip that came later shows the same recording: find again	Un clip ajouté ensuite montre le même enregistrement : rechercher de nouveau
+The clip's own grade is set aside, and a cover in it would not be seen	L’étalonnage propre au clip est mis de côté : un masquage n’y serait pas visible
+The review is of another timeline	L’examen porte sur une autre timeline
+The timeline inside of the clip is missing	La timeline à l’intérieur du clip manque
+The clip shows an angle that is not there	Le clip montre un angle qui n’existe pas
+There is nothing inside of the clip	Il n’y a rien à l’intérieur du clip
+A picture of {0} inside of the clip is not there	Une image de {0} à l’intérieur du clip manque
+{name} was moved, and its covers stayed where they were	{name} a été déplacé et ses masquages sont restés où ils étaient
+{name} shows pictures that nobody looked at	{name} montre des images que personne n’a regardées
+{name} has lost covers	{name} a perdu des masquages
+{n} covered clips were changed: look at them again	{n} clips masqués ont été modifiés : regardez-les de nouveau
+somebody may be seen	quelqu’un est peut-être visible
+Check again	Vérifier de nouveau
+Changed since it was looked at	Modifié depuis la vérification
+Nobody else is seen, but not all could be judged	Personne d’autre, mais tout n’a pas pu être jugé
+Plates narrower than {n} % of the picture and screens below {m} % may be missed too	Les plaques de moins de {n} % de la largeur et les écrans de moins de {m} % peuvent aussi manquer
+Not looked at, as it cannot be read: {names}	Non regardé, car illisible : {names}
+Still seen: {names}	Encore visible : {names}
+Somebody, and no face was found: {names}	Quelqu’un, et aucun visage n’a été trouvé : {names}
+Faces below {n} % of the height may be missed	Les visages de moins de {n} % de la hauteur peuvent manquer
+Changed while it was looked at: it is looked at again	Modifié pendant la vérification : elle est refaite

@@ -396,8 +396,12 @@ fn wrapped(p: Time, from: Time, looped: Option<(Time, Time)>, speed: f64) -> Tim
 const FRESH: Duration = Duration::from_millis(100);
 impl Shown {
     fn now(&self) -> Option<Time> {
+        self.then(0.0)
+    }
+    /// The same in so many seconds.
+    fn then(&self, ahead: f64) -> Option<Time> {
         let d = self.at.elapsed();
-        (d < FRESH).then(|| wrapped(self.t + Time::from_secs(d.as_secs_f64() * self.speed), self.t, self.looped, self.speed))
+        (d < FRESH).then(|| wrapped(self.t + Time::from_secs((d.as_secs_f64() + ahead) * self.speed), self.t, self.looped, self.speed))
     }
 }
 impl Clock {
@@ -523,6 +527,19 @@ impl MasterClock for Clock {
             }
         }
         Some(t)
+    }
+    fn position_at(&self, host: u64) -> Option<Time> {
+        let pl = self.mine()?;
+        let ahead = host.saturating_sub(pn_audio::device::host_time_ns()) as f64 * 1e-9;
+        let Some(st) = self.st.try_lock() else {
+            // (as `position` of who asks while another thread does)
+            return self.shown.load().as_ref().filter(|s| s.turns == pl.turns()).and_then(|s| s.then(ahead));
+        };
+        match st.watch.wall {
+            _ if !st.on => None,
+            Some((t, at)) => Some(wrapped(t + Time::from_secs((at.elapsed().as_secs_f64() + ahead) * st.speed), t, st.looped, st.speed)),
+            None => Some(between_samples(pl.position_then(host), st.from, PlayerConfig::default().rate)),
+        }
     }
     fn rested(&self, p: &ProjectRef, seq: &SequenceRef, t: Time, speed: f64, may: &(dyn Fn(&Path) -> bool + Sync)) {
         self.sound.prepare(p, seq, t, speed, may)

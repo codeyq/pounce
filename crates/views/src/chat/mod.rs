@@ -1119,7 +1119,7 @@ impl Column {
         }
         let (mut sent, before) = (false, self.text.clone());
         let hint = tr(if look.phase == Phase::Idle { "chat.hint" } else { "chat.hint_next" }).text;
-        let o = TextField::new(Caption::keyed("message", tr("chat.message").text)).placeholder(hint).multiline(2.0, 8.0).keep().font(T12).sends(&mut sent).at(f).show(ui, &mut self.text);
+        let o = TextField::new(Caption::keyed("message", tr("chat.message").text)).placeholder(hint).multiline(2.0, 8.0).font(T12).sends(&mut sent).at(f).show(ui, &mut self.text);
         // (whose hand types is known pass by pass: what the person types stays, whatever an agent does in the window meanwhile)
         let theirs = ui.done_for() != 0;
         if theirs && (sent || self.text != before) {
@@ -1250,8 +1250,8 @@ fn short(s: &str, most: usize) -> String {
     let n = pn_base::plain::name(s, most);
     if n.chars().count() >= most { format!("{n}…") } else { n }
 }
-/// The address of a file.
-fn file_address(p: &std::path::Path) -> String {
+/// The address of a file: what its name has of signs that mean something in an address (`#`, `?`, `%`) is written as a code.
+pub(crate) fn file_address(p: &std::path::Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     let mut s = String::from("file://");
     for b in p.as_os_str().as_bytes() {

@@ -553,9 +553,7 @@ fn finished(s: &mut Session, ui: &mut Ui) {
     if v.is_empty() {
         return;
     }
-    let p = s.app.engine.doc.snapshot();
-    s.f.seq = p.active().cloned();
-    s.f.p = p;
+    s.renew();
     for d in v {
         if let After::Ejected(v) = &d.after {
             super::eject::done(s, ui, v, d.out.as_ref().map_err(String::as_str));
@@ -577,7 +575,8 @@ fn finished(s: &mut Session, ui: &mut Ui) {
         match d.after {
             After::Imported(before) | After::Picked(before, _) => imported(s, ui, &out, &before),
             After::Bins(name) => {
-                take_made(s, ui, &json!({"bins": out["bins"]}));
+                let (made, here) = (json!({"bins": out["bins"]}), d.here.clone());
+                s.when_free(ui, move |s, ui| if here.is(&s.app.engine.doc) { take_made(s, ui, &made) });
                 differs(s, ui, &name, &out, Against::File);
             }
             After::Verified => verified(s, ui, &out),
@@ -717,12 +716,18 @@ fn imported(s: &mut Session, ui: &mut Ui, out: &Value, before: &[Obj]) {
     }
     s.media.alike = (!alike.is_empty()).then(|| (alike, s.media.bin, s.app.here()));
     // the selection follows unless something else was selected meanwhile
-    if !ids.is_empty() && s.sel.to_vec() == before {
-        s.sel.set(ids.iter().map(|i| Obj::Media(*i)));
-        s.sel.lead = ids.first().map(|i| Obj::Media(*i));
-        s.sel.anchor = s.sel.lead.clone();
-        s.hold();
-        ui.post(Reveal(Obj::Media(ids[0])));
+    if !ids.is_empty() {
+        let (before, here) = (before.to_vec(), s.app.here());
+        s.when_free(ui, move |s, ui| {
+            if s.sel.to_vec() != before || !here.is(&s.app.engine.doc) {
+                return;
+            }
+            s.sel.set(ids.iter().map(|i| Obj::Media(*i)));
+            s.sel.lead = ids.first().map(|i| Obj::Media(*i));
+            s.sel.anchor = s.sel.lead.clone();
+            s.hold();
+            ui.post(Reveal(Obj::Media(ids[0])));
+        })
     }
 }
 /// What is in a file otherwise than it is here, or the other way round. False: nothing is.

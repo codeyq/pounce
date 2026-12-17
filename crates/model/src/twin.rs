@@ -10,6 +10,8 @@
 //! * `hdr` beside the `pipeline` of a grade or a recording, and what stands beside `decode` (`decode::beside`): 0.4.x leaves out an object of which it
 //!   knows nothing that is not as by default, and with it what it did not know there.
 //! * `hdrs` beside the versions of a grade, `pressed` and `flows` beside the strokes over a matte (below).
+//! * `shares` of a clip in place of `shared`, where it has covers of its own behind the version that it shares: versions up to 0.19.0 make the whole grade of a clip that of the version
+//!   with the next step, and whoever is covered would be seen. For them it has the same grade as its own; its mark is the hash of that grade without the covers.
 //! * `now` beside `link` of an expression (`older_numbers`): 0.4.x drops `now` whenever it saves, so that a `link` without it is what 0.4.x said.
 //!
 //! # Lists whose elements have no id
@@ -28,8 +30,9 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 /// The keys of a file that are twins, or stand where a twin has them: no value in memory has them there.
-pub const TWINS: [(&str, &str); 12] = [
+pub const TWINS: [(&str, &str); 13] = [
     ("clip", "hdrs"),
+    ("clip", "shares"),
     ("media", "hdrs"),
     ("media", "hdr"),
     ("media", "right_eye"),
@@ -185,6 +188,34 @@ pub(crate) fn grades_back(grades: &mut [Arc<Grade>], w: Lights) {
     let then_: Vec<_> = w.iter().map(was).collect();
     let here: Vec<_> = grades.iter().map(|g| Some((g.name.clone(), g.pipeline.hdr))).collect();
     lit(grades.iter_mut().map(Some), settle(&then_, &here, By::Name, KNOWN.get(), &|_| true))
+}
+
+// ------------------------------------------------------------------ covers behind a shared version
+/// The version of its source that a clip shares, and what its grade was without the covers of the clip when that was written.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shares {
+    pub version: String,
+    pub of: String,
+}
+/// What a clip is graded with besides its covers, whatever its nodes are numbered.
+fn look_of(c: &Clip) -> String {
+    // (the same when it is written and when it was read)
+    let was = WRITING.replace(0);
+    let text = c.grade.as_ref().map(|g| serde_json::to_string(&*crate::edit::of_source(c, g, "")).unwrap_or_default()).unwrap_or_default();
+    WRITING.set(was);
+    format!("{:016x}", pn_base::hash64(text.as_bytes(), 0))
+}
+/// As a clip is written.
+pub(crate) fn shares_out(c: &Clip) -> Option<Shares> {
+    let covered = in_file() && !c.shared.is_empty() && c.grade.iter().flat_map(|g| &g.nodes).any(crate::edit::is_cover);
+    covered.then(|| Shares { version: c.shared.clone(), of: look_of(c) })
+}
+/// As it is read: a version before has given it another grade, or another version, or nothing has changed.
+pub(crate) fn shares_back(c: &mut Clip, x: Shares) {
+    if c.shared.is_empty() && look_of(c) == x.of {
+        c.shared = x.version
+    }
 }
 
 // ------------------------------------------------------------------ the pressure of strokes

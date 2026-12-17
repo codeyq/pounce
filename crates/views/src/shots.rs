@@ -393,11 +393,11 @@ impl Shots {
                 dropped = drop;
             }
             let (id, lit, addr) = (it.resp.id, it.lit, format!("clip:{}", x.clip.id));
-            let gone = offline(&s.f.p, &x.clip);
+            let says = if ui.recording() { photo_grid::says(s, &x.clip, q.album) } else { String::new() };
+            // (of a film the same shot may be there several times: where it begins)
+            let at = if ui.recording() && !q.album { q.rate.timecode(q.rate.to_frame(x.clip.start + q.start_tc), q.drop_frame) } else { String::new() };
             ui.node(id, ("shot", i), r, Role::GridItem, crate::objects::clip_name(&x.clip), |n| {
-                if gone {
-                    n.value(tr("shots.offline").text.to_string());
-                }
+                n.value(says).desc(at);
                 n.addr = addr.clone();
                 n.flag(Flags::SELECTED, lit);
             });

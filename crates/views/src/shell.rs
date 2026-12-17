@@ -250,19 +250,24 @@ impl Shell {
             }
             self.applied = Some(want);
         }
+        crate::hands::begin(&mut self.s, ui);
         self.s.begin_frame();
         self.s.told(ui);
+        crate::hands::frame(&mut self.s, ui);
         crate::point::film(&mut self.s, &mut self.chat);
         if !self.stage {
             document::frame(&mut self.s, ui);
             crate::health::frame(&mut self.s, ui);
             crate::replaced::frame(&mut self.s, ui);
+            crate::covers::frame(&mut self.s, ui);
             crate::history::frame(&mut self.s, ui);
             crate::notes::frame(&mut self.s, ui);
             crate::diagnostics::frame(&mut self.s, ui);
             crate::play_check::frame(&mut self.s, ui);
             crate::updates::frame(&mut self.s, ui);
         }
+        // (what its work ends with is said wherever the person is then)
+        self.panels.assemble.heard(ui, &mut self.s);
         crate::inspector::formulas::frame(&mut self.s, ui);
         crate::guide::frame(&mut self.s, ui);
         self.host.serve(&mut self.s, &mut self.panels, ui);
@@ -1298,6 +1303,7 @@ impl Shell {
             if !self.s.files.read_only && !self.s.f.p.path.is_empty() && self.s.files.unsaved() && self.s.prefs.autosave && !looked {
                 self.s.files.save(None);
             }
+            self.s.files.last_steps();
             self.s.files.write(layout_file(), ui.persist.save().into_bytes());
             self.s.keep_view();
             self.s.files.clean();

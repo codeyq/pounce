@@ -209,6 +209,7 @@ fn node(w: &mut Vec<String>, a: &Node, b: &Node) {
     }
     field(w, &format!("{who} lut_mix"), &num(a.lut_mix), &num(b.lut_mix));
     field(w, &format!("{who} effect"), &a.fx, &b.fx);
+    field(w, &format!("{who} covers"), &a.hides, &b.hides);
     field(w, &format!("{who} inputs"), &a.inputs, &b.inputs);
     field(w, &format!("{who} key"), &a.key_in, &b.key_in);
     field(w, &format!("{who} inside"), &a.inside, &b.inside);
@@ -439,6 +440,9 @@ pub fn clip(a: &Clip, b: &Clip, r: FrameRate) -> Vec<String> {
     flag(w, a.grade_off, b.grade_off, "own grade set aside", "own grade seen");
     flag(w, a.conform_lock, b.conform_lock, "conform locked", "conform unlocked");
     flag(w, a.by_frame, b.by_frame, "sizes by the frame of its album, as in 0.4", "sizes by the photo");
+    if a.way != b.way {
+        w.push("what its effects go by was found again".into())
+    }
     trimmed(w, &a.trims, &b.trims);
     if a.takes.len() != b.takes.len() {
         w.push(format!("takes {}→{}", a.takes.len().max(1), b.takes.len().max(1)))
@@ -1150,7 +1154,7 @@ mod tests {
             note: "x".into(), role: "music".into(), data: Some(Arc::new(pn_model::data_of::DataOf { path: "/a.csv".into(), row: "1".into(), ..Default::default() })), keys_go: KeysGo::Stretch, keys_from: Default::default(), start: t(10), dur: t(20), src_in: t(3), speed: 2.0, reverse: true, freeze: true, preserve_pitch: false,
             retime: RetimeMode::Blend, flow: Flow { range: FlowRange::Large, quality: FlowQuality::Best }, remap: vec![RemapPoint { t: t(0), src: t(0), interp: Interp::Linear, ..Default::default() }, RemapPoint { t: t(9), src: t(4), interp: Interp::Linear, ..Default::default() }],
             key_origin: t(2), video: set(schemas::clip_video(), &[("opacity", 50.0)]), fx: vec![Effect::new(9, "glow")],
-            grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), by_frame: true, trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "SDR".into(), ..Default::default() })], group: 6,
+            grade: Some(Arc::new(Grade::default())), versions: vec![Arc::new(Grade::default())], shared: "Day".into(), by_frame: true, way: 1, trims: vec![std::sync::Arc::new(pn_model::trims::Trim { target: "SDR".into(), ..Default::default() })], group: 6,
             gen_params: set(schemas::title(), &[("tracking", 5.0)]), generator: "noise".into(), stabilization: Some(Box::new(Stabilize::default())),
             audio: set(schemas::clip_audio(), &[("volume", -6.0)]), afx: vec![Effect::new(10, "eq")], channel_mode: 2, channel_order: vec![2, 1], fade_in: t(2), fade_out: t(3),
             fade_in_part: Beyond { before: t(1), after: t(2) }, fade_out_part: Beyond { before: t(3), after: t(4) }, life: Beyond { before: t(5), after: t(6) },
@@ -1158,7 +1162,9 @@ mod tests {
             // (what other programs keep there, and what an AI did: nobody edits it)
             others: None, by_ai: Default::default(),
             // (only beside the grades in a file: never held)
-            hdrs_beside: None,
+            hdrs_beside: None, shares_beside: None,
+            // (it goes with covering)
+            looked: None,
         }
     }
     #[test]
@@ -1216,7 +1222,7 @@ mod tests {
         grade(w, Some(&off), Some(&g));
         assert_eq!(w.join(", "), format!("grade off, node {id} off, grade on, node {id} on"));
         let full = Node {
-            id, kind: NodeType::Corrector, label: "l".into(), color: LabelColor::Teal, enabled: false, held: true, pos: [5.0, 6.0], inputs: vec![0, 3], key_in: 4,
+            id, kind: NodeType::Corrector, label: "l".into(), hides: "person:1".into(), color: LabelColor::Teal, enabled: false, held: true, pos: [5.0, 6.0], inputs: vec![0, 3], key_in: 4,
             params: set(schemas::node(), &[("exposure", 0.5)]), curves: Curves { y: vec![[0.0, 0.1], [1.0, 1.0]], ..Default::default() },
             windows: vec![Window { id: 9, ..Default::default() }], lut: "/a".into(), lut_mix: 0.5, fx: "glow".into(), strokes: vec![KeyStroke { sub: false, colors: vec![[0.5; 3]] }], shared: "s".into(), shared_at: Time::SECOND, locked: true, inside: 7, output: 8, late_blue: true,
             shapes: vec![Curves { y: vec![[0.0, 0.2], [1.0, 1.0]], ..Default::default() }], warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.2, 0.5], ..Default::default() }],

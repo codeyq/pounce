@@ -334,9 +334,9 @@ pub fn question(s: &mut Session, ui: &mut Ui) {
     };
     let now = ui.time();
     let fresh = ui.state::<Seen>(state).id != id;
-    // (not into what they hold in their hand)
-    if fresh && ui.pointer_busy() {
-        return ui.repaint_after(0.2);
+    // (not into what they hold in their hand or write)
+    if fresh && crate::hands::asks_later(ui) {
+        return;
     }
     if fresh {
         *ui.state::<Seen>(state) = Seen { id, since: now }

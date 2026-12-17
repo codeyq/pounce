@@ -177,7 +177,7 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
     s.pick.hover = (!r.is_empty() && ui.over(r)).then(|| frac(m));
     s.pick.phase = None;
     if s.pick.aim == Some(Aim::Guide) && !r.is_empty() {
-        if ui.input.take(Mods::NONE, Key::Escape) || crate::photo_guides::on(s).is_none() {
+        if ui.esc_of_tool() || crate::photo_guides::on(s).is_none() {
             s.pick.aim = None;
             return false;
         }
@@ -187,7 +187,11 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
         let id = ui.make_id("pick.aim");
         let sense = if matches!(aim, Aim::Paint | Aim::Erase) { Sense::CLICK | Sense::DRAG } else { Sense::CLICK };
         let o = ui.interact(r, id, sense).cursor(ui, Cursor::Crosshair);
-        if ui.input.take(Mods::NONE, Key::Escape) {
+        if o.cancelled {
+            // (the stroke is given up, and the brush stays)
+            s.pick.stroke.clear();
+            s.pick.press.clear();
+        } else if ui.esc_of_tool() {
             s.pick.aim = None;
             s.pick.stroke.clear();
         } else if matches!(aim, Aim::Paint | Aim::Erase) {
@@ -232,7 +236,7 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, area: Rect, pic: &crate::viewer::
     }
     let id = ui.make_id("pick");
     let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::Crosshair);
-    if s.pick.armed.is_some() && !s.pick.began && ui.input.take(Mods::NONE, Key::Escape) {
+    if s.pick.armed.is_some() && !s.pick.began && ui.esc_of_tool() {
         s.pick.armed = None;
         return false;
     }

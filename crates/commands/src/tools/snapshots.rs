@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::HashMap;
 pub(super) use pn_model::named::{content, hash};
-use pn_model::named::{chain, diff as delta, readable};
+use pn_model::named::{each, last, with_last, without};
 use pn_model::{Snapshot, new_uuid};
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -46,17 +46,12 @@ fn unnamed(p: &Project) -> bool {
 pub(super) fn named_by_file(doc: &Document) -> bool {
     doc.any_unnamed()
 }
-fn values(p: &Project) -> Result<Vec<Value>> {
-    let v = readable(&p.snapshots);
-    if let Some(s) = p.snapshots.get(v.len()) {
-        bail!("snapshot '{}' is damaged: it is not the state that was kept", s.name)
-    }
-    Ok(v)
+fn damaged(s: &Snapshot) -> String {
+    format!("the snapshot '{}' is damaged: it is not the state that was kept", s.name)
 }
-/// Snapshots that cannot be read: (index, why). Those behind one that cannot be read cannot either.
+/// Snapshots that cannot be read: (index, why). Those that rest on one that cannot be read cannot either.
 pub(super) fn problems(p: &Project) -> Vec<(usize, String)> {
-    let i = readable(&p.snapshots).len();
-    p.snapshots.get(i).map(|s| (i, format!("the snapshot '{}' is damaged: it is not the state that was kept", s.name))).into_iter().collect()
+    each(&p.snapshots).iter().enumerate().filter(|x| x.1.is_none()).map(|(i, _)| (i, damaged(&p.snapshots[i]))).collect()
 }
 /// The project with one more snapshot of itself.
 pub(super) fn marked(p: &Project, name: &str) -> Result<Project> {
@@ -64,18 +59,15 @@ pub(super) fn marked(p: &Project, name: &str) -> Result<Project> {
     add(&mut q, name, "")?;
     Ok(q)
 }
-/// Snapshots of `from` that `p` does not have.
+/// The snapshot that `from` has behind all others (`marked`), behind those that there are by now.
 pub(super) fn take_over(p: &mut Project, from: &Project) {
-    p.snapshots = from.snapshots.clone();
+    p.snapshots = with_last(&p.snapshots, &from.snapshots);
 }
+/// (Nobody waits until all of the film is made values, nor until those that it has are read: `pn_model::states`.)
 fn add(p: &mut Project, name: &str, note: &str) -> Result<String> {
-    let v = pn_model::named::kept(p)?;
-    let state = match (p.snapshots.is_empty(), values(p)?.pop()) {
-        (false, Some(l)) => delta(&l, &v),
-        _ => v.clone(),
-    };
     let uid = new_uuid()[..12].to_string();
-    p.snapshots.push(Snapshot { uid: uid.clone(), name: name.into(), note: note.into(), author: pn_model::actor(), at: now(), hash: hash(&v), state: Arc::new(state) });
+    let (hash, state) = pn_model::states::later(p);
+    p.snapshots.push(Snapshot { uid: uid.clone(), name: name.into(), note: note.into(), author: pn_model::actor(), at: now(), hash, state });
     Ok(uid)
 }
 fn find<'a>(p: &'a Project, id: &str) -> Result<(usize, &'a Snapshot)> {
@@ -90,8 +82,8 @@ pub(super) fn project_of(v: Value) -> Result<Project> {
 }
 /// The project as it was in a snapshot.
 pub(super) fn state(p: &Project, id: &str) -> Result<Project> {
-    let (i, _) = find(p, id)?;
-    pn_model::named::film(p, values(p)?.swap_remove(i))
+    let (i, s) = find(p, id)?;
+    pn_model::named::film(p, last(&p.snapshots[..=i]).with_context(|| damaged(s))?)
 }
 fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
@@ -99,8 +91,14 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         "add" => {
             let name = a.need("name")?.trim().to_string();
             ensure!(!name.is_empty(), "a snapshot needs a name");
-            ensure!(!p.snapshots.iter().any(|s| s.name == name), "there is a snapshot '{name}' already");
-            let (id, info) = app.mutate(a, &format!("Snapshot {name}"), |p| add(p, &name, a.str("note").unwrap_or("")))?;
+            let one = |p: &mut Project| {
+                ensure!(!p.snapshots.iter().any(|s| s.name == name), "there is a snapshot '{name}' already");
+                add(p, &name, a.str("note").unwrap_or(""))
+            };
+            let (id, info) = app.mutate(a, &format!("Snapshot {name}"), one)?;
+            if let Some(s) = app.project().snapshots.iter().find(|s| s.uid == id) {
+                s.state.make_soon()
+            }
             with(info, json!({"id": id, "name": name}))
         }
         "list" => {
@@ -147,8 +145,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             json!({"diff": diff::project(&x, &y)})
         }
         "set" => {
-            let (i, _) = find(&p, a.need("id")?)?;
+            let uid = find(&p, a.need("id")?)?.1.uid.clone();
             let (_, info) = app.mutate(a, "Change snapshot", |p| {
+                // (which one of them it is by now)
+                let (i, _) = find(p, &uid)?;
                 if let Some(n) = a.str("name") {
                     ensure!(!n.trim().is_empty(), "a snapshot needs a name");
                     ensure!(!p.snapshots.iter().enumerate().any(|(k, s)| k != i && s.name == n.trim()), "there is a snapshot '{n}' already");
@@ -162,17 +162,26 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             info
         }
         _ => {
-            let (i, s) = find(&p, a.need("id")?)?;
-            let name = s.name.clone();
-            let mut v = values(&p)?;
-            let (_, info) = app.mutate(a, &format!("Remove snapshot {name}"), |p| {
-                v.remove(i);
-                let mut s = std::mem::take(&mut p.snapshots);
-                s.remove(i);
-                p.snapshots = chain(s.into_iter().zip(v).collect());
-                Ok(())
-            })?;
-            with(info, json!({"removed": name}))
+            let uid = find(&p, a.need("id")?)?.1.uid.clone();
+            app.of_what_is(|| {
+                // (what they hold is read while others can edit)
+                let was = app.project();
+                let (i, s) = find(&was, &uid)?;
+                let name = s.name.clone();
+                let made = without(&was.snapshots, i).with_context(|| damaged(&was.snapshots[i + 1]))?;
+                pn_base::fault::step("read");
+                let (_, info) = app.mutate(a, &format!("Remove snapshot {name}"), |p| {
+                    // as it was read: what stands before it and the one behind it. What was named since stands behind those, and is not looked at
+                    let n = (i + 2).min(was.snapshots.len());
+                    crate::as_read(p.snapshots.len() >= n && p.snapshots.iter().zip(&was.snapshots[..n]).all(|(a, b)| a.uid == b.uid && a.state.same(&b.state)) && (n == i + 2 || p.snapshots.len() == n))?;
+                    p.snapshots.remove(i);
+                    if let (Some(s), Some(m)) = (p.snapshots.get_mut(i), made.get(i)) {
+                        s.state = m.state.clone()
+                    }
+                    Ok(())
+                })?;
+                Ok(with(info, json!({"removed": name})))
+            })?
         }
     }
     .into())

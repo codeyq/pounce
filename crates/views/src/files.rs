@@ -138,6 +138,23 @@ struct State {
     error: Option<(PathBuf, String)>,
     events: Vec<FileEvent>,
 }
+/// Which opening it is, its file, its revision, and where in the history it stands.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Seen {
+    opened: u64,
+    path: String,
+    revision: u64,
+    at: (usize, u64),
+}
+impl Seen {
+    fn of(doc: &Document) -> Seen {
+        Seen { opened: doc.opened(), path: doc.snapshot().path.clone(), revision: doc.revision(), at: doc.position() }
+    }
+    /// Somebody has done something since, or saved it elsewhere. That another one was opened is nothing of it, nor that the steps of earlier sessions came before it.
+    fn went_on(&self, was: &Seen) -> bool {
+        self.opened == was.opened && (self.path != was.path || self.at.1 != was.at.1 || self.revision != was.revision && self.at == was.at)
+    }
+}
 pub struct Files {
     /// With whether the person asked for it (or somebody who operates the window).
     tx: Sender<(Job, bool)>,
@@ -152,6 +169,8 @@ pub struct Files {
     changed: Option<Instant>,
     /// The steps of the last changes are written.
     stepped: bool,
+    /// What the last pass saw.
+    seen: Seen,
     changed_at: u64,
     /// Write a journal of unsaved changes (the application does, tests do not).
     pub journal: bool,
@@ -211,6 +230,7 @@ impl Files {
             untouched: None,
             changed: None,
             stepped: true,
+            seen: Default::default(),
             changed_at: unix_now(),
             journal: false,
             kept,
@@ -319,6 +339,8 @@ impl Files {
             // a project that was never saved is unsaved as soon as there is something in it
             self.dirty = doc.dirty() || (p.path.is_empty() && !(p.media.is_empty() && p.sequences.is_empty()));
             self.untouched = doc.untouched();
+            let late = self.late();
+            self.seen = Seen::of(doc);
             if self.untouched.is_some() {
                 // nobody changed anything: the file stays as it is until somebody does or saves
                 (self.changed, self.stepped) = (None, true);
@@ -326,6 +348,10 @@ impl Files {
                 self.changed = Some(Instant::now());
                 self.changed_at = unix_now();
                 self.stepped = false;
+            } else if late {
+                // (it was saved by another way than this one before its steps were written, by the command of an agent: the film is in its history all the same)
+                (self.changed, self.stepped) = (None, true);
+                self.send(Job::Steps);
             }
         }
         if !self.dirty || self.read_only || gesture {
@@ -349,6 +375,18 @@ impl Files {
             self.send(Job::Save { path: None, explicit: false, copy: false, steps: self.journal });
         }
         None
+    }
+    /// Something was done in the film that is open, or it was saved elsewhere, and nobody has been asked to write its steps yet.
+    fn late(&self) -> bool {
+        let doc = &self.app.engine.doc;
+        self.journal && !self.read_only && doc.path().is_some() && (!self.stepped || Seen::of(doc).went_on(&self.seen))
+    }
+    /// The program ends: the steps of what was done in the last quarter of a second are written too.
+    pub fn last_steps(&mut self) {
+        if self.late() {
+            self.stepped = true;
+            self.send(Job::Steps)
+        }
     }
     /// Remember that this session is running, so that a crash is noticed at the next start.
     pub fn mark_running(&self) {

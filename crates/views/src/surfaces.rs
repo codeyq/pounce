@@ -1,28 +1,38 @@
 //! Control surfaces in the window (hw-midi, hw-hid, hw-osc), and what is open to devices, ports and scripts at all: a light in the bottom bar while something is,
 //! with what goes through it and how it is switched off. What a control does is done by this window as its own controls do it: a drag is a drag.
 use crate::keyboard::key_text;
-use crate::session::Session;
+use crate::knob;
+use crate::objects::Obj;
+use crate::session::{Axis, Session};
 use crate::win::Ask;
-use pn_base::{Context, Result, bail, ensure, logw, rect, sys};
+use pn_base::{Context, Result, ensure, logw, rect, sys};
 use pn_commands::activity::Activity;
-use pn_commands::control::{Event, Hand, Move, Phase, Raw, keys, map::Chosen, steps};
+use pn_commands::control::aim::{Aim, Spot, To};
+use pn_commands::control::{Event, Hand, Move, Phase, Raw, Words, keys, map::Binding, steps};
 use pn_commands::doors::{self, Door};
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+type Num = pn_base::Id;
+
 pub const STRINGS: &[Entry] = &[
     ("surface.title", "Control surfaces", "控制设备"),
     ("surface.off", "Switch on control surfaces or OSC to use devices", "开启控制设备或 OSC 后即可使用"),
     ("surface.none", "Click a parameter, then learn a control", "点按一个参数，然后学习控制"),
     ("surface.no_param", "Click a parameter first", "请先点按一个参数"),
+    ("surface.no_slider", "A control cannot be used for this value", "控制设备无法用于此值"),
+    ("surface.has_none", "{name} has no {what}", "{name} 没有“{what}”"),
+    ("surface.no_effect", "{name} has no effect of this kind", "{name} 没有此类特效"),
     ("surface.learning", "Press a key or move a control", "请按一个键，或转动或按下一个控制"),
     ("surface.learning_key", "Press a key", "请按一个键"),
     ("surface.learning_osc", "Press a key or move a control that sends OSC", "请按一个键，或转动或按下一个发送 OSC 的控制"),
     ("surface.osc_instead", "From OSC instead", "改用 OSC"),
     ("surface.stop", "Stop learning", "停止学习"),
     ("surface.learn_ended", "Stopped learning: nothing was learnt", "已停止学习，没有学习任何控制"),
+    ("surface.of_this", "{name} of what you work on", "当前所编辑对象的{name}"),
+    ("surface.elsewhere", "{what} of {name} was changed, which is not shown here", "已更改 {name} 的{what}，它未显示在此处"),
     ("surface.f11", "macOS uses F11 for Show Desktop unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Mission Control", "macOS 把 F11 用于“显示桌面”，除非在系统设置 › 键盘 › 键盘快捷键 › 调度中心中关闭了它"),
     ("surface.bright", "macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display", "macOS 把 {key} 用于调节显示器亮度，除非在系统设置 › 键盘 › 键盘快捷键 › 显示器中关闭了它"),
     ("surface.remove", "Remove {name}", "移除 {name}"),
@@ -51,8 +61,10 @@ pub const STRINGS: &[Entry] = &[
 /// What the window keeps of it.
 #[derive(Default)]
 pub struct Surfaces {
-    /// Targets that are written as automation in this gesture.
+    /// Things whose values are written as they are moved in this gesture (automation, keyframes while it plays).
     riding: HashSet<String>,
+    /// Several values are moved in this gesture.
+    several: bool,
     /// Others are dragged.
     dragging: bool,
     applied: Option<(Vec<Door>, u32, String)>,
@@ -64,6 +76,10 @@ pub struct Surfaces {
     keys: Option<(u64, &'static str)>,
     /// A control was learnt at the last pass.
     learning: bool,
+    /// What was said of last that changes out of sight, and when.
+    told: Option<(String, std::time::Instant)>,
+    /// What the subject would be taught as, or why not: asked anew when it is another one.
+    able: Option<(String, Option<usize>, u64, std::result::Result<String, String>)>,
 }
 impl Surfaces {
     /// A gesture of a device goes on.
@@ -78,50 +94,92 @@ struct Window<'a> {
     s: &'a mut Session,
     ui: &'a mut Ui,
 }
-fn one(m: &Move) -> Value {
-    json!({"target": m.target, "values": m.values, "at": "playhead"})
+impl Window<'_> {
+    /// Two numbers of a value that can keep their ratio do (the link between them in its row).
+    fn linked(&self) -> bool {
+        self.ui.persist.bool("param/ratio").unwrap_or(true)
+    }
 }
 impl Hand for Window<'_> {
-    fn chosen(&self, _: &pn_commands::App) -> Chosen {
-        let clip = self.s.target_clip().or_else(|| self.s.clip_under_playhead()).map(|c| c.id);
-        Chosen { clip, node: self.s.target_node(), bank: 0 }
+    /// The slider of that name in what the window shows (`knob`).
+    fn slider(&self, _: &pn_commands::App, name: &str, bank: usize) -> Result<(Aim, Spot)> {
+        knob::find(self.s, self.linked(), name, bank)
+    }
+    fn spot(&self, _: &pn_commands::App, a: &Aim) -> Result<Spot> {
+        knob::again(self.s, a)
     }
     fn page(&self) -> String {
         self.s.page.id().into()
     }
+    /// The axis of what is chosen (G-08): a medium its own, as with the keys.
+    fn player(&self, _: &pn_commands::App) -> std::sync::Arc<pn_engine::playback::Playback> {
+        self.s.player()
+    }
+    fn jog(&mut self, _: &pn_commands::App, frames: i64) {
+        let (s, ui) = (&mut *self.s, &mut *self.ui);
+        // (photos have no time inside of them: a click of the wheel is one photo, as with the keys of a step)
+        if s.axis() == Axis::Timeline && crate::photo_grid::go(s, ui, frames.signum() as i32, false) {
+            (1..frames.unsigned_abs().min(100)).for_each(|_| drop(crate::photo_grid::go(s, ui, frames.signum() as i32, false)));
+            return;
+        }
+        let pb = s.player();
+        if pb.is_playing() {
+            pb.pause()
+        }
+        pb.step_frames(frames)
+    }
     fn moved(&mut self, _: &pn_commands::App, phase: Phase, label: &str, all: &[Move], fresh: &[Move]) -> Result<()> {
         let (s, ui) = (&mut *self.s, &mut *self.ui);
+        // (one value is a drag of its slider, whatever that does while it plays; several at once are one step)
+        s.win.surfaces.several |= all.len() > 1;
+        let alone = all.first().filter(|_| !s.win.surfaces.several);
         if phase == Phase::End {
+            let began = std::mem::take(&mut s.win.surfaces.dragging);
             let ridden = std::mem::take(&mut s.win.surfaces.riding);
-            for m in all.iter().filter(|m| ridden.contains(&m.target)) {
-                s.set(ui, EditPhase::End, label, "param_set", one(m))
-            }
-            if std::mem::take(&mut s.win.surfaces.dragging) {
-                let rest: Vec<Move> = all.iter().filter(|m| !ridden.contains(&m.target)).cloned().collect();
-                s.set_now(ui, EditPhase::End, label, "batch", steps(&rest))
+            s.win.surfaces.several = false;
+            if let (Some(m), true) = (alone, began) {
+                let _ = s.turned(ui, EditPhase::End, label, m.tool, m.args.clone());
+            } else if began {
+                for m in all.iter().filter(|m| ridden.contains(&m.of[0])) {
+                    s.set(ui, EditPhase::End, label, m.tool, m.args.clone())
+                }
+                let rest: Vec<Move> = all.iter().filter(|m| !ridden.contains(&m.of[0])).cloned().collect();
+                if !rest.is_empty() {
+                    s.set_now(ui, EditPhase::End, label, "batch", steps(&rest))
+                }
             }
             return Ok(());
         }
-        // a fader of a strip that writes automation while it plays is a fader that is ridden
-        for m in fresh {
-            let ph = if s.win.surfaces.riding.contains(&m.target) { EditPhase::Change } else { EditPhase::Begin };
-            if (ph == EditPhase::Change || s.f.playing) && s.ride(ui, ph, label, &one(m)) {
-                s.win.surfaces.riding.insert(m.target.clone());
+        let Some(fresh) = fresh.first().filter(|_| !s.dragging() || s.win.surfaces.dragging) else { return Ok(()) };
+        let first = if s.win.surfaces.dragging { EditPhase::Change } else { EditPhase::Begin };
+        let r = match alone {
+            Some(m) => s.turned(ui, first, label, m.tool, m.args.clone()).map(|rides| {
+                if rides {
+                    s.win.surfaces.riding.insert(m.of[0].clone());
+                }
+            }),
+            None => {
+                // a fader of a strip that writes automation while it plays is a fader that is ridden
+                let ridden = s.win.surfaces.riding.contains(&fresh.of[0]);
+                let ph = if ridden { EditPhase::Change } else { EditPhase::Begin };
+                if fresh.tool == "param_set" && (ridden || s.f.playing) && s.ride(ui, ph, label, &fresh.args) {
+                    s.win.surfaces.riding.insert(fresh.of[0].clone());
+                }
+                let rest: Vec<Move> = all.iter().filter(|m| !s.win.surfaces.riding.contains(&m.of[0])).cloned().collect();
+                if rest.is_empty() { Ok(()) } else { s.drag(first, label, "batch", steps(&rest)) }
             }
-        }
-        let rest: Vec<Move> = all.iter().filter(|m| !s.win.surfaces.riding.contains(&m.target)).cloned().collect();
-        if rest.is_empty() || s.dragging() && !s.win.surfaces.dragging {
-            return Ok(());
-        }
-        let ph = if s.win.surfaces.dragging { EditPhase::Change } else { EditPhase::Begin };
-        match s.drag(ph, label, "batch", steps(&rest)) {
+        };
+        match r {
             Ok(()) => {
                 s.win.surfaces.dragging = true;
+                elsewhere(s, ui, fresh);
                 Ok(())
             }
             Err(e) => {
                 s.win.surfaces.dragging = s.dragging();
-                bail!("{e}")
+                // (of several at once: which of them it was, and not how they were called)
+                let e = e.rsplit_once("nothing was applied: ").map_or(&*e, |x| x.1).to_string();
+                Err(knob::words(format!("{} · {}", named(s, fresh, false), crate::said::told(&e))))
             }
         }
     }
@@ -162,6 +220,77 @@ impl Hand for Window<'_> {
     fn said(&mut self, text: &str) {
         let text = crate::said::told(text);
         self.s.toast(self.ui, Toast::new(ToastKind::Info, text))
+    }
+    /// In the status line: a wheel says it as often as it is turned.
+    fn why(&mut self, e: &pn_base::AnyError) {
+        // (what the window says itself is said as it is)
+        let text = e.downcast_ref::<Words>().map_or_else(|| crate::said::told(&format!("{e:#}")), |w| w.0.clone());
+        self.s.say(self.ui, text)
+    }
+    fn learnt(&mut self, b: &Binding) {
+        self.said(&format!("{} → {}", b.control, does(self.ui, &b.what())))
+    }
+}
+/// What a value is called, and whose it is: "Volume · A1", "Threshold · Compressor · A1"; with what it is now: "Volume −6.2 dB · A1".
+fn named(s: &Session, m: &Move, now: bool) -> String {
+    let address = format!("{}.{}", m.of[0], m.id);
+    let of = s.param_at(&address).map(|x| x.0);
+    let what = of.as_ref().and_then(|_| s.param(&address)).map_or_else(|| value_of_this(&format!("photo.{}", m.id)).unwrap_or_else(|| m.id.clone()), |(p, i)| {
+        let name = crate::params::param_name(p.def(i));
+        let v = p.value(i);
+        if now && !v.mixed { format!("{name} {}", p.desc(i).text_of(&v)) } else { name.to_string() }
+    });
+    let Some(o) = of.or_else(|| s.object_at(&m.of[0])) else { return what };
+    // (an effect is told with the track, the bus or the clip that it is on)
+    let on = if let Obj::Fx(c, f) = &o { holder(s, *c, *f).map(|o| s.name(&o)) } else { s.clip_of(&o).filter(|_| !matches!(o, Obj::Clip(_))).map(|c| crate::objects::clip_name(c).to_string()) };
+    let more = if m.of.len() > 1 { format!(" +{}", m.of.len() - 1) } else { String::new() };
+    [Some(what), Some(s.name(&o)), on].into_iter().flatten().collect::<Vec<_>>().join(" · ") + &more
+}
+/// What an effect is on.
+fn holder(s: &Session, clip: Num, fx: Num) -> Option<Obj> {
+    let q = s.seq()?;
+    let has = |v: &[pn_model::Effect]| v.iter().any(|e| e.id == fx);
+    if clip != 0 {
+        return Some(Obj::Clip(clip));
+    }
+    let track = q.tracks().find(|t| has(&t.afx) || has(&t.fx)).map(|t| Obj::Track(t.id));
+    track.or_else(|| q.buses.iter().find(|b| has(&b.afx)).map(|b| Obj::Bus(b.id))).or_else(|| has(&q.master_fx).then_some(Obj::Bus(0))).or_else(|| has(&q.fx).then_some(Obj::Timeline(q.id)))
+}
+/// What a control changes where its value is not seen is named (G-84): in the status line, as often as it is moved; and where nothing of the thing is looked at, with the way to it.
+fn elsewhere(s: &mut Session, ui: &mut Ui, m: &Move) {
+    let a = Aim { of: m.of.clone(), id: m.id.clone(), to: if m.tool == "photo" { To::Photo { alone: false } } else { To::Param }, ..Default::default() };
+    if knob::seen(ui, s, &a) {
+        return;
+    }
+    let text = named(s, m, true);
+    s.say(ui, text);
+    let Some(q) = s.seq().cloned() else { return };
+    let Some(c) = clip_of(&q, &m.of[0]) else { return };
+    let t = s.f.t;
+    let looked = s.axis() != Axis::Source && (s.target_clips().iter().any(|x| x.id == c.id || c.link != 0 && x.link == c.link) || c.start <= t && t < c.end());
+    if looked {
+        return;
+    }
+    let now = std::time::Instant::now();
+    if s.win.surfaces.told.as_ref().is_some_and(|(a, at)| *a == m.of[0] && now - *at < std::time::Duration::from_secs(10)) {
+        return;
+    }
+    s.win.surfaces.told = Some((m.of[0].clone(), now));
+    let what = s.param(&format!("{}.{}", m.of[0], m.id)).map_or_else(|| m.id.clone(), |(p, i)| crate::params::param_name(p.def(i)).to_string());
+    let text = trf("surface.elsewhere", &[("what", &what), ("name", &s.name(&Obj::Clip(c.id)))]);
+    s.win.result = Some(crate::verbs::answer::Place::Time(c.start));
+    s.toast(ui, Toast::new(ToastKind::Warn, text).action(tr("answer.show").text, "result.show"))
+}
+/// The clip of the timeline whose value this is: its own, that of its title, effect, node, window or transition.
+fn clip_of(q: &pn_model::Sequence, target: &str) -> Option<pn_model::ClipRef> {
+    let (k, v) = target.split_once(':')?;
+    let id = v.split(['/', '.']).next()?.parse::<Num>().ok()?;
+    let find = |f: &dyn Fn(&pn_model::Clip) -> bool| q.tracks().flat_map(|t| &t.clips).find(|c| f(c)).cloned();
+    match k {
+        "clip" | "title" | "generator" | "transition" | "node" => q.clip(id).cloned(),
+        "fx" => find(&|c| c.fx.iter().chain(&c.afx).any(|e| e.id == id)),
+        "window" | "mask" => find(&|c| c.grade.as_ref().is_some_and(|g| g.nodes.iter().any(|n| n.windows.iter().any(|w| w.id == id)))),
+        _ => None,
     }
 }
 /// What is done now, by the mouse or a key, comes after what a device moves.
@@ -211,13 +340,11 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     }
     // (a key is learnt as every control is, and keys need no switch: the Mac gives them to the window)
     let able = if app.control.learning() {
-        Ok(())
-    } else if !learnable(ui.subject()) {
-        Err(tr("surface.no_param").text)
+        Ok(String::new())
     } else {
-        Ok(())
+        teachable(s, ui)
     };
-    ui.cmds.enable("surface.learn", able);
+    ui.cmds.enable("surface.learn", able.as_ref().map(|_| ()).map_err(|e| e.as_str()));
     if app.control.idle() || s.driven {
         return;
     }
@@ -275,12 +402,58 @@ fn keys(s: &mut Session, ui: &mut Ui) {
         app.control.feed(Event::now(keys::DEVICE, Raw::Hid(m)));
     }
 }
-/// What a control does, as the window names it: a command of the interface by its name.
+/// What a control does, as the window names it: a command of the interface by its name, a value of what is looked at by that of the value.
 pub fn does(ui: &Ui, what: &str) -> String {
     match ui.cmds.get(what) {
         Some(_) => ui.cmds.label(what),
-        None => what.to_string(),
+        None => value_of_this(what).map_or_else(|| what.to_string(), |n| trf("surface.of_this", &[("name", &n)])),
     }
+}
+/// The name of a value that a control was taught (`pn_commands::control::aim`): of what is looked at, or of an effect on a strip.
+pub(crate) fn value_of_this(what: &str) -> Option<String> {
+    use pn_commands::tools::objects as own;
+    use pn_model::schemas;
+    // (track:A1.fx:compressor.threshold)
+    if let Some(i) = what.find(".fx:").filter(|i| *i > 0) {
+        let strip = &what[..i];
+        let name = if strip == "master" { tr("audio.main").text } else { strip.split_once(':').map_or(strip, |x| x.1) };
+        return Some(format!("{} · {name}", value_of_this(&what[i + 1..])?));
+    }
+    let (w, p) = what.rsplit_once('.')?;
+    let (id, part) = pn_commands::control::aim::part(p);
+    let effect = w.strip_prefix("fx:").map(|k| k.split('#').next().unwrap_or(k));
+    if w == "photo" {
+        let colour = pn_commands::tools::photo_values::COLOURS.iter().find_map(|c| id.strip_prefix(c.0)?.strip_prefix('_').map(|x| (c.0, x)));
+        let word = |k: &str| crate::photo_desk::title(k).map(str::to_string);
+        return match colour {
+            Some((c, x)) => Some(format!("{} · {}", word(x)?, word(c)?)),
+            None => word(id),
+        };
+    }
+    let tables: Vec<&'static pn_model::ParamSchema> = match w.split('.').next().unwrap_or(w) {
+        "selected" => vec![schemas::clip_video(), schemas::clip_audio(), own::clip()],
+        "sound" => vec![schemas::clip_audio(), own::clip()],
+        "node" => vec![schemas::node(), own::node()],
+        "title" => vec![schemas::title()],
+        "window" => vec![schemas::window(), own::window()],
+        "generator" => schemas::GENERATORS.iter().collect(),
+        "transition" => schemas::TRANSITIONS.iter().chain([own::transition()]).collect(),
+        "comp" => vec![],
+        _ => crate::objects::fx_schema(effect?).into_iter().collect(),
+    };
+    let found = tables.iter().find_map(|t| t.find(id).map(|i| (*t, i)));
+    let name = found.map_or_else(|| id.replace('_', " "), |(t, i)| crate::params::param_name(&t.defs[i]).to_string());
+    let name = match part {
+        None => name,
+        Some(n) => {
+            let of = found.and_then(|(t, i)| crate::params::look::looks(t)[i].desc.comp_names.get(n).copied()).filter(|x| !x.is_empty());
+            format!("{name} {}", of.map_or_else(|| (n + 1).to_string(), str::to_string))
+        }
+    };
+    Some(match effect {
+        Some(k) => format!("{} · {name}", crate::objects::preset_name(&format!("fx:{k}"))),
+        None => name,
+    })
 }
 /// A device that could be a control is there for the first time: the person is asked, by the name that it gives itself. It stays closed until then.
 fn asks(s: &mut Session, ui: &mut Ui) {
@@ -307,9 +480,19 @@ fn asks(s: &mut Session, ui: &mut Ui) {
         ui.relayout()
     }
 }
-fn learnable(a: &str) -> bool {
-    let k = a.split(':').next().unwrap_or("");
-    a.contains('.') && matches!(k, "clip" | "node" | "fx" | "title" | "generator" | "transition" | "window" | "track" | "bus" | "send" | "group" | "master" | "comp") || a.starts_with("master.")
+/// The name that a control is taught for the subject, or why none can have it (`knob::taught`).
+fn teachable(s: &mut Session, ui: &mut Ui) -> std::result::Result<String, String> {
+    let (mut a, n, rev) = (ui.subject().to_string(), ui.subject_number(), s.app.engine.doc.revision());
+    // (the luminance below the wheels of a photo is that of the one that is seen)
+    if a.strip_prefix(crate::photo_desk::ROWS) == Some("grading_luminance") {
+        a = format!("node.{}[3]", crate::photo_colour::wheel_seen(ui))
+    }
+    if let Some((_, _, _, r)) = s.win.surfaces.able.as_ref().filter(|x| x.0 == a && x.1 == n && x.2 == rev) {
+        return r.clone();
+    }
+    let r = knob::taught(s, &a, n);
+    s.win.surfaces.able = Some((a, n, rev, r.clone()));
+    r
 }
 /// The commands; false when it is none of them.
 pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
@@ -331,7 +514,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str) -> bool {
                 Some(_) => true,
                 None => !desk && osc_on,
             };
-            let a = ui.subject().split('@').next().unwrap_or("").to_string();
+            let a = match teachable(s, ui) {
+                Ok(a) => a,
+                Err(why) => {
+                    ui.set_hint(&why);
+                    return true;
+                }
+            };
             if s.run(ui, "device", json!({"op": if osc { "osc_map" } else { "midi_map" }, "learn": true, "param": a})).is_some() {
                 let next = tr(if both && !osc { "surface.osc_instead" } else { "surface.stop" }).text;
                 let text = tr(if osc { "surface.learning_osc" } else if desk { "surface.learning" } else { "surface.learning_key" }).text;

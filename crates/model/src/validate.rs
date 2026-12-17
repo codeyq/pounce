@@ -364,16 +364,14 @@ pub fn validate_edit(before: &Project, after: &Project) -> Vec<String> {
 }
 /// `validate(after)` of a project with timelines that are not read (`timelines`), without reading them; None: it cannot be told so. Those that are not
 /// read in `after` are those of `before`, as they were, and were sound there: they stay so while nothing that they name by its id is gone, no id that
-/// they have is given to anything else, and none of them is in a circle of expressions (they have none) or of timelines (looked at of their text, as
-/// `nesting_cycles` does). The rest is validated as ever.
+/// they have is given to anything else, and none of them is in a circle of expressions (those that a way may lead into are read for it, `links::in_ways`; the
+/// others are as they were) or of timelines (looked at of their text, as `nesting_cycles` does). The rest is validated as ever.
 fn apart(before: &Project, after: &Project) -> Option<Vec<String>> {
     if after.sequences.unread() == 0 || !after.sequences.unread_as_in(&before.sequences) {
         return None;
     }
-    // (a parameter that an expression makes is written with its link as a text)
-    if after.sequences.unread_texts().iter().any(|t| t.contains("\"link\": \"")) {
-        return None;
-    }
+    // (those that a circle of expressions may go through are read before anything is looked at: what is read by then is looked at whole)
+    crate::links::in_ways(after);
     let (out, now) = crate::timelines::opening(|| checked(after));
     let (_, was) = crate::timelines::opening(|| checked(before));
     let (now, was): (HashSet<Id>, HashSet<Id>) = (now.into_iter().map(|x| x.0).collect(), was.into_iter().map(|x| x.0).collect());

@@ -337,7 +337,7 @@ impl Gizmos {
             HandleKind::Slit => ui.draw.slit(p, 5.0 + grow * 0.5, 28.0, c, Some((1.0, t.osc_casing.alpha(1.0)))),
         }
         ui.node(id, key, hr, Role::Key, name, |n| {
-            n.min_hit = 14.0;
+            n.value(side(key)).min_hit = 14.0;
         });
         if o.hovered {
             ui.set_hint(name);
@@ -614,4 +614,19 @@ pub(super) fn path_distance(pts: &[Vec2], closed: bool, m: Vec2) -> (f32, usize,
         }
     }
     best
+}
+/// Which of several handles of one name it is, for who listens: the place that its key says.
+fn side(key: &str) -> &'static str {
+    let k = match key {
+        "top" => "ui.at_top",
+        "right" => "ui.at_right",
+        "bottom" => "ui.at_bottom",
+        "left" => "ui.at_left",
+        "topLeft" => "ui.at_top_left",
+        "topRight" => "ui.at_top_right",
+        "bottomRight" => "ui.at_bottom_right",
+        "bottomLeft" => "ui.at_bottom_left",
+        _ => return "",
+    };
+    tr(k).text
 }

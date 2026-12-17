@@ -50,7 +50,7 @@
 
 ## What "not done yet" means
 
-The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 15 December 2026: 636 done, 26 with a substitute, 42 partly, 3 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.2 % is done. In the table, items with a substitute are among the done ones.
+The plan has 707 items. An item is done only when it can be reached in the window, is a command for agents with its description in two languages, has an automatic test, can be undone, saved and seen, and keeps the speed it has to keep. On 17 December 2026: 636 done, 26 with a substitute, 42 partly, 3 not. A substitute is there where an item needs a licence, a closed format or hardware of others: Pounce then says what to do instead, or writes a file to hand over. Weighted by how often an item is used, 94.8 % is done. In the table, items with a substitute are among the done ones.
 
 Something that is not done may be there in part. This manual says what works, and says where a first version is meant.
 
@@ -59,7 +59,7 @@ Something that is not done may be there in part. This manual says what works, an
 | Project | 24 | 1 | 0 |
 | Media | 42 | 0 | 0 |
 | Formats | 36 | 5 | 2 |
-| Viewer and playback | 28 | 4 | 0 |
+| Viewer and playback | 29 | 3 | 0 |
 | Editing | 70 | 0 | 0 |
 | Fast cutting | 9 | 0 | 0 |
 | Clips | 23 | 1 | 0 |
@@ -72,16 +72,16 @@ Something that is not done may be there in part. This manual says what works, an
 | Colour management | 29 | 2 | 0 |
 | Scopes | 10 | 0 | 0 |
 | Effects | 50 | 2 | 0 |
-| Compositing | 31 | 1 | 0 |
+| Compositing | 32 | 0 | 0 |
 | Audio | 44 | 3 | 0 |
 | Audio effects | 6 | 0 | 0 |
-| Analysis and assembling | 10 | 5 | 0 |
+| Analysis and assembling | 9 | 6 | 0 |
 | Deliver | 41 | 2 | 0 |
 | Exchange with other programs | 12 | 0 | 0 |
 | Working together | 8 | 0 | 0 |
-| Interface | 13 | 3 | 0 |
-| Agents | 33 | 1 | 0 |
-| Control surfaces and video hardware | 6 | 4 | 1 |
+| Interface | 14 | 2 | 0 |
+| Agents | 32 | 2 | 0 |
+| Control surfaces and video hardware | 5 | 5 | 1 |
 | Photographs | 3 | 1 | 0 |
 | 360 and immersive video | 5 | 0 | 0 |
 | Platform | 3 | 1 | 0 |
@@ -109,7 +109,7 @@ Those that a film can meet.
 - **Depth** is a guess where a recording has none of its own ([Effects](effects.md)).
 - **Plug-ins** are not in packages and archives. In a node of a grade a plug-in is drawn again with every picture. Kernels have no structures, templates, preprocessor, `while` or `switch`.
 - **Particles**: at most 30,000. Those whose nodes follow other parameters, and large flocks, are slow. What takes too long is worked out to a time and stands still there; a warning says when.
-- **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it. Outlines that an earlier version found stay as they are. Where they are not on this Mac (the cache was emptied, the film comes from another Mac), Make outlines again finds them as this version does, and they may lie otherwise: look at them.
+- **Outlines** that follow people and things: at most four in one grade. What does not stand out from its background has none. Paint over a mask goes along with the middle and the size of the mask, not with what is under it. Outlines and skies that an earlier version found stay as they are; **Make outlines again** finds them as this version does, and undo brings the old ones back. Where they are not on this Mac (the cache was emptied, the film comes from another Mac), Make outlines again finds them as this version does, and they may lie otherwise: look at them.
 - **Covering faces, plates and screens** misses some; a check says what it did not judge ([Effects](effects.md)).
 - **Sky Replacement** may miss parts of a white sky, or take glass that shows the sky for sky, where they hardly differ from what is beside them. Check with Show Mask.
 - **Camera shake** (effect): beside small bright lights it may overshoot, in HDR up to one and a half times.

@@ -131,6 +131,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
         v.iter_mut().filter(|x| x.kind == "structure").for_each(|x| x.help = "opening it repairs it (project op=open), then save it".into());
         return Ok(json!({"path": path, "sound": v.is_empty(), "opens": true, "problems": said(&v)}).into());
     }
+    app.of_what_is(|| repaired(app, a, &want))
+}
+/// (What is wrong is looked for before anything is put right: where somebody has edited meanwhile, it is looked for again.)
+fn repaired(app: &App, a: &Args, want: &dyn Fn(&str) -> bool) -> Result<Out> {
     let p = app.project();
     let v = look(&p, validate::validate(&p));
     if a.op() == "report" {
@@ -170,9 +174,10 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             }
             "snapshot" => {
                 let uid = x.object.clone();
-                if let Some(i) = draft.snapshots.iter().position(|s| s.uid == uid) {
-                    // what follows is told as a difference to it
-                    let gone = draft.snapshots.split_off(i);
+                if draft.snapshots.iter().any(|s| s.uid == uid) {
+                    // (all of them at once: those that rest on one that cannot be read are told as differences to it)
+                    let (stay, gone) = pn_model::named::sorted_out(&draft.snapshots);
+                    draft.snapshots = stay;
                     done.push(format!("removed {} snapshots that cannot be read: {}", gone.len(), gone.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")));
                 }
             }
@@ -182,7 +187,9 @@ fn run(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
     if done.is_empty() {
         return Ok(json!({"repaired": [], "left": said(&v)}).into());
     }
+    pn_base::fault::step("read");
     let (_, info) = app.mutate(a, "Repair project", |q| {
+        crate::as_read(q.is_as(&p))?;
         *q = draft;
         Ok(())
     })?;

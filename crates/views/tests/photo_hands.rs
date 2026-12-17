@@ -655,6 +655,45 @@ fn a_mask_has_a_name_and_a_menu() {
     let a = json!({"op": "mask", "mask": format!("node:{}/{m}", r.c[0]), "name": "Point colour"});
     assert!(r.sh.s.app.call(&Ctx::none(), "photo", a).is_err());
 }
+/// What an earlier version found in a photo is found again from the menu of its mask: one step, and undo has the mask of before back. A mask that was drawn has no such row.
+#[test]
+fn what_is_found_is_found_again_from_the_menu_of_its_mask() {
+    let mut r = Rig::new("again");
+    let n = r.mask(json!({"part": "linear", "points": [[0.5, 0.3], [0.5, 0.6]]}));
+    let chip = format!("inspector/parts/part.{n}");
+    r.run(&format!("rclick {chip}"));
+    assert!(!r.has("/part.again"), "{}", r.h.dump());
+    r.run("key escape");
+    // (a sky that a version before found: its file does not say which)
+    let o = Outline { way: 0, ..pn_vision::mask::open(OutlineOf::Sky, pn_vision::mask::PHOTO) };
+    let (c, outline) = (r.c[0], o.clone());
+    r.sh.s.app.engine.doc.edit("as before", "", |p| {
+        let (q, id) = (p.active_sequence, p.new_id());
+        let g = std::sync::Arc::make_mut(p.clip_mut(q, c)?.grade.as_mut().unwrap());
+        g.nodes.iter_mut().find(|x| x.id == n).unwrap().windows[0] = Window { id, kind: WindowType::Matte, outline: Some(outline), ..Default::default() };
+        Ok(())
+    }).unwrap();
+    let p = r.sh.s.app.project();
+    let clip = p.active().unwrap().clip(c).unwrap().clone();
+    let m = p.media[&clip.media].clone();
+    let file = |o: &Outline| pn_render::mattes::place(o, &m, clip.stream);
+    let mut t = pn_vision::mask::MaskTrack::new(m.pictured(), 0, pn_vision::mask::Subject::Sky, 1, 0, 8, 8);
+    t.push(&pn_vision::mask::Mask { w: 8, h: 8, v: vec![255; 64] });
+    t.way = 0;
+    t.save(&file(&o)).unwrap();
+    let old = std::fs::read(file(&o)).unwrap();
+    r.settle();
+    let at = r.steps();
+    r.run(&format!("rclick {chip}"));
+    assert!(r.has("/part.again"), "{}", r.h.dump());
+    r.run("click popup/part.again");
+    let way = |r: &Rig| r.node(n).unwrap().windows[0].outline.as_ref().unwrap().way;
+    assert!(r.until(|r| way(r) == pn_vision::mask::WAY), "{}", r.h.dump());
+    assert!(r.steps().0 == at.0 + 1 && std::fs::read(file(&o)).unwrap() == old);
+    assert!(pn_vision::mask::MaskTrack::is_of_today(&file(r.node(n).unwrap().windows[0].outline.as_ref().unwrap())));
+    r.run("key cmd+z");
+    assert_eq!(way(&r), 0);
+}
 /// An album is chosen by a press, and the keys are its: Enter and its menu name it and never the photo that is seen, a double press opens it and never names it, ⌫ deletes neither it nor a photo. The photo in the
 /// viewer stays what the sliders change, and what has no meaning for an album means the photo.
 #[test]
@@ -955,6 +994,58 @@ fn a_thing_is_painted_over() {
     assert!(k.at([0.5, 0.33]) > 0.5 && k.at([0.5, 0.67]) > 0.5 && k.at([0.39, 0.5]) > 0.5, "all of it");
     assert!(r.steps().0 == steps.0 + 1 && !r.has("inspector/parts/part.expected"), "one step, and the brush is put away")
 }
+/// Where a press on an object can mean two things, whoever presses is told so and "Another result" below the masks takes the other one: one step, the mask stays chosen, and once more the first comes back. The row is not
+/// there where a press can mean one thing, nor for what was painted over. (Photographs of Open Images V7, CC BY 2.0: a table full of balls, an elephant.)
+#[test]
+fn a_press_has_another_result() {
+    const BALL: [f32; 2] = [0.4702, 0.4765];
+    const ELEPHANT: [f32; 2] = [0.5381, 0.3901];
+    let mut r = Rig::new("another");
+    let find = |id: &str| ["PN_REAL_IMAGES", "J73_IMAGES", "J73_SKY"].iter().filter_map(std::env::var_os).map(|d| std::path::PathBuf::from(d).join(format!("img/{id}.jpg"))).find(|f| f.is_file());
+    let (Some(balls), Some(elephant)) = (find("05a149770e1013f1"), find("1430f5387b1cb9f1")) else { return pn_base::skips::missing("photographs of Open Images") };
+    let ids: Vec<Value> = r.call("media_import", json!({"paths": [balls, elephant]}))["imported"].as_array().unwrap().iter().map(|m| m["id"].clone()).collect();
+    let o = r.call("photo", json!({"op": "album", "album": "Real", "ids": ids}));
+    (r.c[0], r.c[1]) = (id_of(&o["added"][0]["clip"]).unwrap(), id_of(&o["added"][1]["clip"]).unwrap());
+    r.settle();
+    r.look(0);
+    let button = "inspector/parts/part.another";
+    let press = |r: &mut Rig, q: [f32; 2]| {
+        r.run("click inspector/parts/part.new");
+        r.run("click popup/object");
+        let a = r.at(q[0], q[1]);
+        r.press(a)
+    };
+    let steps = r.steps();
+    press(&mut r, BALL);
+    assert!(r.until(|r| !r.masks_lit().is_empty()), "{}", r.said());
+    let first = r.only_mask().windows[0].clone();
+    assert!(r.steps().0 == steps.0 + 1 && first.paint[0].pressed_at.is_some_and(|q| (q[0] - BALL[0]).abs() < 0.005 && (q[1] - BALL[1]).abs() < 0.005), "{first:?}");
+    assert!(r.has(button) && r.said().contains("Another result"), "{}\n{}", r.said(), r.h.dump());
+    r.run(&format!("click {button}"));
+    assert!(r.until(|r| r.only_mask().windows[0] != first), "{}", r.said());
+    let other = r.only_mask().windows[0].clone();
+    assert!(r.steps().0 == steps.0 + 2 && other.paint[0].meant == [2, 2] && pn_vision::mask::alike(&other.paint[0].kept, &first.paint[0].kept) < 0.1, "{other:?}");
+    assert!(r.until(|r| r.has(button) && !r.masks_lit().is_empty() && !r.has("inspector/parts/part.expected")), "it stays chosen\n{}", r.h.dump());
+    r.run("key cmd+z");
+    assert_eq!(r.only_mask().windows[0], first, "one step");
+    r.run("key cmd+shift+z");
+    assert_eq!(r.only_mask().windows[0], other);
+    // from the menu of its chip: the first again
+    let n = r.only_mask().id;
+    r.run(&format!("rclick inspector/parts/part.{n}"));
+    r.run("click popup/part.another");
+    assert!(r.until(|r| r.only_mask().windows[0] == first), "{}", r.said());
+    // a press on the photo changes nothing: it chooses the photo
+    let (a, steps) = (r.at(BALL[0], BALL[1]), r.steps());
+    r.press(a);
+    r.press(a);
+    assert!(r.steps() == steps && r.only_mask().windows[0] == first);
+    // what can be one thing has no such row
+    r.look(1);
+    press(&mut r, ELEPHANT);
+    assert!(r.until(|r| !r.masks_lit().is_empty()), "{}", r.said());
+    assert!(!r.has(button) && !r.said().contains("Another result"), "{}\n{}", r.said(), r.h.dump());
+}
 /// A photo at 100 % goes along with the hand where no tool is on; one that is seen whole stays where it is.
 #[test]
 fn a_photo_is_moved_by_hand() {
@@ -1020,7 +1111,7 @@ fn a_size_of_ones_own() {
     let mut r = Rig::new("size");
     let long = |r: &Rig| r.h.ui.persist.get("photo.out").and_then(|t| serde_json::from_str::<Value>(t).ok()).map(|v| v["values"]["within"]["long"].clone()).unwrap_or_default();
     r.run("click shots/tools/export");
-    // (nothing: as it is; a sum is worked out; what is out of the range is refused with it and changes nothing, mend 74)
+    // (nothing: as it is; a sum is worked out; what is out of the range is refused with it and changes nothing)
     for (typed, want) in [("1500", json!(1500)), ("2048", json!(2048)), ("", Value::Null), ("1500*2", json!(3000)), ("99999", json!(3000))] {
         let f = r.h.tree().nodes.iter().find(|n| n.path.ends_with("within-px")).unwrap_or_else(|| panic!("{}", r.h.dump())).path.clone();
         r.run(&format!("click {f}"));

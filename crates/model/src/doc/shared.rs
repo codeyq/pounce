@@ -158,11 +158,11 @@ impl Shared {
         HERE.lock().push(film);
         let c = claims::take(&dir.join(format!("who-{token}")), &me, &json!({"at": ""})).with_context(|| format!("cannot write in {}", dir.display()))?;
         *s.presence.lock() = c.ok();
-        // (of those who are long gone)
+        // (of those who are long gone: first what they died in, which is in the way of taking away what they had)
+        claims::sweep(&dir);
         for f in entries(&dir, "who-").into_iter().chain(entries(&dir, "lock-")) {
             claims::clear(&f);
         }
-        claims::sweep(&dir);
         Ok(s)
     }
     pub fn film(&self) -> &Path {
@@ -545,6 +545,8 @@ impl Document {
                         for k in s.beat() {
                             logw!("document", "{} is not locked here any more: this computer was not heard of for a while", k)
                         }
+                        // (who died while this one is open)
+                        claims::sweep(&s.dir)
                     }
                 }
                 // (what the disk says is asked here, and not by whoever draws)

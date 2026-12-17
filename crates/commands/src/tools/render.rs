@@ -932,7 +932,7 @@ fn not_meant(app: &App, p: &Project, j: &RenderJob) {
         return;
     }
     for f in jobs::quick_check(p, j, &stopped(app)) {
-        if matches!(f.kind, "lut" | "replaced" | "same" | "speed" | "best_quality") {
+        if matches!(f.kind, "lut" | "replaced" | "same" | "speed" | "best_quality" | "covers") {
             value::warn(f.message)
         }
     }

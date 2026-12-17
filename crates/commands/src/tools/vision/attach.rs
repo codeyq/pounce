@@ -58,7 +58,7 @@ pub(super) fn shot(app: &App, a: &Args, seq: &SequenceRef, id: Id, node: Option<
         .map(|(key, frame)| (key - shown.key_origin + shown.start, key, frame))
         .collect();
     ensure!(!shows.is_empty(), "clip:{id} is empty");
-    Ok(Shot { seq: seq.clone(), clip: std::sync::Arc::new(shown), f, shows })
+    Ok(Shot { seq: seq.clone(), clip: std::sync::Arc::new(shown), f, shows, mixed: vec![], drawn: None, lie: Default::default() })
 }
 fn found(t: &PlaneTrack) -> Result<(usize, usize)> {
     let ok = |x: &PlaneSample| x.status != Status::Lost;
@@ -500,10 +500,7 @@ fn effect(app: &App, c: &Ctx, a: &Args, target: &str) -> Result<Out> {
     let (first, place, w) = outlines(&e, target, key(r.at as i64), asp)?;
     let region = region(a, first)?;
     // `follow` takes places in the frame of the timeline
-    let shown = {
-        let m = geom::inverse(&s.to_source(r.at));
-        Region::Polygon(region.outline_px(sw, sh).iter().map(|p| geom::apply(&m, [p[0] / sw, p[1] / sh])).collect())
-    };
+    let shown = Region::Polygon(region.outline_px(sw, sh).iter().map(|p| s.at_frame(r.at, [p[0] / sw, p[1] / sh])).collect());
     let stop = Stop { c, stopped: Default::default() };
     let t = follow(c, &s, r, &super::track::What::Region(shown, Dof::SIMILARITY), &stop, None)?;
     let stopped = stop.kept(a)?;
@@ -593,18 +590,21 @@ impl Has {
         };
         let (from, at) = (pose(key(r.at)), |i: usize| pose(key(i)));
         let own = matches!(self, Has::Outlines(..));
-        let on = |i: usize| if own { s.to_source(i) } else { geom::scaling(1.0, 1.0) };
+        // where it is, in the frame (outlines lie on the picture, and go through what the clip does to that)
+        let m = mid(key(r.at));
+        let place = [m[0] + from.1[0], m[1] + from.1[1]];
+        let center = if own { s.at_frame(r.at, place) } else { place };
+        let about = [center[0] - 0.03, center[1] - 0.03, center[0] + 0.03, center[1] + 0.03];
         let mut out = PlaneTrack { reference: r.at as i64, aspect: s.aspect(), center: [0.5; 2], radius: 0.1, dof: Dof::SIMILARITY, samples: vec![] };
         for i in r.first..=r.end {
             let (m, pos) = at(i);
             let m = geom::compose(&geom::scaling(1.0 / asp, 1.0), &geom::compose(&geom::compose(&m, &geom::inverse(&from.0)), &geom::scaling(asp, 1.0)));
-            let m = geom::compose(&geom::inverse(&on(i)), &geom::compose(&m, &on(r.at)));
+            let m = if own { s.went(r.at, i, &m, about) } else { m };
             let away = pos.iter().any(|p| p.abs() > 2.0);
             let status = if away { Status::Lost } else { Status::Tracked };
             out.push(PlaneSample { frame: i as i64, matrix: m.0, status, confidence: if away { 0.0 } else { 1.0 }, inliers: 0, visible: 0, residual: 0.0 });
         }
-        let m = mid(key(r.at));
-        out.center = geom::apply(&geom::inverse(&on(r.at)), [m[0] + from.1[0], m[1] + from.1[1]]);
+        out.center = center;
         Ok(out)
     }
 }

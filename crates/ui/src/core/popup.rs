@@ -11,6 +11,8 @@ use pn_gpu::Tex;
 #[derive(Clone)]
 pub(crate) struct PopupRec {
     pub id: Id,
+    /// Which opening it is: what is typed in it is for what it was opened for.
+    pub no: u64,
     /// Widget that opened it: pressing the owner does not close the popup first.
     pub owner: Id,
     /// Menus swallow the press that closes them and own the keyboard.
@@ -125,7 +127,9 @@ impl Ui {
         let parent = self.m.layers[self.cur_layer() as usize].popup;
         let keep = self.m.popups.iter().position(|p| p.id == parent).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner, menu, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
+        self.m.popup_no += 1;
+        let no = self.m.popup_no;
+        self.m.popups.push(PopupRec { id, no, owner, menu, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -140,7 +144,9 @@ impl Ui {
     pub(crate) fn open_popup_over(&mut self, id: Id, of: Id) {
         let keep = self.m.popups.iter().position(|p| p.id == of).map_or(0, |i| i + 1);
         self.m.popups.truncate(keep);
-        self.m.popups.push(PopupRec { id, owner: Id::NONE, menu: true, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
+        self.m.popup_no += 1;
+        let no = self.m.popup_no;
+        self.m.popups.push(PopupRec { id, no, owner: Id::NONE, menu: true, seen: self.pass_no, by: self.m.doer.whose(self.frame_no()), asked: self.m.asked });
         self.m.opened_in = self.pass_no;
         self.m.tip.hide();
         self.remove_state::<PopState>(id);
@@ -149,6 +155,13 @@ impl Ui {
     }
     pub fn close_popup(&mut self, id: Id) {
         if let Some(i) = self.m.popups.iter().position(|p| p.id == id) {
+            self.m.popups.truncate(i);
+            self.relayout = true;
+        }
+    }
+    /// Closes an open menu, and what was opened from it: what it was opened for is not looked at any more.
+    pub fn close_menus(&mut self) {
+        if let Some(i) = self.m.popups.iter().position(|p| p.menu) {
             self.m.popups.truncate(i);
             self.relayout = true;
         }
@@ -163,8 +176,14 @@ impl Ui {
     pub fn current_popup(&self) -> Id {
         self.m.layers[self.cur_layer() as usize].popup
     }
+    /// The opening of the popover that the current layer belongs to; 0: it lies in none.
+    pub(crate) fn opening(&self) -> u64 {
+        let id = self.current_popup();
+        self.m.popups.iter().find(|p| !id.is_none() && p.id == id).map_or(0, |p| p.no)
+    }
     pub(crate) fn begin_popups(&mut self) {
-        self.m.escaped = Id::NONE;
+        self.m.escaped = std::mem::replace(&mut self.m.escaped_next, Id::NONE);
+        self.m.esc_field = Id::NONE;
         if self.m.popups.is_empty() {
             return;
         }
@@ -200,6 +219,14 @@ impl Ui {
         }
         let busy = self.m.active.is_some_and(|a| a.dragging) || self.m.dnd.is_some() || self.m.composing || self.m.doer.taking;
         if !busy && !self.card_takes_esc() && self.input.take(Mods::NONE, Key::Escape) {
+            // A field in it that is typed into ends first, as it does with Esc elsewhere (G-27), and the popover closes when the pass is over: a field that
+            // is not asked would keep what was typed for whatever is opened there next.
+            let field = self.m.typing_was;
+            let top = self.m.popups.last().map_or(0, |p| p.no);
+            if self.has_focus(field) && self.m.typing_for.2.last().is_some_and(|p| p.no == top) {
+                (self.m.esc_field, self.m.esc_closes) = (field, top);
+                return;
+            }
             self.m.escaped = self.m.popups.pop().map_or(Id::NONE, |p| p.id);
             self.relayout = true;
         }
@@ -229,7 +256,15 @@ impl Ui {
         if hidden {
             self.draw.enabled = false;
         }
+        // (a menu is told with its name, and what it holds lies in it; it has the keyboard until something in it is lit)
+        let name = self.m.menu_name.take();
         let (res, used) = self.layer(z, r, false, id, |ui| {
+            if let Some(name) = name {
+                let keys = ui.m.popups.last().is_some_and(|p| p.id == id);
+                ui.node(id.child("menu"), "popup", r, Role::Menu, &name, |n| {
+                    n.flag(super::Flags::FOCUSED, keys);
+                });
+            }
             ui.push_scope_id(id, "popup");
             ui.draw.push_alpha(t);
             ui.draw_popover(r, o.radius);
@@ -257,6 +292,14 @@ impl Ui {
     }
     /// Overlays drawn after the application's own content.
     pub(crate) fn end_overlays(&mut self) {
+        // Esc has ended the field in a popover, and closes it. (What a command refused stands in the field again, with why.)
+        let no = std::mem::take(&mut self.m.esc_closes);
+        let refused = self.m.reopen.as_ref().is_some_and(|x| x.is_for(self.m.esc_field));
+        if let Some(i) = self.m.popups.iter().position(|p| p.no == no).filter(|_| no != 0 && !refused) {
+            self.m.escaped_next = self.m.popups[i].id;
+            self.m.popups.truncate(i);
+            self.relayout = true;
+        }
         // Popups nobody drew are gone.
         let pass = self.pass_no;
         let n = self.m.popups.len();

@@ -384,7 +384,7 @@ impl Extensions {
             return;
         }
         // Esc gives the keys back, one level up (G-26), as it leaves a field
-        if ui.input.take(Mods::NONE, Key::Escape) {
+        if ui.esc_of_tool() {
             ui.set_focus(Id::NONE, false);
             return;
         }

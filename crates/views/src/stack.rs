@@ -12,6 +12,7 @@ use serde_json::json;
 
 pub const STRINGS: &[Entry] = &[
     ("stack.title", "Source timeline", "源时间线"),
+    ("stack.edge", "Height of the source timeline", "源时间线的高度"),
     ("stack.close", "Close the source timeline", "关闭源时间线"),
     ("stack.choose", "Choose the source timeline", "选择源时间线"),
     ("stack.none", "Another timeline is needed", "需要另一条时间线"),
@@ -20,9 +21,14 @@ pub const STRINGS: &[Entry] = &[
 const HEAD: f32 = 26.0;
 const RULER: f32 = 18.0;
 const LABEL: f32 = 40.0;
+/// The part of the panel that the upper one takes, as it is kept.
+const PART: &str = "timeline/stack";
+fn part(ui: &Ui) -> f32 {
+    ui.persist.f32(PART).unwrap_or(0.4).clamp(0.2, 0.7)
+}
 /// How much of the panel the upper one takes.
 pub fn height(ui: &Ui, area: f32) -> f32 {
-    let part = ui.persist.f32("timeline/stack").unwrap_or(0.4).clamp(0.2, 0.7);
+    let part = part(ui);
     (area * part).floor().max(96.0).min(area - 120.0)
 }
 /// The timeline that is shown above, if it is still there and another one than the one that is edited.
@@ -31,11 +37,11 @@ pub fn shown(s: &Session) -> Option<SequenceRef> {
     let own = s.seq().map_or(0, |q| q.id);
     s.f.p.seq(id).filter(|q| q.id != own).cloned()
 }
-/// Those that can be shown above, with their names: at a glance (those that are not read stay so).
+/// Those that can be shown above, with their names: at a glance (those that are not read stay so). An album is none: photos have no time (G-13).
 pub fn others(s: &Session) -> Vec<(Id, String)> {
     let own = s.seq().map_or(0, |q| q.id);
     let gone = s.f.p.trashed_bins();
-    let mut v: Vec<(Id, String)> = s.f.p.sequences.glances().filter(|q| q.id != own && !gone.contains(&q.bin)).map(|q| (q.id, q.name)).collect();
+    let mut v: Vec<(Id, String)> = s.f.p.sequences.glances().filter(|q| q.id != own && !q.album && !gone.contains(&q.bin)).map(|q| (q.id, q.name)).collect();
     v.sort_by(|a, b| a.1.cmp(&b.1));
     v
 }
@@ -73,18 +79,24 @@ pub fn show(ui: &mut Ui, s: &mut Session, r: Rect) {
     });
     ui.pop_scope();
 }
+/// An edge as the others: pulled, by the keys too, put back by a double-click and by Esc (G-31, G-61).
 fn divider(ui: &mut Ui, whole: Rect, r: Rect) {
     let t = ui.theme;
     let id = ui.make_id("divider");
-    let o = ui.interact(r, id, Sense::DRAG);
-    ui.draw.rect(rect(r.x, r.cy() - 0.5, r.w, 1.0), if o.hovered || o.dragging { t.accent } else { t.bg_app });
-    if o.dragging {
+    let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::ResizeV);
+    ui.draw.rect(rect(r.x, r.cy() - 0.5, r.w, 1.0), if o.hovered || o.held { t.accent } else { t.bg_app });
+    let pulled = ui.edge(id, r);
+    if o.double_clicked {
+        ui.persist.remove(PART);
+        ui.relayout()
+    } else if !ui.kept_back(&o, &[PART]) && (o.dragging || pulled != 0.0) {
         // (the panel is as high as it was: the part of it that is above the pointer)
-        let panel = whole.h / ui.persist.f32("timeline/stack").unwrap_or(0.4).clamp(0.2, 0.7);
-        let part = ((ui.input.mouse.y - whole.y) / panel.max(1.0)).clamp(0.2, 0.7);
-        ui.persist.set_f32("timeline/stack", part);
+        let panel = (whole.h / part(ui)).max(1.0);
+        let to = if pulled != 0.0 { part(ui) + pulled / panel } else { (ui.input.mouse.y - whole.y) / panel };
+        ui.persist.set_f32(PART, to.clamp(0.2, 0.7));
         ui.relayout()
     }
+    ui.node(id, "divider", r, Role::Splitter, tr("stack.edge").text, |n| n.min_hit = 5.0);
 }
 fn header(ui: &mut Ui, s: &mut Session, r: Rect, q: &SequenceRef) {
     let t = ui.theme;
@@ -162,7 +174,9 @@ fn lanes(ui: &mut Ui, s: &mut Session, area: Rect, q: &SequenceRef) {
                 ui.draw.rect(rect(r.x, r.y, r.w, 2.0), l.head)
             }
             if r.w > 30.0 && h > 13.0 {
-                ui.draw.text_elided(r.inset2(4.0, 0.0), crate::objects::clip_name(c), N10, t.text_1, Align::Left, Elide::End);
+                // (letters for pictures on a clip that is on; one that is off is as pale as what lies under it, in both themes)
+                let letters = if c.enabled { t.picture().text_1 } else { t.text_1 };
+                ui.draw.text_elided(r.inset2(4.0, 0.0), crate::objects::clip_name(c), N10, letters, Align::Left, Elide::End);
             }
             if r.contains(ui.input.mouse) {
                 under = Some((crate::objects::clip_name(c).to_string(), c.start, c.end()))
@@ -197,7 +211,10 @@ fn lanes(ui: &mut Ui, s: &mut Session, area: Rect, q: &SequenceRef) {
         crate::verbs::time::set_marks(s, ui, Axis::Source, EditPhase::Once, Some(a), Some(b));
     }
     let frames = q.rate.to_frame(s.app.engine.source.position());
+    // (in words: its name and where it is looked at)
+    let at = q.rate.timecode(if on { frames } else { 0 } + q.rate.to_frame(q.start_tc), q.drop_frame);
     ui.node(id, "lanes", body, Role::Canvas, tr("stack.title").text, |n| {
-        n.value(json!({"timeline": format!("timeline:{}", q.id), "name": &*q.name, "playhead_f": if on { frames } else { 0 }, "clips": tracks.iter().map(|t| t.clips.len()).sum::<usize>()}).to_string());
+        n.addr = format!("timeline:{}", q.id);
+        n.value(format!("{} {at}", q.name));
     });
 }

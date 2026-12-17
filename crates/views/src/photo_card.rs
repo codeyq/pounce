@@ -206,8 +206,10 @@ fn picture(ui: &mut Ui, s: &Session, f: &File, r: Rect, dim: bool) -> bool {
 pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) {
     let mut c = std::mem::take(state(ui));
     let why = c.read(ui, s);
-    // what was copied is an album now
-    if let Some(a) = c.done.lock().take() {
+    // what was copied is an album now (gone to when nobody is in the middle of something)
+    if c.done.lock().is_some() && !s.hands_free() {
+        ui.repaint_after(MOMENT as f32)
+    } else if let Some(a) = c.done.lock().take() {
         s.run(ui, "timeline", json!({"op": "activate", "timeline": a}));
         s.viewer.tiles = crate::viewer::state::Tiles::Lightbox;
         ui.relayout();
@@ -239,7 +241,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, area: Rect) {
             grid(ui, s, &mut c, body)
         }
         // up one level: one photo, all of them, the album
-        if ui.input.take(Mods::NONE, Key::Escape) {
+        if ui.esc_of_tool() {
             if c.one { c.one = false } else { shut = true }
             ui.relayout()
         }

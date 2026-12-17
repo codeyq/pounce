@@ -285,10 +285,7 @@ fn old(file: &Path, than: Duration) -> bool {
 fn gated<R>(file: &Path, f: impl FnOnce() -> R) -> Option<R> {
     let gate = file.with_file_name(format!("{}{GATE}", file_name(&file.to_string_lossy())));
     if std::fs::create_dir(&gate).is_err() {
-        // (who does it dies: only what is empty goes)
-        if old(&gate, Duration::from_secs(10)) {
-            let _ = std::fs::remove_dir(&gate);
-        }
+        left_gate(&gate);
         std::thread::sleep(Duration::from_millis(5));
         return None;
     }
@@ -298,6 +295,12 @@ fn gated<R>(file: &Path, f: impl FnOnce() -> R) -> Option<R> {
     Some(r)
 }
 const GATE: &str = ".taking";
+/// Who was in it has died: nobody is in one for so long. Only what is empty goes.
+fn left_gate(gate: &Path) {
+    if old(gate, Duration::from_secs(10)) {
+        let _ = std::fs::remove_dir(gate);
+    }
+}
 /// The claim of somebody who is gone, as it was judged, becomes this one.
 fn inherit(file: &Path, judged: &str, text: &str) -> Option<std::io::Result<()>> {
     let r = gated(file, || (read(file).is_ok_and(|t| t == judged) && take_away(file, judged)).then(|| make(file, text)))?;
@@ -570,10 +573,18 @@ pub(crate) fn put_mark(file: &Path, film: &str) -> std::io::Result<()> {
         r => r,
     }
 }
-/// Left for a moment by somebody who died in it.
+/// Left for a moment by somebody who died in it: what was made there, the gate of a claim (whoever wants that claim opens it, but nobody may want it ever again, and with
+/// the claim gone nobody looks for a gate), and the turn with the film that was made in it (whoever saves next takes it away, and that may be nobody).
 pub(crate) fn sweep(dir: &Path) {
+    let turn = dir.join("turn");
+    if let Some(s) = seen(&turn.join(WHO), &turn.join(WHO)).filter(|s| !s.there) {
+        revoke(dir, &turn, &s.text);
+    }
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let (f, n) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        if n.ends_with(GATE) {
+            left_gate(&f)
+        }
         if n.strip_prefix("tmp-").is_some_and(|u| u.len() == 32 && u.bytes().all(|b| b.is_ascii_hexdigit())) && old(&f, STALE * 60) {
             match std::fs::symlink_metadata(&f).is_ok_and(|m| m.is_dir()) {
                 true => clear_folder(&f),

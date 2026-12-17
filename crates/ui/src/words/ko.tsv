@@ -3627,6 +3627,7 @@ Lens Reflections	렌즈 반사
 Lens correction	렌즈 보정
 Lens corrections	렌즈 보정
 Lens profile: {name}	렌즈 프로파일: {name}
+The file names a zoom and not its focal length: look whether lines are straight	파일에 줌 렌즈 이름은 있지만 초점 거리가 없습니다: 선이 곧은지 확인하십시오
 Lens shift	렌즈 시프트
 Less colour	채도 낮춤
 Let go of what is dragged first	먼저 드래그를 마치세요
@@ -4018,6 +4019,7 @@ Medium	중간
 Megaphone	확성기
 Memory	메모리
 Memory for frames	프레임용 메모리
+Menu	메뉴
 Menu of the subject	주 대상 메뉴
 Merge	병합
 Merge 3D	3D 병합
@@ -5479,6 +5481,11 @@ Presets saved to {name}	프리셋이 {name}에 저장됨
 Press	누르기
 Press G to grab a still	G를 눌러 스틸 캡처
 Press a row to leave it visible	행을 누르면 보이게 둡니다
+It has no picture here, so it is covered: choose fewer clips to see it	여기에 그림이 없어 가려집니다: 클립을 적게 선택하면 볼 수 있습니다
+Perhaps {who} too: press it as well if its picture shows the same person	{who}와(과) 같은 사람일 수 있습니다: 그림이 같은 사람이면 이것도 누르십시오
+Press to leave every picture below visible that you have looked at; scroll to the others	누르면 아래 그림 중 확인한 것을 모두 보이게 둡니다. 나머지는 스크롤해서 확인하십시오
+{i} of {n} stay visible	{i}/{n} 보이게 둠
+{name}, {i} of {n}	{name}, {i}/{n}
 Press or paint · [ ] size · Esc ends	클릭하거나 칠하기 · [ ] 크기 · Esc로 종료
 Press the new shortcut · ⌫ removes it · Esc cancels	새 단축키를 누르세요 · ⌫ 제거 · Esc 취소
 Press to go to this step · press the step you came from to return	눌러서 이 단계로 이동 · 원래 단계를 누르면 돌아갑니다
@@ -7254,6 +7261,7 @@ The faces have not been found yet: Find the faces, in the effect	아직 얼굴�
 The fade is longer than {3}	페이드가 {3}보다 깁니다
 The fades are longer than {1}	페이드가 {1}보다 깁니다
 The field of view is 1 to 175 degrees	화각은 1~175도입니다
+The field that you were typing into is gone: these letters were not taken	입력하던 칸이 없어졌습니다: 이 글자는 입력되지 않았습니다
 The fields of the picture have another size	이미지의 필드 크기가 다릅니다
 The file and its folder are not there any more	파일과 해당 폴더가 더 이상 없습니다
 The file cannot be read	파일을 읽을 수 없습니다
@@ -7486,7 +7494,6 @@ The mask covers frames {0} to {1}: make it again for the longer clip	마스크�
 The mask has to be made again	마스크를 다시 만들어야 합니다
 The mask is not on this Mac	마스크가 이 Mac에 없습니다
 The mask is of another clip	마스크가 다른 클립의 것입니다
-The mask is on this Mac	마스크가 이 Mac에 있습니다
 The masks of {n} windows are not on this Mac, the windows cover nothing: {names}	윈도우 {n}개의 마스크가 이 Mac에 없어 윈도우가 적용되지 않습니다: {names}
 The master cannot be read: {0}	마스터를 읽을 수 없습니다: {0}
 The master has no pictures	마스터에 영상이 없습니다
@@ -8204,6 +8211,8 @@ There is no memory for the encoder	인코더용 메모리가 없습니다
 There is no microphone	마이크가 없습니다
 There is no modifier {0}	수정자 {0}이(가) 없습니다
 There is no mosaic	모자이크가 없습니다
+There is no blur	흐림 효과가 없습니다
+The clip was not looked at to its end	클립을 끝까지 확인하지 못했습니다
 There is no motion {0}	모션 {0}이(가) 없습니다
 There is no move	움직임이 없습니다
 There is no picture to cut from	편집할 화면이 없습니다
@@ -10447,7 +10456,6 @@ Two clips fade into the short one between them: separate all three together	두 
 {0} is a proxy of this project	{0}은(는) 이 프로젝트의 프록시입니다
 {0} is a still	{0}은(는) 정지 이미지입니다
 {0} is a subtitle: subtitles follow the clips they are linked to	{0}은(는) 자막입니다: 자막은 링크된 클립을 따릅니다
-{0} is a text: a control cannot set it	{0}은(는) 텍스트입니다: 컨트롤로 설정할 수 없습니다
 {0} is a title: place it on the timeline	{0}은(는) 타이틀입니다: 타임라인에 배치하세요
 {0} is a word	{0}은(는) 단어여야 합니다
 {0} is a word of Pounce	{0}은(는) Pounce가 쓰는 단어입니다
@@ -14083,3 +14091,89 @@ Menu at the pointer	포인터 위치의 메뉴
 Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	포인터가 있는 곳의 메뉴를 엽니다. 그곳을 오른쪽 클릭한 것과 같으며, 선택한 것이 없어도 열립니다.
 macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOS는 {key}을(를) 디스플레이 밝기 조절에 사용합니다. 시스템 설정 › 키보드 › 키보드 단축키 › 디스플레이에서 끈 경우는 예외입니다
 The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	윤곽을 다시 만들었습니다. 이전 버전에서 만든 윤곽은 위치가 달라질 수 있으니 확인하세요.
+Found again as this version finds it. Undo brings back what was there.	이 버전의 방식으로 다시 찾았습니다. 실행 취소하면 이전 결과로 돌아갑니다.
+It is as this version finds it already	이미 이 버전이 찾은 결과입니다
+Find again	다시 찾기
+What was pressed on in {0} does not stand out there any more	{0}에서 누른 물체를 더 이상 구분할 수 없습니다
+{name} of what you work on	작업 중인 대상의 {name}
+{what} of {name} was changed, which is not shown here	{name}의 {what}을(를) 변경했습니다. 여기에는 표시되지 않습니다
+It has no effect of this kind	이 종류의 효과가 없습니다
+Select a window first	먼저 윈도우를 선택하세요
+Select a transition first	먼저 트랜지션을 선택하세요
+Height of the source timeline	소스 타임라인 높이
+{what}. Not shown here: {photos}	{what}. 여기에 표시되지 않음: {photos}
+Forget this place	이 위치 지우기
+Two things can be meant where you pressed: this takes the other one, pressed once more the first	누른 곳은 두 가지 물체를 뜻할 수 있습니다. 다른 쪽으로 바꾸고, 다시 누르면 처음으로 돌아갑니다
+Something else meant? Press Another result, below the masks	다른 것을 선택하려 했나요? 마스크 아래의 ‘다른 결과’를 누르세요
+Nothing else stands out there: paint over all of the thing, or mend the mask with Paint and Erase	그곳에는 달리 구분되는 것이 없습니다. 물체 전체를 칠하거나 ‘페인트’와 ‘지우기’로 마스크를 고치세요
+Nothing in this mask was pressed on	이 마스크에는 눌러서 고른 물체가 없습니다
+The mask was changed meanwhile: press Another result once more	그동안 마스크가 변경되었습니다. ‘다른 결과’를 다시 누르세요
+A control cannot set a text	컨트롤로 텍스트를 설정할 수 없습니다
+A control cannot set a colour	컨트롤로 색상을 설정할 수 없습니다
+Controls are for values of clips, photos and the mixer	컨트롤은 클립, 사진, 믹서의 값에만 쓸 수 있습니다
+A control cannot be used for this value	이 값에는 컨트롤을 쓸 수 없습니다
+{0} is at {1}: move the control there first	{0}은(는) 현재 {1}입니다: 먼저 컨트롤을 그 위치로 옮기세요
+Only for photos, not for film	사진 전용이며 영상에는 쓸 수 없습니다
+{0} has no effect of this kind	{0}에는 이 종류의 효과가 없습니다
+{0} sends nothing to {1}	{0}에서 {1}(으)로 보내는 신호가 없습니다
+{name} has no {what}	{name}에는 ‘{what}’이(가) 없습니다
+{name} has no effect of this kind	{name}에는 이 종류의 효과가 없습니다
+{name}: {n} steps, for what it was recorded on: {what}	{name}: {n}단계, 기록할 때의 대상에 적용: {what}
+{n} is not there any more	{n}이(가) 더 이상 없습니다
+{n} clips have grades of their own now: this step gave each another one. The shared version “{name}” is as it was	클립 {n}개가 이제 각자의 그레이드를 가집니다: 이 단계가 서로 다른 그레이드를 주었습니다. 공유 버전 “{name}”은(는) 그대로입니다
+“{name}” is now a node of each of these {n} clips by itself: this step made it another one in each	“{name}”은(는) 이제 이 클립 {n}개 각자의 노드입니다: 이 단계가 클립마다 다르게 만들었습니다
+These clips share {0} and have this change already	이 클립들은 {0}을(를) 공유하며 이 변경이 이미 적용되어 있습니다
+The profile is of another part of the sensor, and was fitted to the one that this recording uses	프로필은 센서의 다른 영역에서 만든 것이며, 이 촬영본이 쓰는 영역에 맞게 환산했습니다
+The profile may be of another part of the sensor: look whether lines are straight	프로필이 센서의 다른 영역에서 만든 것일 수 있습니다: 직선이 곧은지 확인하세요
+Covered · nobody looked at {names}	가림 처리됨 · 살펴보지 않은 항목: {names}
+Covered. Every finished picture is looked at now	가림 처리됨. 이제 완성된 화면을 모두 살펴봅니다
+Not looked at: {name} · {why}	살펴보지 않음: {name} · {why}
+a title	타이틀입니다
+a generated picture	생성된 화면입니다
+an adjustment clip changes what is below it	조정 클립은 아래에 있는 화면을 바꿉니다
+its media is offline	미디어가 오프라인입니다
+its pictures cannot be read	화면을 읽을 수 없습니다
+an effect draws another picture over it	효과가 그 위에 다른 화면을 그립니다
+Somebody whose face was not found: {name}	얼굴을 찾지 못한 사람: {name}
+Faces below {n} % of the height of the picture may be missed: look at wide shots yourself	화면 높이의 {n}%보다 작은 얼굴은 놓칠 수 있습니다. 넓은 장면은 직접 확인하세요
+Perhaps a face: it was seen in one picture	얼굴일 수 있음: 한 장의 화면에서만 보였습니다
+Still seen in the finished pictures: {n}	완성된 화면에 아직 보이는 사람: {n}
+Nobody else is seen in the finished pictures	완성된 화면에 다른 사람은 보이지 않습니다
+Still seen	아직 보임
+Press to go there. Find looks again, also at who is seen here	누르면 그곳으로 이동합니다. 다시 찾으면 여기 보이는 사람도 살펴봅니다
+The finished pictures were not all looked at	완성된 화면을 모두 살펴보지 않았습니다
+Part of a face is seen	얼굴 일부가 보입니다
+A number plate can be read: {text}	번호판을 읽을 수 있습니다: {text}
+A screen is seen	화면 표시 장치가 보입니다
+Somebody, and no face was found	사람이 있지만 얼굴을 찾지 못했습니다
+Writing is seen	글자가 보입니다
+Something flat shows something	평평한 물체에 무언가 표시됩니다
+Perhaps a number plate	번호판일 수 있음
+Something was not recognised here and may not be covered	여기서 인식하지 못한 것이 있으며 가려지지 않았을 수 있습니다
+{n} frames were not looked at, and somebody may be seen there: choose Cover faces, plates and screens again ({names})	{n}프레임을 확인하지 않아 누군가 보일 수 있습니다: 얼굴, 번호판, 화면 가리기를 다시 선택하세요 ({names})
+{n} covers hide nothing: switch their nodes on, or delete them ({names})	가림 {n}개가 아무것도 가리지 않습니다: 노드를 켜거나 삭제하세요 ({names})
+Covered by an earlier version of Pounce: look at every picture, or cover again ({names})	이전 버전의 Pounce에서 가렸습니다: 모든 화면을 확인하거나 다시 가리세요 ({names})
+Rendered without grades, and so without covers: what they hide is seen ({names})	그레이드 없이 렌더링하므로 가린 부분도 보입니다 ({names})
+Covered clips get no handles where nobody looked: make them longer, cover them again and trim them back ({names})	가린 클립은 확인하지 않은 부분에 핸들이 없습니다: 클립을 늘여 다시 가린 뒤 원래대로 줄이세요 ({names})
+Files at the rate of the recording have frames that nobody looked at: look at them, or render at the rate of the timeline ({names})	촬영본 프레임 레이트의 파일에는 확인하지 않은 프레임이 있습니다: 확인하거나 타임라인 프레임 레이트로 렌더링하세요 ({names})
+A clip that came later shows the same recording: find again	나중에 추가된 클립이 같은 촬영본을 보여 줍니다. 다시 찾으세요
+The clip's own grade is set aside, and a cover in it would not be seen	클립 자체의 그레이드가 쓰이지 않아 가림이 보이지 않습니다
+The review is of another timeline	이 검토는 다른 타임라인의 것입니다
+The timeline inside of the clip is missing	클립 안의 타임라인이 없습니다
+The clip shows an angle that is not there	클립이 보여 주는 앵글이 없습니다
+There is nothing inside of the clip	클립 안에 아무것도 없습니다
+A picture of {0} inside of the clip is not there	클립 안의 {0} 화면이 없습니다
+{name} was moved, and its covers stayed where they were	{name}이(가) 옮겨졌지만 가림은 원래 자리에 남아 있습니다
+{name} shows pictures that nobody looked at	{name}에 아무도 살펴보지 않은 화면이 있습니다
+{name} has lost covers	{name}의 가림이 없어졌습니다
+{n} covered clips were changed: look at them again	가린 클립 {n}개가 바뀌었습니다. 다시 살펴보세요
+somebody may be seen	누군가 보일 수 있음
+Check again	다시 확인
+Changed since it was looked at	확인한 뒤에 바뀌었습니다
+Nobody else is seen, but not all could be judged	다른 사람은 없지만 일부는 판단할 수 없었습니다
+Plates narrower than {n} % of the picture and screens below {m} % may be missed too	화면 너비의 {n}%보다 좁은 번호판과 {m}%보다 작은 화면도 놓칠 수 있습니다
+Not looked at, as it cannot be read: {names}	읽을 수 없어 살펴보지 않음: {names}
+Still seen: {names}	아직 보임: {names}
+Somebody, and no face was found: {names}	사람이 있지만 얼굴을 찾지 못함: {names}
+Faces below {n} % of the height may be missed	높이의 {n}%보다 작은 얼굴은 놓칠 수 있습니다
+Changed while it was looked at: it is looked at again	확인하는 동안 바뀌어 다시 확인합니다

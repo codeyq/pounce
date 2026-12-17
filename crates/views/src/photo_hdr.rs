@@ -34,11 +34,8 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     }
     let has = has(s, c, |x| s.f.p.media.get(&x.media).map_or(0.0, |m| made::now(x, m)));
     switch(ui, s, c, "photo.hdr", "hdr", has, serde_json::json!(100), serde_json::json!(0));
-    if has.most() <= 0.0 {
-        return;
-    }
-    // (both rows are of one value)
-    let d = ParamDesc { animatable: false, ..ParamDesc::float("hdr_amount", tr("photo.hdr_amount").text).range(0.0, 200.0).def(100.0).decimals(0).unit("%") };
+    let Some(crate::photo_rows::Row { d, has, .. }) = crate::photo_rows::find(s, c, "hdr_amount") else { return };
+    let d = ParamDesc { animatable: false, ..d };
     let r = ui.alloc_fill(dim::ROW);
     for a in ui.param_at(r, &d, &has.val().addr("ui:photo/hdr_amount"), ParamLook::Row) {
         let Some((v, phase)) = said(ui, "ui:photo/hdr_amount", a, &has, serde_json::json!(100), 1.0) else { continue };

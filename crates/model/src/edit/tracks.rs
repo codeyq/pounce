@@ -28,7 +28,10 @@ impl Ed<'_> {
         if kind == TrackKind::Audio {
             self.s.sound_angle = f(self.s.sound_angle);
         }
-        for s in self.p.sequences.values_mut() {
+        // (those that show this one: of timelines that are not read, at a glance)
+        let these: Vec<Id> = self.p.sequences.showing(&[me]).map(|s| s.id).collect();
+        for id in these {
+            let Some(s) = self.p.sequences.get_mut(&id) else { continue };
             let uses = |c: &ClipRef| c.kind == ClipKind::Multicam && c.sequence == me && f(c.angle) != c.angle;
             if s.list(kind).iter().any(|t| t.clips.iter().any(uses)) {
                 for t in Arc::make_mut(s).list_mut(kind).iter_mut().filter(|t| t.clips.iter().any(uses)) {

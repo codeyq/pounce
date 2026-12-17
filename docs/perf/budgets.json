@@ -166,10 +166,8 @@
    "id": "play.av_sync",
    "metric": "offset.p99",
    "max": "10 ms",
-   "reason": "M1 play-av-sync: within ±10 ms.",
-   "group": "Playback",
-   "state": "pending",
-   "needs": "audio clock connected to Playback"
+   "reason": "M1 play-av-sync: within ±10 ms, also on a display of 60 refreshes, where half of one is 8.3 ms. By a virtual device and the refreshes of a display that is a clock.",
+   "group": "Playback"
   },
   {
    "id": "play.scrub.graded",

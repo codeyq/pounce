@@ -43,6 +43,14 @@ fn options(app: &App, a: &Args, default: With, keep: bool) -> Result<Options> {
     o.replace = a.bool("overwrite") == Some(true);
     Ok(o)
 }
+/// Recordings travel as they were shot: who is covered in the film is seen in them. Said where it is said what is private.
+fn uncovered(p: &Project, o: &Options, v: &mut Value) {
+    if o.media == With::None || !p.sequences.values().flat_map(|s| &s.video).flat_map(|t| &t.clips).any(|c| pn_model::looked::covered(c)) {
+        return;
+    }
+    let said = format!("people, plates or screens are covered in this film, and its recordings are in it as they were shot; {}", pn_interchange::uncovered());
+    v["private"] = json!(v["private"].as_str().map_or(said.clone(), |x| format!("{x}. And {said}")))
+}
 fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     Ok(match a.op() {
         "contents" => match a.str("path") {
@@ -57,7 +65,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if !hand {
                 let w = package::write(&p, &to, &o, &watch(c))?;
                 crate::files::remember(app, &w.path);
-                return Ok(json!(w).into());
+                let mut v = json!(w);
+                uncovered(&p, &o, &mut v);
+                return Ok(v.into());
             }
             // the state it left in stays here, the package says which one it was
             let here = super::snapshots::marked(&p, &format!("Hand-off {}", file_stem(&to.to_string_lossy())))?;
@@ -68,7 +78,9 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             // what is needed to bring it home, on this Mac only
             remember(&p, &snap.uid, &o)?;
             let mut v = json!(w);
+            uncovered(&p, &o, &mut v);
             v["snapshot"] = json!(snap.uid);
+            pn_base::fault::step("read");
             let (_, info) = app.mutate(a, "Hand off", |q| {
                 super::snapshots::take_over(q, &here);
                 Ok(())
@@ -82,6 +94,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             if o.keep_private {
                 v["private"] = json!("paths of this Mac, places and serial numbers of recordings and the named states are in it; to give it away, pass keep_private=false or write a package. Undo steps, restore points and the log of agents are kept beside the project on this Mac: they are not in it, and restored on another Mac it begins without them");
             }
+            uncovered(&app.project(), &o, &mut v);
             v
         }
         "verify" => {

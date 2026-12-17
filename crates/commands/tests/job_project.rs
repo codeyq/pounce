@@ -386,6 +386,8 @@ fn commands_do_not_edit_past_the_binding() {
     fn rs(d: &Path, out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(d).unwrap().flatten() {
             match e.path() {
+                // (what is for tests only is no command)
+                p if p.ends_with("tests") => {}
                 p if p.is_dir() => rs(&p, out),
                 p if p.extension().is_some_and(|x| x == "rs") => out.push(p),
                 _ => {}
@@ -407,7 +409,7 @@ fn commands_do_not_edit_past_the_binding() {
         }
         bound += code.matches(".edit_in(").count();
     }
-    assert_eq!(bound, 13, "mutate (and of what a measured effect sees), batch, import; edits of several editors, taking back, takes, what the sampler played, recordings of screens, proxies, the rest of a file of a watched folder, the pictures that a sequence of a watched folder grows by, a photo that its program wrote again into a followed folder");
+    assert_eq!(bound, 14, "mutate (and of what a measured effect sees), batch, import; edits of several editors, taking back, takes, what the sampler played, recordings of screens, proxies, the rest of a file of a watched folder, the pictures that a sequence of a watched folder grows by, a photo that its program wrote again into a followed folder, what a check of the finished pictures looked at");
 }
 /// A bin that is deleted while its files are read; one that never was there; one of two of the same name.
 #[test]

@@ -9,7 +9,8 @@ fn of_clip(p: &Project, c: &Clip, name: &str) -> Option<Arc<Grade>> {
     if c.grade.as_ref().is_some_and(|g| sys::same_name(&g.name, name)) {
         return c.grade.clone();
     }
-    let own = c.versions.iter().find(|g| sys::same_name(&g.name, name)).cloned();
+    // (who is covered in the clip is covered in each of them)
+    let own = c.versions.iter().find(|g| sys::same_name(&g.name, name)).map(|g| edit::with_covers_of(g, c));
     own.or_else(|| {
         let m = p.media.get(&c.media).filter(|_| c.kind == ClipKind::Media)?;
         let g = m.grades.iter().find(|g| sys::same_name(&g.name, name))?.clone();

@@ -215,6 +215,123 @@ pub fn faces(p: &Picture, landmarks: bool, quality: bool) -> Result<Vec<Face>> {
         Ok(out)
     })
 }
+/// A picture that is looked at in parts, and then at what was found there: it is handed to the system once.
+pub struct Seen {
+    pb: PixelBuffer,
+}
+/// A face that was found in one of the parts; its place is one of the whole picture.
+pub struct Found {
+    pub face: Face,
+    /// It was asked for in a part, not in the whole picture.
+    pub part: bool,
+    seen: Retained<VNFaceObservation>,
+}
+impl Seen {
+    pub fn of(p: &Picture) -> Result<Seen> {
+        Ok(Seen { pb: p.buffer()? })
+    }
+    /// The faces in each of these parts (shares of the picture), as the detector finds them when it is given that part alone.
+    pub fn faces(&self, parts: &[Box2]) -> Result<Vec<Vec<Found>>> {
+        autorelease(|| {
+            let asked: Vec<Retained<VNDetectFaceRectanglesRequest>> = parts
+                .iter()
+                .map(|b| {
+                    let r = fresh(VNDetectFaceRectanglesRequest::alloc(), VNDetectFaceRectanglesRequest::init);
+                    let b = b.clamped();
+                    if b != Box2::FULL {
+                        // SAFETY: a normalized rectangle inside the picture, as documented.
+                        unsafe { r.setRegionOfInterest(unflip(&b)) };
+                    }
+                    r
+                })
+                .collect();
+            let all: Vec<&VNRequest> = asked.iter().map(|r| &***r as &VNRequest).collect();
+            let _p = perf::scope("vision.request");
+            handler(&self.pb).performRequests_error(&NSArray::from_slice(&all)).or_else(|e| failed("face detection", e))?;
+            let mut out = vec![];
+            for r in &asked {
+                // SAFETY: results of a performed request are read on the thread that performed it.
+                let l = unsafe { r.results() };
+                out.push(l.iter().flat_map(|v| v.iter()).map(|f| {
+                    // SAFETY: plain property reads of an immutable observation.
+                    let (o, confidence, roll, yaw, pitch) = unsafe { (flip(f.boundingBox()), f.confidence(), number(f.roll()), number(f.yaw()), number(f.pitch())) };
+                    // (boxes of faces are of the whole picture, whatever part was asked about; those of text are not)
+                    let face = Face { bounds: o, confidence, roll: roll.unwrap_or(0.0), yaw: yaw.unwrap_or(0.0), pitch: pitch.unwrap_or(0.0), ..Default::default() };
+                    Found { face, part: false, seen: f }
+                }).collect())
+            }
+            Ok(out)
+        })
+    }
+    /// People (their upper bodies) in each of these parts, with or without a face that can be seen.
+    pub fn people(&self, parts: &[Box2]) -> Result<Vec<Vec<(Box2, f32)>>> {
+        autorelease(|| {
+            let asked: Vec<Retained<VNDetectHumanRectanglesRequest>> = parts
+                .iter()
+                .map(|b| {
+                    let r = fresh(VNDetectHumanRectanglesRequest::alloc(), VNDetectHumanRectanglesRequest::init);
+                    // SAFETY: a plain property of a request that nobody has performed yet, and a normalized rectangle inside the picture.
+                    unsafe {
+                        r.setUpperBodyOnly(true);
+                        if b.clamped() != Box2::FULL {
+                            r.setRegionOfInterest(unflip(&b.clamped()))
+                        }
+                    }
+                    r
+                })
+                .collect();
+            let all: Vec<&VNRequest> = asked.iter().map(|r| &***r as &VNRequest).collect();
+            let _p = perf::scope("vision.request");
+            handler(&self.pb).performRequests_error(&NSArray::from_slice(&all)).or_else(|e| failed("people detection", e))?;
+            // SAFETY: results of performed requests and plain property reads of them, on the thread that performed them.
+            Ok(asked.iter().map(|r| unsafe { r.results() }.iter().flat_map(|v| v.iter()).map(|o| unsafe { (flip(o.boundingBox()), o.confidence()) }).collect()).collect())
+        })
+    }
+    /// The points of these faces and how usable their pictures are.
+    pub fn closer(&self, found: Vec<Found>) -> Result<Vec<Face>> {
+        if found.is_empty() {
+            return Ok(vec![]);
+        }
+        autorelease(|| {
+            let given: Vec<Retained<VNFaceObservation>> = found.iter().map(|f| f.seen.clone()).collect();
+            let given = NSArray::from_retained_slice(&given);
+            let mut out: Vec<Face> = found.into_iter().map(|f| f.face).collect();
+            let l = fresh(VNDetectFaceLandmarksRequest::alloc(), VNDetectFaceLandmarksRequest::init);
+            let q = fresh(VNDetectFaceCaptureQualityRequest::alloc(), VNDetectFaceCaptureQualityRequest::init);
+            // SAFETY: observations of this picture, or made above in its frame of reference.
+            unsafe {
+                l.setInputFaceObservations(Some(&given));
+                q.setInputFaceObservations(Some(&given))
+            };
+            perform("face landmarks", &self.pb, &l)?;
+            perform("face quality", &self.pb, &q)?;
+            // SAFETY: results of performed requests, read on the thread that performed them.
+            let (l, q) = unsafe { (l.results(), q.results()) };
+            for f in l.iter().flat_map(|v| v.iter()) {
+                // SAFETY: plain property reads.
+                let (b, l) = unsafe { (flip(f.boundingBox()), f.landmarks()) };
+                if let (Some(o), Some(l)) = (same_face(&mut out, &b), l) {
+                    o.landmarks = Some(shape(&l));
+                }
+            }
+            for f in q.iter().flat_map(|v| v.iter()) {
+                // SAFETY: plain property reads.
+                let (b, k) = unsafe { (flip(f.boundingBox()), f.faceCaptureQuality()) };
+                if let Some(o) = same_face(&mut out, &b) {
+                    o.quality = number(k);
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+/// A face as Vision takes it that no request of it found in the whole picture.
+fn given(f: &Face) -> Retained<VNFaceObservation> {
+    let n = |v: f32| NSNumber::new_f32(v);
+    let (roll, yaw, pitch) = (n(f.roll), n(f.yaw), n(f.pitch));
+    // SAFETY: a new observation of plain values; revision 0 is "unspecified", as for boxes that no request of Vision found.
+    unsafe { VNFaceObservation::faceObservationWithRequestRevision_boundingBox_roll_yaw_pitch(0, unflip(&f.bounds), Some(&roll), Some(&yaw), Some(&pitch)) }
+}
 /// The points of faces whose boxes (and turns) are given, not found: the landmarks request sees each face in the box that it is given.
 pub fn landmarks_in(p: &Picture, faces: &[Face]) -> Result<Vec<Option<Landmarks>>> {
     if faces.is_empty() {
@@ -222,15 +339,7 @@ pub fn landmarks_in(p: &Picture, faces: &[Face]) -> Result<Vec<Option<Landmarks>
     }
     autorelease(|| {
         let pb = p.buffer()?;
-        let given: Vec<Retained<VNFaceObservation>> = faces
-            .iter()
-            .map(|f| {
-                let n = |v: f32| NSNumber::new_f32(v);
-                let (roll, yaw, pitch) = (n(f.roll), n(f.yaw), n(f.pitch));
-                // SAFETY: a new observation of plain values; revision 0 is "unspecified", as for boxes that no request of Vision found.
-                unsafe { VNFaceObservation::faceObservationWithRequestRevision_boundingBox_roll_yaw_pitch(0, unflip(&f.bounds), Some(&roll), Some(&yaw), Some(&pitch)) }
-            })
-            .collect();
+        let given: Vec<Retained<VNFaceObservation>> = faces.iter().map(given).collect();
         let l = fresh(VNDetectFaceLandmarksRequest::alloc(), VNDetectFaceLandmarksRequest::init);
         // SAFETY: observations made above, of this picture's frame of reference.
         unsafe { l.setInputFaceObservations(Some(&NSArray::from_retained_slice(&given))) };
@@ -558,10 +667,17 @@ pub fn aesthetics(p: &Picture) -> Result<(f32, bool)> {
 }
 /// Lines of text. `languages`: BCP-47 ids in order of preference, empty = automatic.
 pub fn text(p: &Picture, languages: &[&str], accurate: bool, region: Option<&Box2>) -> Result<Vec<TextLine>> {
+    text_from(p, languages, accurate, region, None)
+}
+/// The same down to letters of this height, as a share of that of the region (the system leaves out what is less than a thirty-second of it).
+pub fn text_from(p: &Picture, languages: &[&str], accurate: bool, region: Option<&Box2>, least: Option<f32>) -> Result<Vec<TextLine>> {
     autorelease(|| {
         let r = fresh(VNRecognizeTextRequest::alloc(), VNRecognizeTextRequest::init);
         r.setRecognitionLevel(if accurate { VNRequestTextRecognitionLevel::Accurate } else { VNRequestTextRecognitionLevel::Fast });
         r.setUsesLanguageCorrection(accurate);
+        if let Some(h) = least {
+            r.setMinimumTextHeight(h)
+        }
         if languages.is_empty() {
             r.setAutomaticallyDetectsLanguage(true);
         } else {

@@ -72,6 +72,14 @@ fn twinned() -> Project {
     (m.decode.around, m.decode.fisheye_fov, m.decode.raw.curve_out) = (around::Around::Fisheye, 190, true);
     let g = m.grades[0].as_ref().clone();
     m.grades.push(Arc::new(Grade { name: "Night".into(), pipeline: ColorPipeline { hdr: Some(0.75), ..g.pipeline.clone() }, ..g }));
+    // (somebody is covered in a clip that shares a version of its recording)
+    let (media, name) = p.media.iter().find_map(|(id, m)| Some((*id, m.grades.first()?.name.clone()))).unwrap();
+    let (seq, clip) = p.sequences.values().find_map(|s| Some((s.id, s.video.iter().flat_map(|t| &t.clips).find(|c| c.kind == ClipKind::Media && c.grade.is_some())?.id))).expect("a clip with a grade");
+    let c = p.clip_mut(seq, clip).unwrap();
+    (c.media, c.shared) = (media, name);
+    let g = Arc::make_mut(c.grade.as_mut().unwrap());
+    g.nodes.push(Node { id: 987_654, kind: NodeType::Fx, fx: "mosaic".into(), label: format!("{}person:1", edit::COVER), hides: "person:1".into(), inputs: vec![g.output], ..Default::default() });
+    g.output = 987_654;
     p
 }
 

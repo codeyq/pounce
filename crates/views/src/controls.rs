@@ -79,6 +79,9 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
     // (by the names of the commands, and of this control: theirs are about what is selected)
     let said = |id: &str| ui.cmds.label(id);
     let (words, address, explain) = (["object.cut", "object.copy", "object.paste", "selection.all"].map(|c| (c, said(c))), said("object.address"), said("object.why"));
+    let head = format!("{}/open", n.path);
+    let section = n.role == Role::Group && ui.tree().nodes.iter().any(|x| x.path == head);
+    let what = if section { tr("inspector.section").text } else { kind(n.role) };
     let chosen = ui.context_menu_at(id, || {
         let mut m = Menu::new();
         if matches!(n.role, Role::Field | Role::TextArea) {
@@ -90,7 +93,7 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         } else if pressed(n.role) {
             m = m.item("control.press", tr("control.press").text).unavailable((!why.is_empty()).then_some(why.as_str()));
         }
-        let mut m = Menu::object(kind(n.role), &name, &n.path, &|_| Err(String::new()), m);
+        let mut m = Menu::object(what, &name, &n.path, &|_| Err(String::new()), m);
         m.items.retain(|x| !matches!(&*x.id, "object.why" | "object.address" | "app.palette"));
         // what is there and can be used has nothing to explain
         if !why.is_empty() || !n.desc.is_empty() {

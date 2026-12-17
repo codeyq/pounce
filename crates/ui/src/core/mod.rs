@@ -1,6 +1,7 @@
 //! Immediate-mode core: `Ui` is handed to page code once per pass and rebuilds everything from application state.
 pub mod a11y;
 pub mod anim;
+pub mod at_hand;
 pub mod audit;
 pub mod auto;
 pub mod canvas;
@@ -31,6 +32,7 @@ pub mod world;
 
 pub use a11y::{Flags, Node, Role, Tree};
 pub use anim::{Anim, Motion};
+pub use at_hand::{AtHand, MOMENT};
 pub use audit::{Contrast, Violation};
 pub use canvas::{Axes, Nav, NavOpts, View};
 pub use command::{CmdDef, CmdKind, CmdPhase, CmdState, Commands, DeviceKey, cmd};
@@ -109,6 +111,9 @@ pub(crate) struct Mem {
     scroll_mods: Mods,
     pub zoom_target: Id,
     pub active: Option<interact::Active>,
+    /// What was pulled when Esc was pressed and nobody took it: it hears so in this pass (the next one).
+    pub cancelled: Id,
+    pub cancelled_next: Id,
     pub focus: Id,
     pub focus_prev: Id,
     pub focus_visible: bool,
@@ -149,8 +154,15 @@ pub(crate) struct Mem {
     focus_claimed: bool,
     focus_seen: bool,
     pub popups: Vec<popup::PopupRec>,
+    /// What the menu that is drawn next is called.
+    pub menu_name: Option<String>,
     /// The popup that Esc closed in this pass.
     pub escaped: Id,
+    pub escaped_next: Id,
+    /// How many were opened; the field that Esc ends in this pass, and the opening that it closes then.
+    pub popup_no: u64,
+    pub esc_field: Id,
+    pub esc_closes: u64,
     pub tip: popup::TipState,
     pub toasts: Vec<popup::ToastRec>,
     pub toast_anchor: Option<Rect>,
@@ -194,6 +206,9 @@ pub(crate) struct Mem {
     pub doer: doer::Doer,
     pub touch: touch::Touch,
     pub typing_was: Id,
+    /// The field is for a message and empty: nothing is being written for anything.
+    pub typing_message: bool,
+    pub letters: at_hand::Letters,
     /// An open field is asked to settle without an event (`Ui::settle_first`): 1 asked, 2 it settles in this pass, 3 it would not.
     pub settling: u8,
     /// The field that is typed into was refused.
@@ -234,6 +249,8 @@ pub(crate) struct Mem {
     pub subject_param: bool,
     /// What kind of parameter it is, and the pass in which it was drawn.
     pub subject_kind: Option<(u64, crate::widgets::ParamKind)>,
+    /// Which of the numbers of the subject was pressed, or would be stepped by `[` and `]`: (its address, the component).
+    pub subject_num: Option<(String, usize)>,
     /// Passes that a value waits to come into view before it opens.
     pub type_waits: u8,
     pub marked: Vec<Id>,
@@ -286,6 +303,8 @@ impl Mem {
             scroll_mods: Mods::NONE,
             zoom_target: Id::NONE,
             active: None,
+            cancelled: Id::NONE,
+            cancelled_next: Id::NONE,
             focus: Id::NONE,
             focus_prev: Id::NONE,
             focus_visible: false,
@@ -311,7 +330,12 @@ impl Mem {
             focus_claimed: false,
             focus_seen: false,
             popups: vec![],
+            menu_name: None,
             escaped: Id::NONE,
+            escaped_next: Id::NONE,
+            popup_no: 0,
+            esc_field: Id::NONE,
+            esc_closes: 0,
             tip: Default::default(),
             toasts: vec![],
             toast_anchor: None,
@@ -342,6 +366,8 @@ impl Mem {
             doer: Default::default(),
             touch: Default::default(),
             typing_was: Id::NONE,
+            typing_message: false,
+            letters: Default::default(),
             settling: 0,
             refused: false,
             safe: vec![],
@@ -368,6 +394,7 @@ impl Mem {
             named_list: None,
             subject_param: false,
             subject_kind: None,
+            subject_num: None,
             type_waits: 0,
             marked: vec![],
             marked_prev: vec![],
@@ -561,7 +588,8 @@ impl Ui {
             if by == 0 {
                 self.point_events(&mut b);
                 self.point_settles(f);
-                self.hand_ends(&mut b, f)
+                self.hand_ends(&mut b, f);
+                self.letters_left(&mut b)
             }
             self.done_by(by, &b, f);
             self.settle(&mut b, f);
@@ -685,6 +713,7 @@ impl Ui {
         self.draw.finish();
         self.finish_windows();
         self.end_editing();
+        self.letters_end();
         self.plat.next_pass(self.record);
         self.m.tree = Tree { nodes: std::mem::take(&mut self.m.nodes) };
         self.m.tree.name_lists();
@@ -1074,6 +1103,11 @@ impl Ui {
     /// The kind of the parameter that is the subject, when it is drawn somewhere.
     pub fn subject_kind(&self) -> Option<crate::widgets::ParamKind> {
         self.m.subject_kind.filter(|k| k.0 + 1 >= self.pass_no).map(|k| k.1)
+    }
+    /// Which number of the subject is meant, where it has several: the one that was pressed, else the one that `[` and `]` step (of a wheel its master). None: the
+    /// subject was not drawn since it was chosen.
+    pub fn subject_number(&self) -> Option<usize> {
+        self.m.subject_num.as_ref().filter(|n| n.0 == self.m.subject).map(|n| n.1)
     }
     /// The subject came along with the playhead: its verbs that take away or copy are not the subject's (G-28, G-32).
     pub fn follows(&self) -> bool {

@@ -30,6 +30,10 @@ pub const STRINGS: &[Entry] = &[
     ("part.found", "Found in the photo", "自动识别"),
     ("part.drawn", "Drawn", "手绘"),
     ("part.by_value", "By value", "按数值"),
+    ("part.again", "Find again", "重新识别"),
+    ("part.another", "Another result", "另一个结果"),
+    ("part.another_tip", "Two things can be meant where you pressed: this takes the other one, pressed once more the first", "点按的位置可能指两个物体：换成另一个，再点一次换回"),
+    ("part.two", "Something else meant? Press Another result, below the masks", "不是想要的物体？点蒙版下方的“另一个结果”"),
     ("part.sky", "Sky", "天空"),
     ("part.land", "Landscape", "风景"),
     ("part.water", "Water", "水面"),
@@ -329,11 +333,32 @@ fn chip_menu(ui: &mut Ui, s: &mut Session, o: &Response, x: &Chip, without: &[Nu
         let name = |id: Num| s.clip_ref(id).and_then(|c| s.f.p.media.get(&c.media)).map_or(String::new(), |m| m.name.clone());
         more = more.sub(format!("{}##not_in", tr("part.not_in").text), without.iter().fold(Menu::new(), |m, id| m.item(&format!("photo.{id}"), name(*id))))
     }
+    let found = n.windows.iter().any(|w| w.outline.is_some() || parts::kind(w) == "object");
+    if found {
+        more = more.item("part.again", tr("part.again").text)
+    }
+    if n.windows.iter().any(has_another) {
+        more = more.item("part.another", tr("part.another").text)
+    }
     let m = Menu::object(tr("part.new").text, &x.name, "", &has, more);
     let Some(c) = ui.context_menu_at(id, || m) else { return };
     let nodes: Vec<String> = changed(s, x.owner, x.node).iter().map(|o| s.addr(o)).collect();
     match c.as_str() {
         "part.invert" => invert(ui, s, x.owner, &n),
+        "part.another" => another(ui, s, x.owner, s.addr(&Obj::Node(x.owner, x.node))),
+        "part.again" => {
+            let ops: Vec<Value> = nodes.iter().map(|a| json!({"op": "make", "again": true, "target": a})).collect();
+            let (tool, mut a) = match &ops[..] {
+                [one] => ("mask", one.clone()),
+                all => ("batch", json!({"ops": all.iter().map(|a| json!({"tool": "mask", "args": a})).collect::<Vec<_>>()})),
+            };
+            let name = tr("part.again").text;
+            a["label"] = json!(format!("{name} · {}", x.name));
+            crate::verbs::grade::background(s, ui, name, "refresh", tool, a, move |o| match tool {
+                "mask" => crate::verbs::vision::made_again(o, true).map(String::from),
+                _ => Some(tr("vision.found_again").text.into()),
+            })
+        }
         "part.reset" => {
             let ops: Vec<Value> = nodes.iter().map(|a| json!({"tool": "grade", "args": {"op": "reset", "node": a}})).collect();
             s.run(ui, "batch", json!({"ops": ops, "label": format!("{} · {}", tr("part.reset").text, x.name)}));
@@ -346,6 +371,16 @@ fn chip_menu(ui: &mut Ui, s: &mut Session, o: &Response, x: &Chip, without: &[Nu
             None => ui.run(c),
         },
     }
+}
+/// Where somebody pressed on it, another thing can be meant too (or nobody looked yet whether one can).
+fn has_another(w: &pn_model::Window) -> bool {
+    parts::kind(w) == "object" && parts::meant(w).is_some_and(|m| m[1] != 1)
+}
+/// The other thing that a press on a photo can mean takes the place of the one that was found; once more the first comes back. `mask`: the mask, or the piece of it that was pressed on. (A second press on the same place
+/// is none of that: a press on the photo chooses the photo and changes nothing, G-17; so it is a button, as that of a repaired place.)
+fn another(ui: &mut Ui, s: &mut Session, owner: Num, mask: String) {
+    let Some(c) = s.target_clip() else { return };
+    start(ui, s, tr("part.another").text, json!({"op": "mask", "mask": mask, "again": true, "ids": [s.addr(&Obj::Clip(c.id))], "alone": owner == c.id}))
 }
 /// All of a mask is turned round.
 fn inverted(n: &Node) -> bool {
@@ -464,8 +499,19 @@ fn take_results(ui: &mut Ui, s: &mut Session) {
                     s.toast(ui, Toast::new(ToastKind::Info, tr("repair.no_dust").text))
                 }
                 crate::photo_repair::made(ui, s, &v);
+                // (who writes, pulls or has a menu open finishes that: then, if it is still this photo and nothing else of it was chosen)
                 if awaited {
-                    chosen(ui, s, &v)
+                    let at = |s: &Session| (s.target_clip().map(|c| c.id), s.sub.to_vec());
+                    let was = at(s);
+                    s.when_let_go(ui, move |s, ui| {
+                        if at(s) == was && here.is(&s.app.engine.doc) {
+                            chosen(ui, s, &v);
+                            // (whoever pressed is told that there are two, as an agent is; who asks for the other one knows it)
+                            if v["masks"][0]["results"].as_u64() > Some(1) && v["note"].is_string() {
+                                ui.say(tr("part.two").text)
+                            }
+                        }
+                    })
                 }
             }
             Ok(_) => {}
@@ -647,7 +693,7 @@ fn expected(ui: &mut Ui, s: &mut Session, r: &mut Rect) {
     ui.draw.text_in(b, &text, T11, ui.theme.info, Align::Left);
     let id = ui.make_id("part.expected");
     ui.node(id, "part.expected", b, Role::Text, &text, |_| {});
-    let esc = drawn.is_none() && !ui.any_popup() && !ui.editing_text() && ui.input.take(Mods::NONE, Key::Escape);
+    let esc = drawn.is_none() && !ui.any_popup() && !ui.editing_text() && ui.esc_of_tool();
     if o.clicked || esc {
         match looked.filter(|_| drawn.is_none()) {
             Some(x) => give_up(ui, x.0),
@@ -782,7 +828,8 @@ fn chips(ui: &mut Ui, s: &mut Session, c: &Clip, all_lines: &mut Rect) {
         }
         let key = format!("part.{}", x.node);
         let lit = !awaits && (owner, at) == (x.owner, x.node);
-        let o = Button::new(Caption::keyed(&key, &texts[i])).small().on(lit).at(b).show(ui);
+        // (the line through its name in words)
+        let o = Button::new(Caption::keyed(&key, &texts[i])).tip(if x.on { "" } else { tr("ui.off").text }).small().on(lit).at(b).show(ui);
         let without: Vec<Num> = found[i].iter().flatten().filter(|y| !y.1).map(|y| y.0).collect();
         // (a right press chooses it first, G-24)
         if o.right_clicked {
@@ -929,6 +976,22 @@ fn rows(ui: &mut Ui, s: &mut Session, c: &Clip, owner: Num, n: &Node, r: &mut Re
                 ui.relayout();
             }
             line.cut_l(2.0);
+        }
+    }
+    // ------------------------------------------------ of a press: another thing that can be meant there
+    if let Some(w) = piece.filter(|w| has_another(w)) {
+        let mut line = r.cut_t(22.0);
+        r.cut_t(2.0);
+        let text = tr("part.another").text;
+        let b = line.cut_l(ui.draw.text.width(text, T11.weight(500)).ceil() + 16.0);
+        // (one at a time)
+        let why = coming(ui, s).map(|x| trf("part.finding", &[("name", &x.1)]));
+        if Button::new(cap("part.another")).small().tip(tr("part.another_tip").text).unavailable(why.as_deref()).at(b).show(ui).clicked {
+            another(ui, s, owner, format!("window:{}", w.id))
+        }
+        if let Some([k, n]) = parts::meant(w).filter(|m| m[1] > 0) {
+            line.cut_l(6.0);
+            ui.draw.text_in(line, &format!("{k}/{n}"), T11, ui.theme.text_3, Align::Left);
         }
     }
     // ------------------------------------------------ how much of it, and its edge

@@ -132,11 +132,8 @@ impl Overview {
         let out = w.show(ui, "overview", r);
         drops(ui, s, &q, r, self.len);
         if let Some(k) = out.seek {
-            if k.phase.starts() {
-                s.push_back();
-            }
             let last = (q.frame_count() - 1).max(0);
-            s.place_playhead(q.rate.from_frame((k.frame.floor() as i64).clamp(0, last)), k.phase != EditPhase::Once);
+            s.scrub(q.rate.from_frame((k.frame.floor() as i64).clamp(0, last)), k.phase);
         }
         if let Some((x, ppf)) = out.view {
             s.tl.origin = Time::from_secs(x.max(0.0) / fps);

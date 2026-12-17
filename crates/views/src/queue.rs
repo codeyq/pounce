@@ -844,6 +844,14 @@ const LOG: &[crate::said::Line] = &[
 ];
 /// A warning of a render in the window's words: why pictures were not copied (`not_taken`), or what the refusals say of it; else as it is.
 pub fn warning_said(w: &str) -> String {
+    // (what the check said of covered clips before, as `pn_engine::uncovered` words it)
+    const SAID: [&str; 6] = ["frames of what is shown now", "covers hide nothing", "covered by a version", "rendered without grades", "nobody has looked at what lies", "its file has "];
+    if let Some((who, rest)) = SAID.iter().find_map(|k| w.split_once(k)).filter(|x| x.0.starts_with("clip:")) {
+        let (who, n) = who.rsplit_once(": ").unwrap_or((who, ""));
+        let names = who.split('\'').skip(1).step_by(2).take(3).collect::<Vec<_>>().join(pick(", ", "、"));
+        let n = Some(n.trim()).filter(|n| !n.is_empty()).or_else(|| rest.split(" frames").next().and_then(|x| x.rsplit(' ').next())).filter(|n| n.chars().all(|c| c.is_ascii_digit())).unwrap_or("");
+        return trf(of_covers(w), &[("n", n), ("names", &names)]);
+    }
     if w.starts_with("not taken over: ") {
         return crate::not_taken::said(w);
     }
@@ -1090,6 +1098,17 @@ fn anyway(s: &mut Session, ui: &mut Ui, id: Id) {
 fn size(n: u64) -> String {
     pn_ui::i18n::digits(jobs::bytes(n))
 }
+/// What is said of covered clips (`pn_engine::uncovered`).
+fn of_covers(m: &str) -> &'static str {
+    match m {
+        m if m.contains("without grades") => "check.covers_bare",
+        m if m.contains("handles are left out") => "check.covers_handles",
+        m if m.contains("between those that the timeline shows") => "check.covers_between",
+        m if m.contains("did not write down") => "check.covers_old",
+        m if m.contains("covers hide nothing") => "check.covers_off",
+        _ => "check.covers",
+    }
+}
 /// Findings in the language of the interface.
 pub fn finding_text(f: &Finding) -> String {
     let n = f.count.to_string();
@@ -1145,6 +1164,7 @@ pub fn finding_text(f: &Finding) -> String {
         "constant_rate" if !names.is_empty() => "check.constant_rate",
         "best_quality" => "check.best_quality",
         "behind" => "check.behind",
+        "covers" => of_covers(&f.message),
         "damaged" => if f.level == Grade::Error { "check.damaged" } else { "check.concealed" },
         "range" if names.contains(pick(", ", "、")) => {
             let n = |v: Option<f64>| format!("{:.0}", v.unwrap_or(0.0));
@@ -1249,6 +1269,12 @@ pub const CHECKS: &[Entry] = &[
     ("check.range_down", "Graded for {a} at {v} nits, written as {b} at {p} nits", "按 {a}（{v} 尼特）调色，输出为 {b}（{p} 尼特）"),
     ("check.cut", "Its timeline is shorter now: {n} frames of this job are not there", "时间线变短了：此任务有 {n} 帧已不存在"),
     ("check.longer", "Its timeline is longer now: {n} frames behind its end are not in this job", "时间线变长了：末尾多出的 {n} 帧不在此任务内"),
+    ("check.covers", "{n} frames were not looked at, and somebody may be seen there: choose Cover faces, plates and screens again ({names})", "有 {n} 帧没有查看过，可能有人露出：请重新执行“人脸、车牌、屏幕打码”（{names}）"),
+    ("check.covers_off", "{n} covers hide nothing: switch their nodes on, or delete them ({names})", "{n} 处打码没有遮住画面：请启用对应的节点，或将其删除（{names}）"),
+    ("check.covers_old", "Covered by an earlier version of Pounce: look at every picture, or cover again ({names})", "由较早版本的 Pounce 打码：请逐一查看画面，或重新打码（{names}）"),
+    ("check.covers_bare", "Rendered without grades, and so without covers: what they hide is seen ({names})", "不含调色渲染，打码也不会出现：被遮住的内容会露出（{names}）"),
+    ("check.covers_handles", "Covered clips get no handles where nobody looked: make them longer, cover them again and trim them back ({names})", "已打码的片段在没有查看过的部分不带余量：请加长片段、重新打码，再修剪回来（{names}）"),
+    ("check.covers_between", "Files at the rate of the recording have frames that nobody looked at: look at them, or render at the rate of the timeline ({names})", "按素材帧率渲染的文件含有没有查看过的帧：请查看文件，或按时间线帧率渲染（{names}）"),
     ("check.behind", "Its range lies behind the end of its timeline: choose another render range", "任务范围在时间线结尾之后：请重新选择渲染范围"),
     ("check.same", "{names} writes the same file: rename one of them", "“{names}”写入同一个文件：请改名"),
     ("check.damaged", "{n} sampled frames are damaged: the render would fail", "{n} 个抽查帧损坏：渲染会失败"),
@@ -1379,7 +1405,7 @@ impl Queue {
                 ItemEvent::Rename(Obj::Job(id)) if id != 0 => self.rename = Some((id, s.job(id).map(|j| j.name.clone()).unwrap_or_default())),
                 ItemEvent::Open(Obj::Job(id)) if id != 0 => {
                     if let Some(st) = s.job_status(id).filter(|st| st.state == JobState::Done) {
-                        ui.plat.open_url(&format!("file://{}", st.path));
+                        ui.plat.open_url(&crate::chat::file_address(std::path::Path::new(&st.path)));
                     }
                 }
                 ItemEvent::Menu(Some(Obj::Job(id)), _) => {
@@ -1705,7 +1731,7 @@ impl Queue {
             Some("anyway") => anyway(s, ui, id),
             Some("report") => {
                 if let Some(x) = &st {
-                    ui.plat.open_url(&format!("file://{}", x.damage_report));
+                    ui.plat.open_url(&crate::chat::file_address(std::path::Path::new(&x.damage_report)));
                 }
             }
             Some("media.show") => {
@@ -1982,6 +2008,40 @@ fn look(t: &Theme, j: &RenderJob, st: Option<&JobStatus>) -> (&'static str, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What a render says of covered clips (`pn_engine::uncovered`), before it begins and in its job, is said in the language of the window, with the names of the clips and how many frames it is.
+    #[test]
+    fn what_is_said_of_covered_clips_has_its_words() {
+        use pn_base::*;
+        use pn_model::*;
+        use std::sync::Arc;
+        pn_ui::i18n::set_thread_lang(Some(pn_ui::i18n::Lang::Zh));
+        let r = FrameRate::new(25, 1);
+        let mut p = Project { next_id: 100, ..Default::default() };
+        let info = MediaInfo { duration: Time::SECOND * 10, file_size: 9, fingerprint: 7, video: vec![VideoStream { rate: r, frames: 250, duration: Time::SECOND * 10, width: 320, height: 180, ..Default::default() }], ..Default::default() };
+        let m = p.add_media(MediaItem { name: "a.mov".into(), path: "/m/a.mov".into(), info, ..Default::default() });
+        let cover = Node { id: 90, kind: NodeType::Fx, fx: "mosaic".into(), label: format!("{}person:1", edit::COVER), hides: "person:1".into(), ..Default::default() };
+        let c = Clip { id: 10, media: m, name: "a.mov".into(), dur: Time::SECOND * 2, src_in: Time::SECOND * 2, grade: Some(Arc::new(Grade { nodes: vec![cover], output: 90, ..Default::default() })), ..Default::default() };
+        let id = p.add_sequence(Sequence { rate: r, width: 320, height: 180, video: vec![Arc::new(Track { id: 5, clips: vec![Arc::new(c)], ..Default::default() })], ..Default::default() });
+        let looked = pn_model::looked::Looked::now(&p, p.seq(id).unwrap(), 10).map(Arc::new);
+        let each = pn_engine::export::ExportSettings { mode: pn_engine::export::Mode::Individual, handles: 12, ..Default::default() };
+        let said = |p: &Project, set: &pn_engine::export::ExportSettings| pn_engine::uncovered::findings(p, p.seq(id).unwrap(), set, (0, 50)).into_iter().map(|f| (finding_text(&f), warning_said(&f.message))).collect::<Vec<_>>();
+        let mut all = said(&p, &Default::default());
+        p.clip_mut(id, 10).unwrap().looked = looked;
+        assert!(said(&p, &Default::default()).is_empty());
+        all.extend(said(&p, &each));
+        all.extend(said(&p, &pn_engine::export::ExportSettings { bypass_grades: true, ..Default::default() }));
+        p.clip_mut(id, 10).unwrap().src_in = r.from_frame(60);
+        all.extend(said(&p, &Default::default()));
+        p.clip_mut(id, 10).unwrap().src_in = r.from_frame(50);
+        Arc::make_mut(p.clip_mut(id, 10).unwrap().grade.as_mut().unwrap()).nodes[0].enabled = false;
+        all.extend(said(&p, &Default::default()));
+        assert_eq!(all.len(), 5, "{all:?}");
+        for (a, b) in &all {
+            assert!(a == b && a.contains("a.mov") && !a.contains("cover") && !a.contains('{'), "{a} / {b}");
+        }
+        assert!(all[3].0.contains(" 10 ") && all[4].0.starts_with("1 "), "{all:?}");
+        pn_ui::i18n::set_thread_lang(None);
+    }
     #[test]
     fn words() {
         crate::strings::register();

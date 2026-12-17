@@ -54,7 +54,7 @@ impl Core {
         }
         let open = self.ui.windows();
         self.others.retain(|o| open.contains(&o.0));
-        for id in open {
+        for id in g(|s| s.turns.borrow_mut().built(window::live_resize)).into_iter().filter(|id| open.contains(id)) {
             self.present_other(id);
         }
         self.app.after_frame(&mut self.ui, &mut self.renderer);
@@ -62,21 +62,10 @@ impl Core {
         self.ui.stats.frames += 1;
         self.ui.stats.hz = v.hz;
     }
-    /// Show a further window when its own display is ready for it, else as soon as it is.
+    /// Show what was built last in a further window.
     fn present_other(&mut self, id: WindowId) {
-        if !window::visible(id) {
-            return;
-        }
-        let live = window::live_resize(id);
-        let due = window::with(id, |w| {
-            let due = w.due.replace(false) || live;
-            w.pending.set(!due);
-            due
-        });
-        if due == Some(true) {
-            if let Some(v) = window::viewport(id) {
-                self.present(id, &v, Instant::now(), std::time::Duration::ZERO);
-            }
+        if let Some(v) = window::viewport(id) {
+            self.present(id, &v, Instant::now(), std::time::Duration::ZERO);
         }
     }
     fn present(&mut self, id: WindowId, v: &window::Viewport, t0: Instant, built: std::time::Duration) {
@@ -87,7 +76,7 @@ impl Core {
             if id.is_main() {
                 self.ui.out.repaint = true;
             } else {
-                window::with(id, |w| w.pending.set(true));
+                g(|s| s.turns.borrow_mut().again(id));
             }
             return;
         };
@@ -118,13 +107,14 @@ impl Core {
         };
         let Some(p) = self.ui.window_draw(id) else { return };
         let mut cmd = gpu().main.cmd(if id.is_main() { "ui.frame" } else { "ui.window" });
-        if let Err(e) = renderer.encode(&mut cmd, d.tex(), p, &o) {
+        // (a film in a further window is chosen while that is encoded, for the refresh of its own display)
+        let (r, goes) = crate::presented::showing(id, window::next_refresh(id).filter(|_| !id.is_main()), || renderer.encode(&mut cmd, d.tex(), p, &o));
+        g(|s| s.turns.borrow_mut().shown(id, goes.is_some()));
+        if let Err(e) = r {
             loge!("ui", "frame failed: {e:#}");
             return;
         }
-        if id.is_main()
-            && let Some(n) = crate::presented::goes()
-        {
+        if let Some(n) = goes {
             d.on_presented(move |at| crate::presented::came(n, at))
         }
         if sync {
@@ -190,20 +180,27 @@ pub(super) fn request() {
 }
 /// Refresh of the display a window is on.
 pub(super) fn tick(id: WindowId) {
-    if !id.is_main() {
-        let late = window::with(id, |w| {
-            w.due.set(true);
-            w.pending.replace(false)
-        });
-        // A frame was built before this display was ready for it.
-        if late == Some(true) && !g(|s| s.want.get() || s.in_frame.get()) {
-            pn_gpu::autorelease(|| with_core(|c| c.present_other(id)));
-        }
-        // The main window sets the pace while it can be seen.
-        if g(|s| s.visible.get()) {
-            return;
-        }
+    let refresh = window::refresh_of(id);
+    let turn = g(|s| s.turns.borrow_mut().tick(id, refresh.map_or(0.0, |r| r.1), s.want.get() || s.in_frame.get()));
+    if !g(|s| s.in_frame.get()) && (turn.show || turn.news && crate::presented::news(id, refresh)) {
+        // A frame was built before this display was ready for it, or a film goes on in it.
+        pn_gpu::autorelease(|| with_core(|c| c.present_other(id)));
     }
+    if !turn.paces {
+        return;
+    }
+    // What is built now is for this refresh of this window.
+    crate::presented::paces(id);
+    crate::presented::of(id);
+    if let Some((at, lasts)) = refresh {
+        crate::presented::begins(at, lasts)
+    }
+    pace();
+    crate::presented::of(id);
+    crate::presented::ends()
+}
+/// The window that sets the pace is ready for a frame.
+fn pace() {
     if g(|s| s.want.get()) {
         g(|s| s.idle.set(0));
         run();

@@ -4,6 +4,7 @@ use super::*;
 use crate::core::grammar;
 use crate::core::value::{DragSpec, quantize};
 use crate::core::{EditPhase, Key, Mods, RectExt, Scale, Sense};
+use crate::i18n::tr;
 use crate::render::{Align, BoxStyle, Shader};
 use pn_gpu::Fmt;
 use crate::theme::*;
@@ -406,7 +407,8 @@ impl<'a> ColorWheel<'a> {
             ui.drag_plate(&s, limit);
         }
         let val = NumFmt4.number(out.v);
-        ui.node(id, key, r, Role::Slider, d.name, |n| {
+        // (the ring is the colour, this the brightness of the same)
+        ui.node(id, key, r, Role::Slider, &format!("{} · {}", d.name, tr("ui.brightness").text), |n| {
             n.value(val).hit(r.inset2(0.0, -3.0));
             n.min_hit = 18.0;
             n.reset = true;

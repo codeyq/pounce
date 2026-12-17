@@ -524,6 +524,8 @@ fn everything() -> (Project, Id) {
         lut: "builtin:teal_orange".into(),
         lut_mix: 0.6,
         fx: String::new(),
+        // (what it covers is never seen: what it does is)
+        hides: String::new(),
         strokes: vec![],
         shapes: vec![Curves { y: vec![[0.0, 0.1], [1.0, 0.9]], ..Default::default() }, Curves { y: vec![[0.0, 0.0], [1.0, 1.0]], ..Default::default() }],
         warp: vec![WarpPoint { from: [0.1, 0.5], to: [0.15, 0.4], ..Default::default() }],
@@ -618,6 +620,7 @@ fn everything() -> (Project, Id) {
         shared: "Day".into(),
         group: p.groups[0].id,
         by_frame: false,
+        way: 0,
         gen_params: ParamSet::default(),
         generator: String::new(),
         stabilization: None,
@@ -637,6 +640,8 @@ fn everything() -> (Project, Id) {
         words: vec![],
         others: None,
         hdrs_beside: None,
+        looked: None,
+        shares_beside: None,
         by_ai: Default::default(),
         angle_grade: AngleGrade::Over,
         grade_off: false,
@@ -1303,12 +1308,14 @@ fn nothing_else_is_read() {
             }
         }
         for x in of(text, "clip.") {
-            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "flow", "map", "local_time", "by_frame"];
+            let ok = ["video", "fx", "stream", "kind", "generator", "gen_params", "stabilization", "retime", "flow", "map", "local_time", "by_frame", "way"];
             // titles and generators: the span is part of the key; transitions begin their flicker with the id of a clip; who asks for an automatic
             // value looks for the clip in a plan of its own, drawing does not
             let place = matches!(
                 (name.as_str(), x.as_str()),
                 ("titles.rs", "life_run" | "words") | ("generators.rs", "life_run") | ("compose.rs" | "layer.rs" | "automatic.rs", "id")
+                    // where a picture of a clip lies is asked of a plan of its own, in which that clip is looked for: nothing is drawn
+                    | ("lies.rs", "id")
                     // whose pictures of nodes are kept: a place to find them, not what is drawn
                     | ("node_cache.rs" | "nr.rs", "id")
                     // which helper draws it: a place to find that, not what is drawn

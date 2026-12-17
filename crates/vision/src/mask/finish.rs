@@ -102,13 +102,17 @@ impl Plate {
     }
     /// Motion from this picture to another one (RGBA16F: x, y in pixels of the half-size picture, residual).
     fn flow(&self, cmd: &mut pn_gpu::Cmd, to: &Plate, sh: &Shaders) -> Tex {
+        self.flow_read(cmd, to, sh, false)
+    }
+    /// `read`: the processor reads it when the command has ended.
+    fn flow_read(&self, cmd: &mut pn_gpu::Cmd, to: &Plate, sh: &Shaders, read: bool) -> Tex {
         let q = &gpu().background;
         cmd.after(&self.made);
         cmd.after(&to.made);
         let mut parent: Option<Tex> = None;
         for l in (0..self.luma.len()).rev() {
             let (w, h) = (self.luma[l].width(), self.luma[l].height());
-            let (raw, out) = (q.texture(w, h, fmt::RGBA16F), q.texture(w, h, fmt::RGBA16F));
+            let (raw, out) = (q.texture(w, h, fmt::RGBA16F), if read && l == 0 { shared(w, h, fmt::RGBA16F) } else { q.texture(w, h, fmt::RGBA16F) });
             let u = FlowU { coarsest: parent.is_none() as u32, reach: 5, smooth: 0.004, pad: 0 };
             cmd.compute("flow", |e| {
                 e.pipeline(&sh.flow);
@@ -131,6 +135,17 @@ impl Plate {
 }
 fn shared(w: u32, h: u32, f: Fmt) -> Tex {
     gpu().background.texture_desc(&TexDesc { w, h, fmt: f, shared: true, ..Default::default() })
+}
+/// The motion from one picture to another at each pixel of its half: width, height, and how far (in those pixels) it went.
+pub(super) fn motion(from: &Plate, to: &Plate) -> Result<(usize, usize, Vec<[f32; 2]>)> {
+    autorelease(|| {
+        let mut cmd = gpu().background.cmd("mask.motion");
+        let t = from.flow_read(&mut cmd, to, shaders()?, true);
+        cmd.keep((from.clone(), to.clone()));
+        cmd.commit().wait()?;
+        let v = t.read().as_chunks::<8>().0.iter().map(|c| [0, 2].map(|k| half::f16::from_le_bytes([c[k], c[k + 1]]).to_f32())).collect();
+        Ok((size(&t).0, size(&t).1, v))
+    })
 }
 /// Edges of `mask` moved onto the edges of `plate` (color guided filter). `radius` in pixels of the result, which has the size of the mask.
 fn guided(cmd: &mut pn_gpu::Cmd, plate: &Plate, mask: &Tex, radius: i32, gently: bool, sh: &Shaders) -> Tex {

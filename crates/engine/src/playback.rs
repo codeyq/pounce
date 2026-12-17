@@ -21,8 +21,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, O
 use std::time::{Duration, Instant};
 
 mod check;
+mod refresh;
 mod seen;
 pub use check::{Came, Checked};
+pub use refresh::{Pace, Refresh};
 pub use seen::Detail;
 
 pub struct ViewerFrame {
@@ -230,6 +232,11 @@ pub trait MasterClock: Send + Sync {
     fn seek(&self, t: Time);
     fn scrub(&self, p: &ProjectRef, seq: &SequenceRef, t: Time);
     fn position(&self) -> Option<Time>;
+    /// The position at a moment that is to come (host time, ns), as it is known already: it stands until what was begun is heard, and what is queued may take another speed or begin a loop
+    /// again. None: it goes on from `position` by the speed.
+    fn position_at(&self, _host: u64) -> Option<Time> {
+        None
+    }
     fn project_changed(&self, p: &ProjectRef);
     /// What is heard at this moment of the host clock (ns). None: nothing goes out that could be heard.
     fn heard_at(&self, _host: u64) -> Option<Time> {
@@ -408,6 +415,11 @@ pub struct Playback {
     /// Frames to show next with their running numbers.
     queue: Ranked<{ rank::QUEUE }, VecDeque<(i64, Arc<ViewerFrame>)>>,
     cur: ArcSwapOption<ViewerFrame>,
+    /// The film beside the refreshes of the display that asks (`current_for`).
+    pace: Mutex<Pace>,
+    /// What was shown last, with the jump and the running numbers, for displays that are not as far (`also_for`), and when one of those asked last (host time, ns).
+    past: Mutex<(u64, VecDeque<(i64, Arc<ViewerFrame>)>)>,
+    also: AtomicU64,
     serial: AtomicU64,
     /// Still pictures that were shown.
     stills: AtomicU64,
@@ -547,6 +559,8 @@ const RETRY: u64 = 200;
 const AHEAD: usize = 6;
 /// A display that shows what is drawn later than this (ns) does not say so truly.
 const FAR: u64 = 100_000_000;
+/// So many of those that were shown are there still for a display that is not as far as the one that asks for them.
+const PAST: usize = 3;
 /// A playhead that has not been moved for this long (ms) has been put down.
 const REST: u64 = 150;
 /// Frames that are made ahead of it, so that playing begins with them.
@@ -584,6 +598,9 @@ impl Playback {
             cv: Condvar::new(),
             queue: Ranked::default(),
             cur: ArcSwapOption::empty(),
+            pace: Mutex::default(),
+            past: Mutex::default(),
+            also: 0.into(),
             serial: AtomicU64::new(1),
             stills: 0.into(),
             checks: false.into(),
@@ -1368,26 +1385,68 @@ impl Playback {
     }
     /// The same for a display that shows it at this moment of the host clock (ns): what is drawn now is seen one or two refreshes later, and is what is heard then.
     pub fn current_at(&self, host: Option<u64>) -> Option<Arc<ViewerFrame>> {
-        let now = pn_audio::device::host_time_ns();
-        self.asked.store(now, Relaxed);
-        self.due_in(host.map_or(0, |h| h.saturating_sub(now)).min(FAR))
+        self.current_for(host.map(|at| Refresh { at, lasts: 0 }))
+    }
+    /// The same for a display that says how long it stands there too: the picture whose sound is heard in the middle of that time (`refresh`). None: what is due now.
+    pub fn current_for(&self, r: Option<Refresh>) -> Option<Arc<ViewerFrame>> {
+        self.asked.store(pn_audio::device::host_time_ns(), Relaxed);
+        self.due_for(r)
+    }
+    /// What a further display shows at that refresh while this film plays: no picture is used up by it, and none counted. `pace`: its own.
+    pub fn also_for(&self, r: Option<Refresh>, pace: &Mutex<Pace>) -> Option<Arc<ViewerFrame>> {
+        let jump = self.jump.load(Acquire);
+        let live = **self.live.load();
+        if !live.playing {
+            return self.cur.load_full();
+        }
+        self.also.store(pn_audio::device::host_time_ns(), Relaxed);
+        let u = self.due_at(&live, jump, r, pace);
+        let dir = if live.speed >= 0.0 { 1 } else { -1 };
+        let is = |f: &&(i64, Arc<ViewerFrame>)| dir * f.0 <= dir * u && f.1.is(GOOD);
+        {
+            let q = self.queue.lock();
+            if self.jump.load(Acquire) != jump {
+                return self.cur.load_full();
+            }
+            if let Some(f) = q.iter().rev().find(is) {
+                return Some(f.1.clone());
+            }
+        }
+        let p = self.past.lock();
+        let of = p.1.iter().rev().find(is).or(p.1.front()).filter(|_| p.0 == jump).map(|f| f.1.clone());
+        drop(p);
+        of.or_else(|| self.cur.load_full())
     }
     /// The frame that is due, for a display or for who takes the place of one.
     pub(crate) fn due(&self) -> Option<Arc<ViewerFrame>> {
-        self.due_in(0)
+        self.due_for(None)
     }
-    /// The same of the moment in so many ns.
-    fn due_in(&self, ahead: u64) -> Option<Arc<ViewerFrame>> {
+    /// The running number of the frame that belongs to a refresh; None: to this moment.
+    fn due_at(&self, live: &Live, jump: u64, r: Option<Refresh>, pace: &Mutex<Pace>) -> i64 {
+        let read = self.read();
+        let now = live.clock(read.0);
+        let dir = if live.speed >= 0.0 { 1 } else { -1 };
+        // only a loop counts its passes with the transport held
+        let here = live.lap.map(|l| (l, Self::here(&mut self.m.lock(), read)));
+        let Some(r) = r else { return here.map_or_else(|| live.rate.to_frame(now), |h| h.1.u) };
+        let at = pn_audio::device::host_time_ns();
+        let mut p = pace.lock();
+        let ahead = r.at.saturating_sub(at).min(FAR) + p.middle(r, live.rate, live.speed);
+        let on = now + Time::from_secs(ahead as f64 * 1e-9 * live.speed);
+        let known = self.master_clock().and_then(|c| c.position_at(at + ahead));
+        let then = p.steady(jump, live.speed, known.unwrap_or(on), at + ahead);
+        drop(p);
+        let Some((l, here)) = here else { return live.rate.to_frame(then) };
+        // the end of the loop may lie between now and then
+        let n = l.len();
+        let far = dir * (live.rate.to_frame(l.wrap(then, live.rate, live.speed)) - here.f);
+        here.u + dir * if 2 * far < -n { far + n } else { far }
+    }
+    fn due_for(&self, r: Option<Refresh>) -> Option<Arc<ViewerFrame>> {
         // first the count, then the clock
         let jump = self.jump.load(Acquire);
         let live = **self.live.load();
-        let due = live.playing.then(|| {
-            let read = self.read();
-            // only a loop counts its passes with the transport held
-            // (and near its seam the clock does not say what comes behind it)
-            let u = if live.lap.is_some() { Self::here(&mut self.m.lock(), read).u } else { live.rate.to_frame(live.clock(read.0) + Time::from_secs(ahead as f64 * 1e-9 * live.speed)) };
-            (if live.speed >= 0.0 { 1 } else { -1 }, u)
-        });
+        let due = live.playing.then(|| (if live.speed >= 0.0 { 1 } else { -1 }, self.due_at(&live, jump, r, &self.pace)));
         if let Some((dir, u)) = due {
             let mut q = self.queue.lock();
             if self.jump.load(Acquire) != jump {
@@ -1427,6 +1486,16 @@ impl Playback {
                 }
             }
             drop(q);
+            if let Some(p) = pick.as_ref().filter(|_| self.also_seen()) {
+                let mut g = self.past.lock();
+                if g.0 != jump {
+                    *g = (jump, VecDeque::new())
+                }
+                g.1.push_back(p.clone());
+                if g.1.len() > PAST {
+                    g.1.pop_front();
+                }
+            }
             self.late(dir, u, pick.as_ref());
             if let Some((_, f)) = pick {
                 if new {
@@ -1440,7 +1509,16 @@ impl Playback {
                 self.cv.notify_all();
             }
         }
+        if due.is_none() {
+            // (nobody is further than what stands)
+            self.past.lock().1.clear()
+        }
         self.cur.load_full()
+    }
+    /// A further display has asked of late what it shows.
+    fn also_seen(&self) -> bool {
+        let t = self.also.load(Relaxed);
+        t > 0 && pn_audio::device::host_time_ns().saturating_sub(t) < 1_000_000_000
     }
     /// Frames between the last one that was shown and this one were not ready in time.
     fn late(&self, dir: i64, u: i64, pick: Option<&(i64, Arc<ViewerFrame>)>) {

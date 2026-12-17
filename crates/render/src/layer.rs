@@ -173,7 +173,7 @@ pub(crate) struct Setup {
     pub warnings: Vec<String>,
 }
 impl Setup {
-    fn new(ow: u32, oh: u32) -> Setup {
+    pub fn new(ow: u32, oh: u32) -> Setup {
         let mut u: LayerU = bytemuck::Zeroable::zeroed();
         u.out_size = [ow as f32, oh as f32, 1.0 / ow as f32, 1.0 / oh as f32];
         u.crop = [0.0, 0.0, 1.0, 1.0];
@@ -221,7 +221,7 @@ impl Setup {
         (self.cam, self.look, self.aces, self.ocio) = (None, None, None, None)
     }
     /// Transform, crop, distortion, motion blur, sampling. False: nothing visible.
-    fn place(&mut self, plan: &Plan, l: &Layer, p: &Prepared) -> bool {
+    pub fn place(&mut self, plan: &Plan, l: &Layer, p: &Prepared) -> bool {
         let (s, lt, u) = (schemas::clip_video(), l.local_t, &mut self.u);
         let (ow, oh) = (self.scissor[2], self.scissor[3]);
         let geo = geometry(&l.clip, lt, p.sw, p.sh, &plan.seq, ow, oh);

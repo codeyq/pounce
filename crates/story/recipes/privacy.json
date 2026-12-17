@@ -1,19 +1,23 @@
 {
-  "recipe": 2, "id": "privacy", "version": "1.0", "author": "Pounce",
+  "recipe": 2, "id": "privacy", "version": "1.2", "author": "Pounce",
   "name": {"en": "Cover for privacy", "zh": "隐私打码"},
-  "about": {"en": "Finds faces, number plates and screens, follows them, covers all but the entries that stay visible, and checks every finished picture.", "zh": "查找并跟踪人脸、车牌与屏幕，除指定保留的以外全部打码，再逐帧检查成片。"},
+  "about": {"en": "Finds faces, number plates and screens, follows them, covers all but the entries that stay visible, and checks every finished picture. The step find names the clips that were not looked at (not_looked_at) and people of whom no face was found (no_face_found): look there.", "zh": "查找并跟踪人脸、车牌与屏幕，除指定保留的以外全部打码，再逐帧检查成片。查找步骤会列出未查看的片段（not_looked_at）和未找到面部的人（no_face_found）：请自行查看。"},
   "params": [
     {"id": "clips", "kind": "clips", "about": "Clips to cover.", "required": true},
     {"id": "kinds", "kind": "data", "about": "What is covered: faces, plates, screens.", "default": ["faces", "plates", "screens"]},
-    {"id": "exclude", "kind": "data", "about": "Entries that stay visible, as the review names them: person:1.", "default": []},
+    {"id": "review", "kind": "text", "about": "The review whose pictures were looked at (privacy op=find): exclude names its entries. Without one everything is found anew and covered.", "default": ""},
+    {"id": "exclude", "kind": "data", "about": "Entries of that review that stay visible: person:1, or person:1.2 for one of its pictures.", "default": []},
     {"id": "style", "kind": "choice", "about": "How it is covered.", "choices": ["mosaic", "blur"], "default": "mosaic"}
   ],
   "steps": [
-    {"id": "find", "about": "Look for them and follow them", "tool": "privacy", "args": {"op": "find", "clips": "${clips}", "kinds": "${kinds}"}, "look": true},
-    {"id": "cover", "about": "Cover them", "tool": "privacy", "args": {"op": "apply", "review": "${find.review}", "exclude": "${exclude}", "style": "${style}"}, "when": "${find.covers}", "look": true},
-    {"id": "check", "about": "Check every finished picture", "tool": "privacy", "args": {"op": "check", "clips": "${clips}", "kinds": "${kinds}"}, "when": "!${exclude}"}
+    {"id": "find", "about": "Look for them and follow them", "tool": "privacy", "args": {"op": "find", "clips": "${clips}", "kinds": "${kinds}"}, "when": "!${exclude}", "look": true},
+    {"id": "cover", "about": "Cover them", "tool": "privacy", "args": {"op": "apply", "review": "${find.review}", "style": "${style}"}, "when": "${find.covers}", "look": true},
+    {"id": "cover_others", "about": "Cover all but who stays visible", "tool": "privacy", "args": {"op": "apply", "review": "${review}", "exclude": "${exclude}", "style": "${style}"}, "when": "${exclude}", "look": true},
+    {"id": "check", "about": "Check every finished picture", "tool": "privacy", "args": {"op": "check", "clips": "${clips}", "kinds": "${kinds}"}, "when": "!${exclude}"},
+    {"id": "check_others", "about": "Check every finished picture: who is still seen and was not left visible", "tool": "privacy", "args": {"op": "check", "clips": "${clips}", "kinds": "${kinds}", "review": "${review}", "exclude": "${exclude}"}, "when": "${exclude}"}
   ],
   "checks": [
-    {"about": "nothing of it is seen", "of": "check", "path": "pass", "is": "==", "to": true, "soft": true}
+    {"about": "nothing of it is seen", "of": "check", "path": "pass", "is": "==", "to": true, "soft": true},
+    {"about": "nobody is seen but who stays visible", "of": "check_others", "path": "pass", "is": "==", "to": true, "soft": true}
   ]
 }

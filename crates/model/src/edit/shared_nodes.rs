@@ -16,6 +16,8 @@ fn content(n: &Node) -> Node {
     let mut x = node_later(n, Time::ZERO - n.shared_at);
     (x.id, x.pos, x.inputs, x.key_in, x.enabled, x.held) = (0, [0.0; 2], vec![], 0, true, false);
     x.windows.iter_mut().zip(1..).for_each(|(w, i)| w.id = i);
+    // (whom it covers in a clip it covers in no other one)
+    x.hides.clear();
     x
 }
 /// A node becomes what another one is, in its own place.
@@ -23,6 +25,7 @@ fn become_one(n: &mut Node, c: &Node, mut id: impl FnMut() -> Id) {
     let mut x = node_later(c, n.shared_at);
     x.windows.iter_mut().enumerate().for_each(|(i, w)| w.id = n.windows.get(i).map_or_else(&mut id, |o| o.id));
     (x.id, x.pos, x.key_in, x.enabled, x.held) = (n.id, n.pos, n.key_in, n.enabled, n.held);
+    x.hides = std::mem::take(&mut n.hides);
     x.inputs = std::mem::take(&mut n.inputs);
     *n = x
 }
@@ -62,8 +65,9 @@ fn refused(n: &Node) -> Result<()> {
     ensure!(n.windows.iter().all(|w| w.outline.is_none()), "{} has a window that is the outline of a subject in its clip: a shared node has none, put the window on a node of the clip", what());
     Ok(())
 }
-/// After an edit: what was changed of a shared node in one clip is changed in all. Refused with `locks`: a change of one that is locked.
-pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()> {
+/// After an edit: what was changed of a shared node in one clip is changed in all. Where the edit changed it in several clips, and not all in the same way, it is a node
+/// of each of those alone, as it was made there, and stays what it was in the others: they are returned. Refused with `locks`: a change of one that is locked.
+pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<Vec<super::Parted>> {
     // where the link has no meaning
     outside(before, p);
     let same = |a: &SequenceRef| before.sequences.get(&a.id).is_some_and(|b| Arc::ptr_eq(a, b));
@@ -75,7 +79,7 @@ pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()
     };
     let touched = |s: &SequenceRef| !same(s) && s.video.iter().any(|t| changed(s, t));
     if !p.sequences.changed(&before.sequences).any(touched) {
-        return Ok(());
+        return Ok(vec![]);
     }
     // as they were: every place, and the first one of each in a timeline of a size
     let mut was: HashMap<(Id, &str), (&Node, &Clip, Frame)> = HashMap::new();
@@ -94,6 +98,7 @@ pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()
     }
     let mut now: BTreeMap<String, (Node, Frame)> = BTreeMap::new();
     let mut come: HashSet<(Id, String)> = HashSet::new();
+    let mut became: BTreeMap<String, Vec<(Id, Id, Id, Node, Frame)>> = BTreeMap::new();
     for s in p.sequences.values().filter(|s| !same(s)) {
         let frame = (s.width, s.height);
         for c in s.video.iter().flat_map(|t| &t.clips) {
@@ -119,12 +124,30 @@ pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()
                 let only_lock = Node { locked: a.locked, ..b.clone() } == a;
                 ensure!(!(locks && o.locked && n.locked) || only_lock, "the shared node '{}' cannot be changed while its lock is on: grade_node op=lock with on: false unlocks it, op=unlink makes it a node of its clip alone", o.label);
                 refused(n)?;
-                now.insert(n.shared.clone(), (b, frame));
+                became.entry(n.shared.clone()).or_default().push((s.id, c.id, n.id, b, frame));
+            }
+        }
+    }
+    let mut parted: Vec<super::Parted> = vec![];
+    for (u, l) in became {
+        let Some((_, _, _, n, f)) = l.last().cloned() else { continue };
+        if l.iter().all(|x| x.3 == n || fitted(&x.3, x.4, f) == n) {
+            now.insert(u, (n, f));
+            continue;
+        }
+        for (sid, cid, nid, n, _) in l {
+            let c = p.clip_mut(sid, cid)?;
+            for g in c.grade.iter_mut().chain(&mut c.versions).filter(|g| g.nodes.iter().any(|n| n.id == nid && n.shared == u)) {
+                Arc::make_mut(g).nodes.iter_mut().filter(|n| n.id == nid && n.shared == u).for_each(own)
+            }
+            let one = super::Parted { timeline: sid, clip: cid, name: n.label, node: true };
+            if !parted.contains(&one) {
+                parted.push(one)
             }
         }
     }
     if now.is_empty() && come.is_empty() {
-        return Ok(());
+        return Ok(parted);
     }
     // what each is in a timeline of a size
     let of = |u: &str, frame: Frame| -> Option<Node> {
@@ -161,7 +184,7 @@ pub fn spread_nodes(before: &Project, p: &mut Project, locks: bool) -> Result<()
         }
     }
     p.next_id = p.next_id.max(next);
-    Ok(())
+    Ok(parted)
 }
 /// Nodes of groups, timelines, sources and stills are their own.
 fn outside(before: &Project, p: &mut Project) {

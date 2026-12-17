@@ -126,12 +126,14 @@ pub fn state_of(p: &Project, m: &MediaItem) -> Option<State> {
         _ if !pl.look.is_empty() => "gallery",
         _ => "",
     };
-    Some(State { text: space, icon, unsure: unsure(m) })
+    Some(State { text: space, icon, unsure: unsure(m), of: m.name.to_string() })
 }
 pub struct State {
     pub text: String,
     pub icon: &'static str,
     pub unsure: bool,
+    /// The medium that it is of.
+    pub of: String,
 }
 /// 16 pt plate with an icon or a few letters; returns its right edge.
 pub fn mark(ui: &mut Ui, x: f32, y: f32, icon: &str, text: &str, ink: Color) -> f32 {
@@ -413,8 +415,9 @@ pub fn state_mark(ui: &mut Ui, l: &mut Rect, st: &State, it: &ItemOut, ink: Colo
     ui.draw.text_elided(c, &st.text, font, ink, if left { Align::Left } else { Align::Right }, Elide::End);
     let text = st.text.clone();
     ui.tooltip(&o, tr(if st.unsure { "browser.unsure" } else { "browser.colour_of" }).text, None, None);
+    let of = st.of.clone();
     ui.node(o.id, "colour", r, Role::Button, &text, |n| {
-        n.hit(r.inset2(-2.0, -3.0));
+        n.hit(r.inset2(-2.0, -3.0)).desc(of);
     });
     o
 }

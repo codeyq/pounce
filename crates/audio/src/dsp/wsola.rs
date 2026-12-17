@@ -1,9 +1,23 @@
 //! WSOLA time stretch on a running stereo stream: cheap, low latency, pitch exact. Used for pitch-corrected shuttle playback.
+//! What is heard goes with pictures: a grain plays 20 ms of the input at its own speed, so that a moment of it comes up to 10 ms before or after its time (more when it is played slowly), and
+//! the search for what continues the sound moves it as far again. Where something begins (a beep, a beat, a word after a pause) that would be heard: there a grain is laid so that it is heard at
+//! its time, what was before ends there, and what comes after does not begin it again.
 use super::block::dot;
 use super::math::hann;
+use std::collections::VecDeque;
 
 /// Samples skipped between coarse search lags.
 const DEC: usize = 4;
+/// Groups of them in a cell (1 ms at 48 kHz), in which something begins where it is ten times as strong as those before it (so many that the pulses of a low voice, 60 in a second, are none).
+const CELL: usize = 12;
+const BEFORE: usize = 17;
+const STRONGER: f32 = 10.0;
+/// What is weaker than this (a sine at -55 dB) begins nothing.
+const FLOOR: f32 = 2e-5;
+/// Cells from one beginning to the next.
+const APART: i64 = 40;
+/// Samples in which what was before ends where something begins, and of a beginning that are not heard again.
+const ENDS: usize = 96;
 pub struct Wsola {
     /// Output hop = overlap length.
     h: usize,
@@ -26,6 +40,13 @@ pub struct Wsola {
     have: usize,
     at: usize,
     cold: bool,
+    /// Input frames at which something begins that has not been heard yet, and the last one that was.
+    starts: VecDeque<i64>,
+    heard: i64,
+    /// Cells that were looked at, the strength of the last ones, and the one of the last beginning.
+    cells: i64,
+    strong: VecDeque<f32>,
+    began: i64,
 }
 impl Wsola {
     pub fn new(rate: f64) -> Wsola {
@@ -48,6 +69,11 @@ impl Wsola {
             have: 0,
             at: 0,
             cold: true,
+            starts: VecDeque::with_capacity(64),
+            heard: i64::MIN / 2,
+            cells: 0,
+            strong: VecDeque::with_capacity(BEFORE + 1),
+            began: i64::MIN / 2,
         }
     }
     pub fn reset(&mut self) {
@@ -58,6 +84,9 @@ impl Wsola {
         self.have = 0;
         self.at = 0;
         self.cold = true;
+        self.starts.clear();
+        self.strong.clear();
+        (self.heard, self.cells, self.began) = (i64::MIN / 2, 0, i64::MIN / 2);
     }
     /// Largest speed supported without skipping input.
     pub fn max_speed() -> f64 {
@@ -110,6 +139,32 @@ impl Wsola {
                 self.m[g] = s;
             }
             self.len = b;
+            self.listen()
+        }
+    }
+    /// Where something begins in what came in.
+    fn listen(&mut self) {
+        let first = self.base / DEC as i64;
+        // (of what a high speed passes over nothing is kept)
+        self.cells = self.cells.max((first + CELL as i64 - 1) / CELL as i64);
+        while ((self.cells + 1) * CELL as i64 - first) as usize <= self.len / DEC {
+            let a = (self.cells * CELL as i64 - first) as usize;
+            let c = &self.m[a..a + CELL];
+            let e = dot(c, c) / CELL as f32;
+            let before = self.strong.iter().sum::<f32>() / BEFORE as f32;
+            if self.strong.len() == BEFORE && e > FLOOR && e > STRONGER * before && self.cells - self.began >= APART {
+                // (it may have begun in the cell before)
+                let peak = c.iter().fold(0f32, |p, x| p.max(x.abs()));
+                let from = a.saturating_sub(CELL);
+                let at = from + self.m[from..a + CELL].iter().position(|x| x.abs() > 0.2 * peak).unwrap_or(CELL);
+                self.began = self.cells;
+                self.starts.push_back((first + at as i64) * DEC as i64)
+            }
+            self.strong.push_back(e);
+            if self.strong.len() > BEFORE {
+                self.strong.pop_front();
+            }
+            self.cells += 1
         }
     }
     fn grain(&mut self, speed: f64, pull: &mut dyn FnMut(&mut [f32], &mut [f32])) {
@@ -127,10 +182,25 @@ impl Wsola {
         }
         self.nominal += speed * h as f64;
         let natural = self.s + h;
-        let want = self.nominal.round() as i64;
-        let lo = natural.min(want - r).max(0);
+        // a grain is heard most in its middle, at the end of this block: there it is where the input is then
+        let want = (self.nominal + (speed - 1.0) * h as f64).round() as i64;
+        let lo = natural.min(want - r).min(self.nominal as i64).max(0);
         self.ensure(lo.max(self.base), (want + r).max(natural) + 2 * h + DEC as i64, pull);
-        let s = if (want - natural).abs() <= 1 && (speed - 1.0).abs() < 1e-9 { natural } else { self.search(natural, want) };
+        let (nominal, base) = (self.nominal.round() as i64, self.base);
+        while self.starts.front().is_some_and(|x| *x < nominal) {
+            self.heard = self.starts.pop_front().unwrap_or(self.heard)
+        }
+        // what begins next, and in how many frames of the output its time is
+        let next = self.starts.front().map(|x| (*x, ((*x as f64 - self.nominal) / speed).round() as i64));
+        if let Some((x, o)) = next.filter(|n| n.1 < h && n.0 - n.1 >= base) {
+            self.starts.pop_front();
+            self.heard = x;
+            return self.begin(natural, x - o, o as usize);
+        }
+        // it is not heard before its time, and what began is not heard twice
+        let most = next.map_or(i64::MAX, |(x, o)| x - o.min(2 * h));
+        let least = if want < self.heard + ENDS as i64 { self.heard + ENDS as i64 } else { i64::MIN };
+        let s = if (want - natural).abs() <= 1 && (speed - 1.0).abs() < 1e-9 { natural } else { self.search(natural, want, least.min(most), most) };
         let (a, b) = ((natural - self.base) as usize, (s - self.base) as usize);
         for i in 0..self.h {
             let f = self.fade[i];
@@ -141,20 +211,37 @@ impl Wsola {
         self.have = self.h;
         self.at = 0;
     }
-    /// Start near `want` whose beginning continues the signal at `natural` best.
-    fn search(&self, natural: i64, want: i64) -> i64 {
+    /// The grain from `s` on, in which something begins after `o` frames: what was before ends there.
+    fn begin(&mut self, natural: i64, s: i64, o: usize) {
+        let (a, b) = ((natural - self.base) as usize, (s - self.base) as usize);
+        let from = o.saturating_sub(ENDS);
+        let over = (o - from).max(ENDS / 4);
+        for i in 0..self.h {
+            let f = (i as f32 + 0.5 - from as f32).clamp(0.0, over as f32) / over as f32;
+            self.ol[i] = self.l[a + i] + (self.l[b + i] - self.l[a + i]) * f;
+            self.or[i] = self.rr[a + i] + (self.rr[b + i] - self.rr[a + i]) * f;
+        }
+        self.s = s;
+        self.have = self.h;
+        self.at = 0;
+    }
+    /// Start near `want` (no less than `least`, no more than `most`) whose beginning continues the signal at `natural` best.
+    fn search(&self, natural: i64, want: i64, least: i64, most: i64) -> i64 {
         let d = DEC as i64;
         let n = self.h / DEC;
         let a = ((natural - self.base) / d) as usize;
         let t = &self.m[a..a + n];
-        let (lo, hi) = ((want - self.r as i64 - self.base).max(0) / d, (want + self.r as i64 - self.base) / d);
+        let last = (self.len / DEC - n - 1) as i64;
+        let of = |s: i64| (s.clamp(self.base, self.base + last * d) - self.base) / d;
+        let (lo, hi) = (of((want - self.r as i64).clamp(least, most)), of((want + self.r as i64).clamp(least, most)));
         let (mut best, mut at) = (f32::MIN, want);
         let mut e: f32 = self.m[lo as usize..lo as usize + n].iter().map(|x| x * x).sum();
         for k in lo..=hi {
             let w = &self.m[k as usize..k as usize + n];
             // a slight preference for the nominal position decides between equal matches
             let dev = (k * d + self.base - want) as f32 / self.r as f32;
-            let c = dot(t, w) / (e + 1e-9).sqrt() * (1.0 - 0.03 * dev * dev);
+            // (and where nothing is to be continued, in silence, it is the nominal one)
+            let c = dot(t, w) / (e + 1e-9).sqrt() * (1.0 - 0.03 * dev * dev) - 1e-6 * dev * dev;
             if c > best {
                 best = c;
                 at = k * d + self.base;
@@ -267,6 +354,124 @@ mod tests {
             assert!((z - 220.0).abs() < 1.5, "{speed}: {z} Hz");
             let pk = out[4800..].chunks(480).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs()))).fold(f32::MAX, f32::min);
             assert!(pk > 0.45, "{speed}: level dips to {pk}");
+        }
+    }
+    /// What comes out of `x` at each of these speeds, one after the other for so many frames of the output.
+    fn played(x: &[f32], speeds: &[(f64, usize)]) -> Vec<f32> {
+        let (mut w, mut at, mut out, mut last) = (Wsola::new(48000.0), 0, vec![], None);
+        for (v, n) in speeds {
+            if let Some(l) = last.replace(*v) {
+                w.retime(l, *v)
+            }
+            let (mut l, mut r) = (vec![0.0; *n], vec![0.0; *n]);
+            for (l, r) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                w.process(*v, l, r, &mut |a, b| {
+                    for (a, b) in a.iter_mut().zip(b) {
+                        *a = x.get(at).copied().unwrap_or(0.0);
+                        *b = *a;
+                        at += 1
+                    }
+                })
+            }
+            out.extend(l)
+        }
+        out
+    }
+    /// Where something louder than `over` begins after 15 ms of less.
+    fn starts(x: &[f32], over: f32) -> Vec<usize> {
+        let (mut v, mut last) = (vec![], -10_000i64);
+        for (i, s) in x.iter().enumerate() {
+            if s.abs() > over {
+                if i as i64 - last > 720 {
+                    v.push(i)
+                }
+                last = i as i64
+            }
+        }
+        v
+    }
+    /// Beeps of 30 ms at uneven distances, in silence or in a steady tone, and where they begin.
+    fn beeps(secs: usize, tone: f32) -> (Vec<f32>, Vec<usize>) {
+        let mut x: Vec<f32> = (0..secs * 48000).map(|i| tone * (i as f32 * 0.0288).sin()).collect();
+        let (mut at, mut v, mut k) = (20_000, vec![], 1u64);
+        while at + 4000 < x.len() {
+            for i in 0..1440 {
+                x[at + i] += 0.5 * (i as f32 * 0.131).cos()
+            }
+            v.push(at);
+            k = k * 48271 % 0x7fff_ffff;
+            at += 16_000 + (k % 20_011) as usize
+        }
+        (x, v)
+    }
+    /// What begins is heard at its time at every speed, once: pictures go by it.
+    #[test]
+    fn what_begins_is_heard_at_its_time() {
+        for tone in [0.0, 0.03] {
+            let (x, at) = beeps(40, tone);
+            for speed in [0.25, 0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2.0, 3.0, 4.0] {
+                let n = ((x.len() as f64 / speed) as usize).min(48000 * 40);
+                let is = starts(&played(&x, &[(speed, n)]), 0.15);
+                let want: Vec<f64> = at.iter().map(|a| *a as f64 / speed).filter(|a| *a < n as f64 - 2000.0).collect();
+                let off: Vec<f64> = is.iter().zip(&want).map(|(i, w)| (*i as f64 - w) / 48.0).collect();
+                let most = off.iter().copied().fold(0.0, |m: f64, x| if x.abs() > m.abs() { x } else { m });
+                println!("at {speed} in {tone}: {} beeps, {:+.2} ms in the middle, {most:+.2} ms at most", off.len(), off.iter().sum::<f64>() / off.len() as f64);
+                assert_eq!(is.iter().filter(|i| (**i as f64) < n as f64 - 2000.0).count(), want.len(), "at {speed} in {tone}: each is heard once");
+                assert!(most.abs() <= 1.5, "at {speed} in {tone}: {off:.1?}");
+            }
+        }
+    }
+    /// Also when the speed has just changed, and when it is 1 again.
+    #[test]
+    fn what_begins_is_heard_at_its_time_behind_a_change() {
+        let (x, at) = beeps(40, 0.0);
+        let parts = [(1.0, 100_000), (2.0, 200_000), (1.0, 150_000), (0.5, 300_000), (1.5, 200_000), (1.0, 200_000)];
+        let is = starts(&played(&x, &parts), 0.15);
+        let time = |a: usize| {
+            let (mut from, mut out) = (0.0, 0.0);
+            for (v, n) in parts {
+                if (a as f64) < from + v * n as f64 {
+                    return Some(out + (a as f64 - from) / v);
+                }
+                (from, out) = (from + v * n as f64, out + n as f64)
+            }
+            None
+        };
+        let want: Vec<f64> = at.iter().filter_map(|a| time(*a)).collect();
+        assert!(is.len() + 1 >= want.len() && is.len() <= want.len() && is.len() > 20, "{} of {}", is.len(), want.len());
+        let off: Vec<f64> = is.iter().zip(&want).map(|(i, w)| (*i as f64 - w) / 48.0).collect();
+        // (a block of the output is under way when the speed changes: ten milliseconds of it go on as they were)
+        assert!(off.iter().filter(|x| x.abs() > 1.5).count() <= 1, "{off:.1?}");
+    }
+    /// A steady tone has no beginning but its own, however low, and noise has none.
+    #[test]
+    fn nothing_begins_in_what_goes_on() {
+        let mut k = 1u64;
+        let noise = |_: usize| {
+            k = k * 48271 % 0x7fff_ffff;
+            (k as f32 / 0x7fff_ffff as f32 - 0.5) * 0.5
+        };
+        let waves: Vec<(&str, Vec<f32>)> = vec![
+            ("40 Hz", (0..96000).map(|i| 0.5 * (i as f32 * 0.005236).sin()).collect()),
+            ("110 Hz with overtones", (0..96000).map(|i| (1..6).map(|h| 0.2 * (i as f32 * 0.0144 * h as f32).sin() / h as f32).sum()).collect()),
+            ("pulses of a voice at 90 Hz", (0..96000).map(|i| 0.7 * (-((i % 533) as f32) / 160.0).exp() * ((i % 533) as f32 * 0.09).sin()).collect()),
+            ("noise", (0..96000).map(noise).collect()),
+        ];
+        for (name, x) in waves {
+            let mut w = Wsola::new(48000.0);
+            let (mut n, mut at) = (0, 0);
+            let (mut l, mut r) = (vec![0.0; 480], vec![0.0; 480]);
+            for _ in 0..100 {
+                w.process(1.5, &mut l, &mut r, &mut |a, b| {
+                    for (a, b) in a.iter_mut().zip(b) {
+                        *a = x.get(at).copied().unwrap_or(0.0);
+                        *b = *a;
+                        at += 1
+                    }
+                });
+                n = n.max(w.began)
+            }
+            assert!(n < 30, "{name}: something begins at {n} ms")
         }
     }
 }

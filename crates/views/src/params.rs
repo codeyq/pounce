@@ -8,6 +8,7 @@ pub use look::{Factor, Look, LookCtx, choice_name, choice_of, group_name, group_
 use crate::objects::*;
 use crate::session::Session;
 use pn_base::*;
+use pn_commands::control::aim::{Kind as Moved, Spot};
 use pn_commands::tools::objects as own;
 use pn_commands::tools::params::{Target, split_param};
 use pn_model::params::{num, value_json};
@@ -1317,6 +1318,36 @@ impl Params {
     pub fn why_text(&self, i: usize, s: &Session) -> &str {
         self.rows[i].why.get_or_init(|| crate::inspector::why::line(s, self.addr(i)))
     }
+    /// The addresses of all that it is of, the one that is looked at first.
+    pub(crate) fn addresses(&self) -> Vec<String> {
+        self.owners.iter().map(|o| o.addr().to_string()).collect()
+    }
+    /// Why a row cannot be changed now, as its slider says it.
+    pub(crate) fn reason_of(&self, i: usize) -> Option<&str> {
+        self.value(i).reason
+    }
+    /// What a step that changes a row is called.
+    pub(crate) fn step_of(&self, i: usize) -> String {
+        format!("{} · {}", param_name(self.rows[i].def), self.name)
+    }
+    /// A row as a control of a device moves it (`knob`): along the way of its slider, in the numbers that commands take.
+    pub(crate) fn spot(&self, i: usize, comp: Option<usize>) -> Spot {
+        let r = &self.rows[i];
+        let entry = |(at, c): (usize, &Choice)| match (r.pick, r.def.ty) {
+            (true, ParamType::Int) => json!(c.key.parse::<i64>().unwrap_or(0)),
+            (true, _) => json!(c.key),
+            _ => value_json(r.def, &[at as f32, 0.0, 0.0, 0.0]),
+        };
+        let kind = match r.desc.kind {
+            ParamKind::Bool => Moved::Switch,
+            ParamKind::Choice => Moved::List(r.desc.choices.iter().enumerate().map(entry).collect()),
+            ParamKind::Int => Moved::Whole,
+            _ => Moved::Number,
+        };
+        let n = |x: f32| r.k.spoken(x) as f64;
+        let all = if matches!(kind, Moved::Switch | Moved::List(_)) { r.v.map(f64::from) } else { r.v.map(n) };
+        Spot { kind, value: all[comp.unwrap_or(0).min(3)], all, comps: r.def.ty.comps(), lo: n(r.desc.smin), hi: n(r.desc.smax), min: n(r.desc.min), max: n(r.desc.max), unit: r.def.unit, id: r.def.id.into(), called: param_name(r.def).into(), whole: self.placed(i), ..Default::default() }.ended()
+    }
     pub fn addr(&self, i: usize) -> &str {
         let r = &self.rows[i];
         r.addr.get_or_init(|| format!("{}.{}", self.owners[0].addr(), r.def.id))
@@ -1877,7 +1908,33 @@ fn tag_name(p: look::Pick, n: u16) -> &'static str {
     let k = n.to_string();
     look::tags(p).iter().find(|x| x.0 == k).map_or("", |x| x.1)
 }
+/// The clips that a change of values is about.
+fn clips_of(args: &Value) -> Vec<pn_base::Id> {
+    args["targets"].as_array().into_iter().flatten().chain([&args["target"]]).filter_map(|t| t.as_str()?.strip_prefix("clip:")?.parse().ok()).collect()
+}
+/// Others moved with them, or had to stay.
+fn ripples(o: &Value) -> bool {
+    let some = |k: &str| o["ripple"][k].as_array().is_some_and(|v| !v.is_empty());
+    some("moved") || some("stayed")
+}
 impl Session {
+    /// A step of a gesture of a device, as the slider of the same values makes it; an error says why it could not be. True: it is written while it plays, as automation or keyframes.
+    pub(crate) fn turned(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, tool: &str, args: Value) -> Result<bool, String> {
+        if tool == "param_set" && (self.ride(ui, phase, label, &args) || self.record(ui, phase, label, &args)) {
+            return Ok(true);
+        }
+        let own = clips_of(&args);
+        let o = self.drag_out(phase, label, tool, args)?;
+        // (what else moves with a clip that is made faster is said here, as beside the pointer: G-97 f)
+        if ripples(&o.json) && !phase.finishes() {
+            let base = self.app.engine.doc.gesture_base().and_then(|p| p.active().cloned());
+            let text = crate::verbs::cut::rippled(self, base.as_ref(), &own, &o.json);
+            if !text.is_empty() {
+                self.say(ui, format!("{label} · {text}"))
+            }
+        }
+        Ok(false)
+    }
     /// A change of values: a step of a drag or a complete edit. While it plays, controls of the mixer may be written as automation.
     pub fn set(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, tool: &str, args: Value) {
         if tool == "param_set" && (self.ride(ui, phase, label, &args) || self.record(ui, phase, label, &args)) {
@@ -1928,8 +1985,7 @@ impl Session {
     }
     pub(crate) fn set_now(&mut self, ui: &mut Ui, phase: EditPhase, label: &str, tool: &str, mut args: Value) {
         // the clips it is about; what else moves with them is said (G-97 f)
-        let own: Vec<pn_base::Id> = args["targets"].as_array().into_iter().flatten().filter_map(|t| t.as_str()?.strip_prefix("clip:")?.parse().ok()).collect();
-        let ripples = |o: &Value| o["ripple"]["moved"].as_array().is_some_and(|v| !v.is_empty()) || o["ripple"]["stayed"].as_array().is_some_and(|v| !v.is_empty());
+        let own = clips_of(&args);
         if phase == EditPhase::Once {
             args["label"] = json!(label);
             let base = self.seq().cloned();
@@ -1995,6 +2051,8 @@ impl Session {
     /// The parameter behind an address, ready to be shown or changed.
     pub fn param(&self, addr: &str) -> Option<(Params, usize)> {
         let (o, t, id) = self.param_at(addr)?;
+        // ("node:12/1" is the first node, whatever its number is)
+        let o = if matches!(o, Obj::Node(..)) { self.settle(o) } else { o };
         // every object of the target that has it
         let mut objs = vec![o.clone()];
         if let Obj::Clip(i) = &o {

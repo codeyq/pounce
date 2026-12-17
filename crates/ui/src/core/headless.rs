@@ -11,6 +11,8 @@ pub struct Headless {
     size: Vec2,
     scale: f32,
     renderer: Option<Renderer>,
+    /// Those of further windows that are shown again and again (`show_window`).
+    others: Vec<(super::WindowId, Renderer)>,
     queue: Vec<Event>,
     mouse: Vec2,
     /// Fill behind everything.
@@ -25,7 +27,7 @@ impl Headless {
         let mut ui = Ui::new(Box::<HeadlessPlatform>::default());
         ui.set_recording(true);
         let clear = ui.theme.bg_app;
-        Headless { ui, size: vec2(w, h), scale, renderer: None, queue: vec![], mouse: vec2(-1e4, -1e4), clear, cpu_ms: 0.0, gpu_ms: 0.0 }
+        Headless { ui, size: vec2(w, h), scale, renderer: None, others: vec![], queue: vec![], mouse: vec2(-1e4, -1e4), clear, cpu_ms: 0.0, gpu_ms: 0.0 }
     }
     pub fn platform(&mut self) -> &mut HeadlessPlatform {
         self.ui.plat.as_any().downcast_mut().expect("headless platform")
@@ -130,6 +132,22 @@ impl Headless {
         let (w, h) = p.pixel_size();
         // every window has its own atlases, and so its own renderer
         let (px, ms) = Renderer::new()?.render_rgba8(p, w, h, &o)?;
+        self.gpu_ms = ms;
+        Ok((w, h, px))
+    }
+    /// Draw a further window as the shell does for its display, and read it back: width, height, tightly packed RGBA8 rows. (What is found when it is drawn is found now.)
+    pub fn show_window(&mut self, id: super::WindowId) -> Result<(u32, u32, Vec<u8>)> {
+        let o = FrameOpts { clear: self.clear, wide: false, headroom: 1.0, time: self.ui.time() as f32 };
+        let p = self.ui.window_draw(id).context("a window that was built")?;
+        let (w, h) = p.pixel_size();
+        let i = match self.others.iter().position(|x| x.0 == id) {
+            Some(i) => i,
+            None => {
+                self.others.push((id, Renderer::new()?));
+                self.others.len() - 1
+            }
+        };
+        let (px, ms) = self.others[i].1.render_rgba8(p, w, h, &o)?;
         self.gpu_ms = ms;
         Ok((w, h, px))
     }

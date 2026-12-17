@@ -389,8 +389,7 @@ impl Drag {
                 // nothing half done stays while the place is invalid
                 let doc = s.app.engine.doc.clone();
                 let _ = doc.gesture(|_| Ok(()));
-                let p = doc.snapshot();
-                (s.f.seq, s.f.p) = (p.active().cloned(), p);
+                s.renew();
                 self.err = Some(e);
             }
         }
@@ -401,8 +400,7 @@ impl Drag {
         if self.began {
             let doc = s.app.engine.doc.clone();
             let _ = doc.gesture(|_| Ok(()));
-            let p = doc.snapshot();
-            (s.f.seq, s.f.p) = (p.active().cloned(), p);
+            s.renew();
         }
         (self.sent, self.err) = (None, None);
     }

@@ -21,6 +21,7 @@ pub mod identity;
 pub mod keyed;
 mod jit;
 mod layer;
+pub mod lies;
 pub mod luts;
 pub mod networks;
 pub mod mattes;

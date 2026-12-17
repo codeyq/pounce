@@ -59,14 +59,8 @@ impl RulerState {
         // the axis; ears and markers lie above it
         let out = Ruler::new("ruler", base, view).signs(&signs).targets(&targets).head(head).range(seq.mark_in.map(fr), seq.mark_out.map(fr)).len((fr(seq.duration()) + 1).max(1)).show(ui, r);
         if let Some(k) = out.seek {
-            self.scrubbing = k.phase != EditPhase::End;
-            if k.phase == EditPhase::Begin {
-                s.push_back();
-            }
-            let at = rate.from_frame(k.frame.floor().max(0.0) as i64);
-            if k.phase != EditPhase::End {
-                s.place_playhead(at, true);
-            }
+            self.scrubbing = !matches!(k.phase, EditPhase::End | EditPhase::Cancel);
+            s.scrub(rate.from_frame(k.frame.floor().max(0.0) as i64), k.phase);
             asks.push(Ask::Placed);
         }
         if !ui.input.any_down() {

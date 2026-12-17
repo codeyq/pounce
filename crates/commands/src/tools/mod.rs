@@ -206,6 +206,7 @@ pub(crate) use story::{recipe_hash, recipe_of_the_person, recipes_forgotten};
 pub use graphics::shown as graphic;
 pub use title_templates::{Listed as Template, Use as TemplateUse, listed as templates, transition_of as template_transition};
 pub use vision::live::{Live, tracking};
+pub use vision::review_tile;
 pub mod plug;
 use crate::*;
 

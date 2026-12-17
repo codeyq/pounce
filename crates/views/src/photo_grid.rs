@@ -311,6 +311,27 @@ pub fn cell(ui: &mut Ui, s: &Session, x: &Shot, p: &Photo, r: Rect, pic: Option<
     }
     said(ui, &p.media, rect(photo.x, photo.b() + 4.0, photo.w, LINE - 4.0), ui.over_free(r), lit).or(pressed)
 }
+/// What is drawn on a clip of the Shots or a photo beside its name, in words, for whoever hears the window: that it is offline, off or rejected, its stars, its colour.
+pub fn says(s: &Session, c: &Clip, album: bool) -> String {
+    let m = s.f.p.media.get(&c.media);
+    let mut v = vec![];
+    if m.is_some_and(|m| m.offline) {
+        v.push(tr("shots.offline").to_string())
+    }
+    if !c.enabled {
+        v.push(tr(if album { "grid.rejected" } else { "ui.off" }).to_string())
+    }
+    if let Some(m) = m.filter(|_| album) {
+        // (a number is heard, a row of stars is not)
+        if m.rating > 0 {
+            v.push(format!("{} {}", tr("grid.rate").text, m.rating))
+        }
+        if let Some(l) = LABELS.iter().find(|l| m.label != Colour::None && l.id == label_id(m.label)) {
+            v.push(pick(l.en, l.zh).to_string())
+        }
+    }
+    v.join(", ")
+}
 /// The line below a photo: its name, stars and colour; all nine places while the pointer is at the photo.
 pub fn said(ui: &mut Ui, m: &MediaItem, mut line: Rect, over: bool, lit: bool) -> Option<Press> {
     let t = ui.theme;
@@ -588,7 +609,8 @@ pub fn meant(s: &Session) -> Vec<ClipRef> {
         let others = s.f.p.sequences.albums().filter(|o| o.id != q.id).flat_map(|o| o.video.iter().flat_map(|t| &t.clips));
         v.extend(others.filter(|c| ids.remove(&c.id)).cloned())
     }
-    if v.is_empty() { s.clip_under_playhead().into_iter().collect() } else { v }
+    // (what was chosen has gone under their hand: no other photo is meant)
+    if v.is_empty() && !s.gone_from_hand() { s.clip_under_playhead().into_iter().collect() } else { v }
 }
 /// A photo is looked at, in whichever album it lies: that one is open then, and what is shown of photos stays.
 pub fn come_to(s: &mut Session, id: Num) {
@@ -710,6 +732,16 @@ pub fn go(s: &mut Session, ui: &mut Ui, dir: i32, sets: bool) -> bool {
         return true;
     }
     let Some(q) = s.seq().filter(|q| q.album).cloned() else { return false };
+    // (a wheel comes without a key or a press: what is typed for this photo is taken over first, and a menu of it closes)
+    match if ui.typing() { ui.settle_first() } else { Some(true) } {
+        None => {
+            s.after_text(dir, sets);
+            return true;
+        }
+        Some(false) => ui.leave_refused(),
+        Some(true) => {}
+    }
+    ui.close_menus();
     if !sets && crate::photo_survey::go(s, ui, dir) {
         return true;
     }

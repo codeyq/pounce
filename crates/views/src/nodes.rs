@@ -969,7 +969,8 @@ impl Nodes {
         for a in out.acts {
             match a {
                 GraphAct::Move { to, phase } => {
-                    if !real {
+                    // (the source and the output stand where they stand: a pull of them alone moves nothing, and begins no step that nobody would end)
+                    if !real || !to.iter().any(|x| id_at(x.0) != 0) {
                         continue;
                     }
                     let mut pos: Map<String, Value> = Map::new();

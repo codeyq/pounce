@@ -237,7 +237,8 @@ pub(super) fn after(ui: &Ui) {
         }
         let new = speak::announced(&k.said, ui.tree());
         k.said = speak::messages(ui.tree());
-        let focus = std::mem::replace(&mut k.focus, ui.focus()) != ui.focus();
+        let now = speak::keyboard(ui.tree());
+        let focus = std::mem::replace(&mut k.focus, now) != now;
         (focus, new)
     });
     let Some(w) = window::ns_window().filter(|_| focus || !new.is_empty()) else { return };

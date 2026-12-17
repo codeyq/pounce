@@ -233,6 +233,10 @@ fn pull_and(app: &App, a: &Args, label: &str, also: &dyn Fn(&mut Project) -> Res
         let row = json!({"clip": cid(*id), "shot": n, "media": mid(media), "frames": frames + slate as i64, "slate": slate as i64, "handles": [before, after], "cut": [slate as i64 + before, slate as i64 + frames - after - 1], "source": [source_tc(m, rate.from_frame(lo)), source_tc(m, rate.from_frame(lo + frames - 1))]});
         made.push((*id, q, row));
     }
+    let bare: Vec<String> = ids.iter().filter(|i| seq.clip(**i).is_some_and(|c| pn_model::looked::covered(c))).map(|i| cid(*i)).collect();
+    if !bare.is_empty() {
+        crate::value::warn(format!("people, plates or screens are covered in {}: plates are the recordings as they are, without covers, and what they hide is seen in them", bare.join(", ")))
+    }
     let all = match a.str("name") {
         Some(n) => n.to_string(),
         None => (1..).map(|i| format!("VFX pull {i}")).find(|n| !p.sequences.glances().any(|s| same(&s.name, n))).unwrap_or_default(),

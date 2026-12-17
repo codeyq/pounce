@@ -75,7 +75,7 @@ fn scopes_ms(src: &Source) -> (f64, bool) {
         cmd.commit().wait().unwrap().gpu_ms
     })
 }
-fn viewer_ms(src: &Source, w: u32, h: u32, resample: bool, f: impl Fn(&mut ViewerParams)) -> (f64, bool) {
+fn viewer_ms(src: &Source, still: Option<&Source>, w: u32, h: u32, resample: bool, f: impl Fn(&mut ViewerParams)) -> (f64, bool) {
     let q = &gpu().main;
     let mut p = ViewerParams::new([0.0, 0.0, w as f32, h as f32], [0.0, 0.0, w as f32, h as f32]);
     f(&mut p);
@@ -86,7 +86,7 @@ fn viewer_ms(src: &Source, w: u32, h: u32, resample: bool, f: impl Fn(&mut Viewe
             v = Viewer::new();
         }
         let mut cmd = q.cmd("viewer");
-        v.draw(&mut cmd, q, src, None, &p, &out).unwrap();
+        v.draw(&mut cmd, q, src, still, &p, &out).unwrap();
         cmd.commit().wait().unwrap().gpu_ms
     })
 }
@@ -185,10 +185,13 @@ fn rows(src: &Source) -> Vec<Row<'_>> {
         row("title blur + stroke + shadow, CPU per frame", 1.0, || (title_ms(BLUR).0, true)),
         row("title blur + stroke + shadow 8K, GPU", 2.95, || title_ms(BLUR).1),
         row("four scopes of a UHD picture, GPU", 1.4, || scopes_ms(src)),
-        row("viewer UHD 1:1, GPU", 0.9, || viewer_ms(src, 3840, 2160, false, |_| {})),
-        row("viewer UHD 1:1 with every overlay, GPU", 1.75, move || viewer_ms(src, 3840, 2160, false, all)),
-        row("viewer UHD to 1920x1080, resampled, GPU", 1.1, || viewer_ms(src, 1920, 1080, true, |_| {})),
-        row("viewer UHD to 1920x1080, cached, GPU", 0.24, || viewer_ms(src, 1920, 1080, false, |_| {})),
+        row("viewer UHD 1:1, GPU", 0.73, || viewer_ms(src, None, 3840, 2160, false, |_| {})),
+        row("viewer UHD 1:1 with every overlay, GPU", 1.45, move || viewer_ms(src, None, 3840, 2160, false, all)),
+        row("viewer UHD 1:1 beside a still, GPU", 0.99, || {
+            viewer_ms(src, Some(src), 3840, 2160, false, |p| p.compare = Compare::Wipe { at: [0.5, 0.5], angle: 0.0, soft: 0.0 })
+        }),
+        row("viewer UHD to 1920x1080, resampled, GPU", 1.05, || viewer_ms(src, None, 1920, 1080, true, |_| {})),
+        row("viewer UHD to 1920x1080, cached, GPU", 0.2, || viewer_ms(src, None, 1920, 1080, false, |_| {})),
     ]
 }
 /// A busy machine can spoil any single measurement, a regression spoils all of them.

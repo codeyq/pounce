@@ -956,11 +956,134 @@ fn playback(s: &mut Suite) {
             Ok(())
         },
     );
-    s.pending(
+    s.add(
+        Weight::System,
         "play.av_sync",
-        "audio clock and picture stay within ±10 ms",
-        "the audio engine is not connected to Playback (MasterClock); then: compare Playback::position with the device clock",
+        "a flash and the beep that begins with it, by a virtual output device and a display of 60 and of 120 refreshes: how far apart they are seen and heard",
+        av_sync,
     );
+}
+/// A film of `secs` with a white frame and a beep in every second.
+fn flashes(dir: &Path, r: FrameRate, secs: i64) -> Result<Project> {
+    let at = |k: i64| r.to_frame(Time::SECOND * k + r.frame_dur() - Time(1));
+    let mut x = vec![0f32; secs as usize * 48000];
+    for k in 1..secs {
+        let a = r.from_frame(at(k)).to_scale(48000) as usize;
+        x[a..a + 1440].iter_mut().enumerate().for_each(|(i, x)| *x = 0.5 * (i as f32 * 0.131).cos())
+    }
+    let file = dir.join("beeps.wav");
+    pn_audio::offline::write_wav(&file, 48000, 1, 24, &x)?;
+    let (mut p, d) = (Project::default(), Time::SECOND * secs);
+    let info = MediaInfo { duration: d, audio: vec![AudioStream { codec: "pcm".into(), channels: 1, sample_rate: 48000, duration: d, ..Default::default() }], ..Default::default() };
+    let m = p.new_id();
+    p.add_media(MediaItem { id: m, name: "beeps.wav".into(), path: file.to_string_lossy().into(), info, ..Default::default() });
+    let sound = Clip { id: p.new_id(), media: m, dur: r.from_frame(r.to_frame(d)), ..Default::default() };
+    let (mut clips, mut from) = (vec![], 0);
+    let ends = (1..secs).flat_map(|k| [(at(k), 0.0f32), (at(k) + 1, 1.0)]).chain([(r.to_frame(d), 0.0)]);
+    for (to, light) in ends {
+        let mut c = Clip { id: p.new_id(), kind: ClipKind::Generator, generator: "solid".into(), start: r.from_frame(from), dur: r.from_frame(to - from), ..Default::default() };
+        c.gen_params.set(schemas::generator("solid").context("solid")?, "color", [light, light, light, 1.0], None)?;
+        clips.push(Arc::new(c));
+        from = to
+    }
+    let v = Track { id: p.new_id(), clips, ..Default::default() };
+    let a = Track { id: p.new_id(), kind: TrackKind::Audio, clips: vec![Arc::new(sound)], ..Default::default() };
+    p.active_sequence = p.add_sequence(Sequence { rate: r, width: 320, height: 180, video: vec![Arc::new(v)], audio: vec![Arc::new(a)], ..Default::default() });
+    Ok(p)
+}
+/// The film through the player, its sound through a device that says when it is heard, its pictures at the refreshes of a display. Both are no more than clocks here: what is measured is
+/// what the player gives them, not a screen.
+fn av_sync(c: &mut Cx) -> Result<()> {
+    use pn_audio::device::{DeviceInfo, host_time_ns, ports};
+    use pn_engine::playback::Refresh;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    const LATENCY: f64 = 0.012;
+    let dir = std::env::temp_dir().join(format!("pounce-bench-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let hw = ports::Virtual::new();
+    hw.plug(DeviceInfo { latency: LATENCY, ..ports::Virtual::device("bench", 2) });
+    ports::pretend(hw.clone());
+    let secs = c.secs(5.0).as_secs_f64().clamp(4.0, 10.0);
+    let (mut all, mut late, mut lost) = (vec![], 0usize, 0usize);
+    let mut run = |r: FrameRate, hz: f64, speed: f64| -> Result<()> {
+        let e = engine(flashes(&dir, r, (secs * speed).ceil() as i64 + 2)?);
+        let pb = &e.playback;
+        pb.set_sequence(e.active()?.id);
+        pb.set_view(ViewSettings { w: 320, h: 180, quality: Quality::Normal, ..Default::default() });
+        pb.seek(Time::ZERO, false);
+        wait_drawn(pb, Duration::from_secs(10), |x| x.frame == 0)?;
+        e.sound.player().context("a player")?;
+        let stop = AtomicBool::new(false);
+        // when something that is loud came, and when a white picture did (ms)
+        let (heard, seen) = std::thread::scope(|sc| {
+            let device = sc.spawn(|| {
+                const N: u64 = 256;
+                let (t0, mut v, mut last) = (host_time_ns(), vec![], f64::MIN);
+                for k in 0.. {
+                    let at = t0 + k * N * 1_000_000_000 / 48000;
+                    std::thread::sleep(Duration::from_nanos(at.saturating_sub(host_time_ns())));
+                    if stop.load(Relaxed) {
+                        break;
+                    }
+                    let out = at + N * 1_000_000_000 / 48000;
+                    for (i, f) in hw.pump(N as usize, out).unwrap_or_default().chunks(2).enumerate().filter(|f| f.1[0].abs() > 0.05) {
+                        let t = out as f64 * 1e-6 + LATENCY * 1e3 + i as f64 / 48.0;
+                        if t - last > 50.0 {
+                            v.push(t)
+                        }
+                        last = t
+                    }
+                }
+                v
+            });
+            sys::use_performance_cores();
+            let each = 1e9 / hz;
+            let (t0, mut v, mut n, mut was) = (host_time_ns() as f64 + 5e7, vec![], 0u64, (0, true));
+            pb.play(speed);
+            while host_time_ns() as f64 - t0 < secs * 1e9 {
+                n = n.max(((host_time_ns() as f64 - t0) / each).max(0.0) as u64) + 1;
+                let at = t0 + n as f64 * each;
+                sys::sleep_until(Instant::now() + Duration::from_nanos((at - host_time_ns() as f64).max(0.0) as u64));
+                // it is drawn for the next refresh, and comes one later
+                let f = pb.current_for(Some(Refresh { at: (at + 2.0 * each) as u64, lasts: each as u64 }));
+                let soon = (host_time_ns() as f64) < at + each;
+                if let Some(f) = f.filter(|f| f.frame != was.0) {
+                    let is = (1..).map(|k| r.to_frame(Time::SECOND * k + r.frame_dur() - Time(1))).take_while(|x| *x <= f.frame).last() == Some(f.frame);
+                    if is {
+                        v.push(((at + 2.0 * each) * 1e-6, soon && was.1))
+                    }
+                    was = (f.frame, soon)
+                } else {
+                    was.1 = soon
+                }
+            }
+            pb.pause();
+            stop.store(true, Relaxed);
+            (device.join().unwrap_or_default(), v)
+        });
+        close(e);
+        for b in &heard {
+            match seen.iter().min_by(|x, y| (x.0 - b).abs().total_cmp(&(y.0 - b).abs())).filter(|x| (x.0 - b).abs() < 400.0 / speed) {
+                Some(x) if x.1 => all.push((x.0 - b).abs() * 1e6),
+                Some(_) => late += 1,
+                None => lost += 1,
+            }
+        }
+        Ok(())
+    };
+    let mut r = Ok(());
+    for (rate, hz, speed) in [((25, 1), 60.0, 1.0), ((25, 1), 120.0, 1.0), ((24000, 1001), 60.0, 1.0), ((60, 1), 60.0, 2.0)] {
+        r = r.and_then(|()| run(FrameRate::new(rate.0, rate.1), hz, speed))
+    }
+    ports::pretend_no_more();
+    std::fs::remove_dir_all(&dir)?;
+    r?;
+    ensure!(all.len() >= 8, "{} flashes could be compared, {late} came while this Mac was busy, {lost} never", all.len());
+    c.metric("offset", Kind::Wall, &all);
+    c.value("compared", Kind::Count, all.len() as f64);
+    c.value("busy", Kind::Count, late as f64);
+    c.value("lost", Kind::Count, lost as f64);
+    Ok(())
 }
 
 // ------------------------------------------------------------------ scrubbing

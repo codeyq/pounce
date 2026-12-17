@@ -1,6 +1,6 @@
 //! Lens blur of a photo or of its set: how much, what is sharp, and the form of the aperture. How near things are is found in each photo when it is looked at.
 use crate::desk::pick::Aim;
-use crate::photo_desk::{all, alone, choice, has, number, set, try_out};
+use crate::photo_desk::{all, choice, set, try_out};
 use crate::session::Session;
 use pn_commands::tools::photo_blur::{BLADES, Blur, of};
 use pn_ui::i18n::{Entry, tr};
@@ -30,8 +30,7 @@ pub fn changed(s: &Session, c: &pn_model::Clip) -> bool {
 }
 pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
     let b = now(s, c);
-    let a = alone(s);
-    number(ui, s, c, &ParamDesc::float("lens_blur", tr("photo.lens_blur").text).range(0.0, 100.0).decimals(0), has(s, c, |x| now(s, x).amount), a, "");
+    crate::photo_desk::effect(ui, s, c, "photo.lens_blur");
     if b.amount <= 0.0 {
         s.pick.no(Aim::Focus);
         return;

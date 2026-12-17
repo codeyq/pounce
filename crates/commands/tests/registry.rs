@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 
 /// Methods of `Document` that change nothing.
 const READS: &[&str] = &[
-    "begun", "beside_at", "came", "for_joining", "is_open", "can_redo", "can_undo", "changed_on_disk", "changes", "dirty", "draft_of", "is_kept", "kept_at", "on_kept", "open_at", "open_projects", "project_open", "reading", "sealed", "several", "shared", "undo_stops", "unsaved_beside", "gesture_base", "here", "history", "holder", "kept_apart", "kept_rev", "listen", "lock_lost", "new", "now", "opened", "opened_unsaved", "opening", "other_in_place", "path", "position", "redo_label", "copy", "is_copy",
+    "begun", "beside_at", "came", "opened_ahead", "for_joining", "is_open", "can_redo", "can_undo", "changed_on_disk", "changes", "dirty", "draft_of", "is_kept", "kept_at", "on_kept", "open_at", "open_projects", "project_open", "reading", "sealed", "several", "shared", "undo_stops", "unsaved_beside", "gesture_base", "here", "history", "holder", "kept_apart", "kept_rev", "listen", "lock_lost", "new", "now", "opened", "opened_unsaved", "opening", "other_in_place", "path", "position", "redo_label", "copy", "is_copy",
     "revision", "saved_state", "snapshot", "snapshot_in", "state", "state_at", "peek_at", "any_unnamed", "undo_room", "undo_trouble", "undo_files", "undo_news", "undone_news", "taken_up", "undo_label", "unkept", "proxy_news", "replaced_news", "unkept_news", "unlisten", "line", "unsaved_by_others", "unsaved_of_others", "unsaved_state", "untouched", "uuid", "whereabouts",
 ];
 /// Methods of `Document` that change the project, its history, its file or who has it.
 const CHANGES: &[&str] = &[
     "show", "activate", "fold_into", "close_beside", "guard_shared", "keep_state", "keep_undone", "open_beside", "refresh", "come_in", "go_out", "revert_to_saved", "set_sealed", "share", "stop_sharing", "watch_shared", "adopt", "amend", "autosave", "autosave_at_end", "beat", "brought_back", "edit", "edit_if", "edit_in", "end_gesture", "gesture", "gesture_begin", "gesture_cancel", "gesture_commit", "give_up", "jump_if", "jump_to", "keep", "keep_behind", "keep_now", "keep_safe", "kept_to", "open", "prepare", "prepare_autosave", "recover",
-    "look", "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
+    "look", "look_soon", "redo", "refresh_media", "refresh_offline", "refresh_beside", "refresh_soon", "reset", "save", "save_by_itself", "save_over", "set_looker", "set_undo_limits", "end_undo", "step_if", "superseded", "switch", "switch_from", "take_over", "undo", "unlock",
     "watch_media", "joined", "queue_in", "rename_step",
 ];
 /// Ways of `App` that are the inside of a command.

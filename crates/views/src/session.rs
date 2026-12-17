@@ -392,6 +392,8 @@ pub struct Session {
     pub left: Option<crate::inspector::Left>,
     /// Input of this moment was made by an agent: it cannot change what only the person decides about, nor answer its own requests.
     pub driven: bool,
+    /// What the person is in the middle of, and what waits until they are done.
+    pub(crate) hands: crate::hands::Hands,
     /// Why a gesture of an agent did nothing, where there is no interface at hand to say it to.
     pub undone: Option<String>,
     pub f: Frame,
@@ -527,6 +529,8 @@ pub struct Session {
     /// The clip that was pressed in the picture, and on which page.
     pressed: Option<(Id, Page)>,
     last_t: Time,
+    /// Where the playhead was when it was pressed on an axis.
+    scrub_from: Time,
     last_skim: Option<Time>,
     /// What is painted over the timeline from the source (`toggle.paintOverlay`).
     pub painting: Option<crate::verbs::cutting::Painting>,
@@ -547,6 +551,14 @@ fn clip_of(o: &Obj) -> Option<Id> {
         _ => None,
     }
 }
+/// Clips that shared a grade (or a node) and were given each another one have it as their own now (I-5).
+fn parted(o: &Value) -> Option<Toast> {
+    let l = o["parted"].as_array()?;
+    let (key, what) = if l.first()?["version"].is_string() { ("edit.parted", "version") } else { ("edit.parted_node", "node") };
+    let name = l[0][what].as_str()?;
+    let n = l.iter().filter(|x| x[what] == name).count().to_string();
+    Some(Toast::new(ToastKind::Info, pn_ui::i18n::trf(key, &[("n", &n), ("name", name)])))
+}
 impl Session {
     pub fn new(app: Arc<App>) -> Session {
         // a field takes what can be stored
@@ -563,6 +575,7 @@ impl Session {
             open: true,
             real: false,
             typed_on: None,
+            hands: Default::default(),
             left: None,
             driven: false,
             undone: None,
@@ -645,6 +658,7 @@ impl Session {
             by_playhead: None,
             pressed: None,
             last_t: Time::ZERO,
+            scrub_from: Time::ZERO,
             last_skim: None,
             ganged: None,
             painting: None,
@@ -659,7 +673,7 @@ impl Session {
     // ---------------------------------------------------------------- frame
     /// Once per frame before any panel: one consistent view of the world.
     pub fn begin_frame(&mut self) {
-        let pb = &self.app.engine.playback;
+        let pb = self.app.engine.playback.clone();
         let st = pb.state();
         // read first: when a project is opened in between, the next pass sees it
         let opened = self.app.engine.doc.opened();
@@ -668,8 +682,13 @@ impl Session {
         if !p.spaces.is_empty() || pn_color::own::any() {
             pn_color::own::stay(pn_engine::spaces::names(&p, false));
         }
+        if opened != self.f.opened {
+            // (numbers of another project mean other things)
+            self.own_timeline(0);
+            self.own_change()
+        }
         // (only the Photo page shows albums, and it shows nothing else: no film is changed where nobody sees it)
-        let seq = p.active().filter(|q| self.page != Page::Photo || q.album).cloned();
+        let seq = self.shown_of(&p).filter(|q| self.page != Page::Photo || q.album);
         if let Some(s) = &seq {
             pb.set_sequence_of(opened, s.id);
         }
@@ -678,7 +697,9 @@ impl Session {
         if self.pin_age > 3 {
             self.unpin();
         }
-        self.prune();
+        if self.may_prune() {
+            self.prune()
+        }
         self.note_selection();
         self.following = self.clip_follows();
         self.adopt_nodes();
@@ -1552,6 +1573,18 @@ impl Session {
         self.f.t = self.playback().position();
         self.last_t = self.f.t;
     }
+    /// The playhead is pulled along an axis: Esc puts it back where it was when it was pressed (G-26).
+    pub fn scrub(&mut self, t: Time, phase: EditPhase) {
+        if phase.starts() {
+            self.scrub_from = self.f.t;
+            self.push_back()
+        }
+        match phase {
+            EditPhase::Cancel => self.place_playhead(self.scrub_from, false),
+            EditPhase::End => {}
+            p => self.place_playhead(t, p != EditPhase::Once),
+        }
+    }
     /// Remember where the playhead was before a jump.
     pub fn push_back(&mut self) {
         if self.back.last() != Some(&self.f.t) {
@@ -1834,7 +1867,8 @@ impl Session {
         let from = self.app.engine.doc.position();
         let soloed = crate::awake::soloed(self, tool, &args);
         let (call, args) = crate::awake::with(&on, tool, args);
-        let o = self.app.call(&Ctx { actor: "person", ..Ctx::none() }, call, args).map_err(No::Failed)?;
+        let open = self.app.engine.doc.snapshot().active_sequence;
+        let o = self.there(|| self.app.call(&Ctx { actor: "person", ..Ctx::none() }, call, args)).map_err(No::Failed)?;
         let o = crate::awake::result(&on, tool, o);
         // what others show of this timeline is out of sight (G-84)
         if let Some(x) = o.json["shown_in"].as_array().and_then(|v| v.iter().find(|x| !x["of_f"].is_null())) {
@@ -1851,6 +1885,9 @@ impl Session {
         if let Some(t) = crate::size::told(&self.app.engine.doc.snapshot(), &o.json) {
             self.toast(ui, t);
         }
+        if let Some(t) = parted(&o.json) {
+            self.toast(ui, t)
+        }
         if self.app.engine.doc.revision() != rev {
             self.woke.extend(on);
             self.not_seen(soloed);
@@ -1859,9 +1896,12 @@ impl Session {
                 self.revealed = true;
             }
         }
-        let p = self.app.engine.doc.snapshot();
-        self.f.seq = p.active().cloned();
-        self.f.p = p;
+        let now = self.app.engine.doc.snapshot().active_sequence;
+        if now != open {
+            self.own_timeline(now)
+        }
+        self.own_change();
+        self.renew();
         ui.repaint();
         Ok(o)
     }
@@ -1886,10 +1926,15 @@ impl Session {
             let soloed = crate::awake::soloed(self, tool, &args);
             self.not_seen(soloed);
             self.drag_from = doc.position();
-            doc.gesture_begin(label);
+            self.begin_pull(label);
             self.gesture = Some(label.to_string());
         }
         self.quiet = 0;
+        // an edit from elsewhere did not wait any longer and ended it: what is said from here on goes on over that (but for what is counted from where the pull began)
+        let counted = || ["dt", "delta", "by", "frames"].iter().any(|k| !args[*k].is_null()) || args.to_string().contains("\"add\":");
+        if self.gesture.is_some() && phase != EditPhase::Cancel && doc.gesture_base().is_none() && !counted() {
+            self.begin_pull(label)
+        }
         if self.gesture.is_none() {
             let why = self.refusal.clone().unwrap_or_else(|| crate::said::plate("no gesture"));
             if phase.finishes() || phase == EditPhase::Cancel {
@@ -1908,14 +1953,12 @@ impl Session {
                 (self.toggles.bypass, self.bypass_from) = (true, None);
             }
             self.waking.clear();
-            let p = doc.snapshot();
-            self.f.seq = p.active().cloned();
-            self.f.p = p;
+            self.renew();
             return Ok(Out::default());
         }
         let of_photos = if phase.finishes() { crate::photo_desk::to_say(self, tool, &args) } else { None };
         let (call, args) = crate::awake::with(&self.waking, tool, args);
-        let r = self.app.gesture_call(&Ctx { actor: "person", ..Ctx::none() }, call, args).map_err(|e| crate::said::plate(&format!("{e:#}")));
+        let r = self.there(|| self.app.gesture_call(&Ctx { actor: "person", ..Ctx::none() }, call, args)).map_err(|e| crate::said::plate(&format!("{e:#}")));
         let r = r.map(|o| crate::awake::result(&self.waking, tool, o));
         if phase.finishes() {
             if !self.app.light_follows_drag() {
@@ -1927,14 +1970,17 @@ impl Session {
         }
         let p = doc.snapshot();
         if let Some(o) = r.as_ref().ok().filter(|_| phase.finishes()) {
-            self.sized = crate::size::told(&p, &o.json)
+            self.sized = crate::size::told(&p, &o.json).or_else(|| parted(&o.json))
         }
-        self.f.seq = p.active().cloned();
-        self.f.p = p;
+        self.renew();
         if let Some(a) = &of_photos {
             crate::photo_desk::say_step(self, label, tool, a)
         }
         r
+    }
+    /// What is done from here on is one step (a drag, a text that is written live).
+    fn begin_pull(&self, label: &str) {
+        self.app.engine.doc.gesture_begin(label)
     }
     /// At the end of a drag: what it switched on is said, unless every step of it failed.
     fn awoke(&mut self) {
@@ -2374,6 +2420,8 @@ impl Session {
     pub fn take_up(&mut self, seq: Id, was: Option<Aside>) -> Result<()> {
         // (0: none)
         self.app.engine.doc.look(seq)?;
+        self.own_timeline(seq);
+        self.own_change();
         let was = was.filter(|a| a.seq == seq);
         let t = was.as_ref().map_or(Time::ZERO, |a| a.t);
         self.app.engine.playback.set_sequence(seq);

@@ -62,8 +62,10 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[
         for group in p.groups() {
             let key = format!("gen/{group}");
             let name = p.schema();
-            let title = if group.is_empty() { pick(name.en, name.zh) } else { "" };
-            g.plain_group(ui, s, p, group, Head { title, ..Head::new(&key) });
+            // (a group may be called as the section of every generator is: whose it is stands beside it)
+            let own = pick(name.en, name.zh);
+            let (title, note) = if group.is_empty() { (own, "") } else { ("", own) };
+            g.plain_group(ui, s, p, group, Head { title, note, ..Head::new(&key) });
         }
         return;
     }

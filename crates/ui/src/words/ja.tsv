@@ -3627,6 +3627,7 @@ Lens Reflections	レンズの反射
 Lens correction	レンズ補正
 Lens corrections	レンズ補正
 Lens profile: {name}	レンズプロファイル：{name}
+The file names a zoom and not its focal length: look whether lines are straight	ファイルにズームレンズの名前はありますが焦点距離がありません：線がまっすぐか確認してください
 Lens shift	レンズシフト
 Less colour	彩度を下げる
 Let go of what is dragged first	先にドラッグを終えてください
@@ -4018,6 +4019,7 @@ Medium	中
 Megaphone	メガホン
 Memory	メモリ
 Memory for frames	フレーム用メモリ
+Menu	メニュー
 Menu of the subject	主対象のメニュー
 Merge	マージ
 Merge 3D	3Dマージ
@@ -5479,6 +5481,11 @@ Presets saved to {name}	プリセットを {name} に保存しました
 Press	押す
 Press G to grab a still	G を押してスチルを取り込みます
 Press a row to leave it visible	行を押すと表示したままにします
+It has no picture here, so it is covered: choose fewer clips to see it	ここに画像がないため隠されます：クリップを減らすと確認できます
+Perhaps {who} too: press it as well if its picture shows the same person	{who}と同じ人物かもしれません：画像が同一人物なら、こちらも押してください
+Press to leave every picture below visible that you have looked at; scroll to the others	押すと、下の画像のうち確認済みのものをすべて表示したままにします。残りはスクロールして確認してください
+{i} of {n} stay visible	{i}/{n} は表示したまま
+{name}, {i} of {n}	{name}、{i}/{n}
 Press or paint · [ ] size · Esc ends	クリックか塗る · [ ] サイズ · Esc で終了
 Press the new shortcut · ⌫ removes it · Esc cancels	新しいショートカットを押してください · ⌫ で取り除きます · Esc でキャンセルします
 Press to go to this step · press the step you came from to return	押すとこのステップに移動します · 元のステップを押すと戻ります
@@ -7254,6 +7261,7 @@ The faces have not been found yet: Find the faces, in the effect	顔がまだ検
 The fade is longer than {3}	フェードが{3}より長くなっています
 The fades are longer than {1}	フェードが{1}より長くなっています
 The field of view is 1 to 175 degrees	画角は 1〜175 度です
+The field that you were typing into is gone: these letters were not taken	入力していた欄がなくなりました：この文字は入力されませんでした
 The fields of the picture have another size	画像のフィールドのサイズが異なります
 The file and its folder are not there any more	ファイルとそのフォルダがなくなっています
 The file cannot be read	ファイルを読み取れません
@@ -7486,7 +7494,6 @@ The mask covers frames {0} to {1}: make it again for the longer clip	マスク�
 The mask has to be made again	マスクを作成し直す必要があります
 The mask is not on this Mac	マスクはこのMacにありません
 The mask is of another clip	マスクは別のクリップのものです
-The mask is on this Mac	マスクはこのMacにあります
 The masks of {n} windows are not on this Mac, the windows cover nothing: {names}	{n}個のウィンドウのマスクがこのMacにないため、ウィンドウは何も覆いません：{names}
 The master cannot be read: {0}	マスターを読み込めません：{0}
 The master has no pictures	マスターに映像がありません
@@ -8204,6 +8211,8 @@ There is no memory for the encoder	エンコーダ用のメモリがありませ
 There is no microphone	マイクがありません
 There is no modifier {0}	修飾子 {0} はありません
 There is no mosaic	モザイクがありません
+There is no blur	ぼかしがありません
+The clip was not looked at to its end	クリップは最後まで確認されていません
 There is no motion {0}	モーション {0} はありません
 There is no move	動きがありません
 There is no picture to cut from	編集できる画像がありません
@@ -10447,7 +10456,6 @@ Two clips fade into the short one between them: separate all three together	2つ
 {0} is a proxy of this project	{0} はこのプロジェクトのプロキシです
 {0} is a still	{0} はスチルです
 {0} is a subtitle: subtitles follow the clips they are linked to	{0}は字幕です：字幕はリンク先のクリップに追従します
-{0} is a text: a control cannot set it	{0}はテキストです：コントロールでは設定できません
 {0} is a title: place it on the timeline	{0} はタイトルです：タイムラインに配置してください
 {0} is a word	{0} は文字列です
 {0} is a word of Pounce	{0}はPounceの予約語です
@@ -14091,3 +14099,89 @@ Menu at the pointer	ポインタの位置のメニュー
 Opens the menu of the place where the pointer is, as a right click there does, also where nothing is chosen.	ポインタのある場所のメニューを開きます。そこで右クリックしたときと同じで、何も選択されていなくても開きます。
 macOS uses {key} for the brightness of the display unless that is turned off in System Settings › Keyboard › Keyboard Shortcuts › Display	macOSは{key}をディスプレイの明るさの調整に使います。「システム設定」›「キーボード」›「キーボードショートカット」›「ディスプレイ」でオフにしていない場合です
 The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.	アウトラインを作り直しました。以前のバージョンで作成したものは位置が変わることがあります。確認してください。
+Found again as this version finds it. Undo brings back what was there.	このバージョンの方法で検出し直しました。取り消すと元の結果に戻ります。
+It is as this version finds it already	すでにこのバージョンで検出した結果です
+Find again	もう一度検出
+What was pressed on in {0} does not stand out there any more	{0}でクリックしたものは見分けられなくなっています
+{name} of what you work on	編集中の対象の{name}
+{what} of {name} was changed, which is not shown here	{name}の{what}を変更しました。ここには表示されていません
+It has no effect of this kind	この種類のエフェクトがありません
+Select a window first	先にウィンドウを選択してください
+Select a transition first	先にトランジションを選択してください
+Height of the source timeline	ソースタイムラインの高さ
+{what}. Not shown here: {photos}	{what}。ここに表示されていない写真：{photos}
+Forget this place	この場所を消去
+Two things can be meant where you pressed: this takes the other one, pressed once more the first	クリックした場所では二つのものが考えられます。もう一方に切り替え、もう一度押すと最初のものに戻ります
+Something else meant? Press Another result, below the masks	別のものでしたか？ マスクの下の「別の結果」を押してください
+Nothing else stands out there: paint over all of the thing, or mend the mask with Paint and Erase	そこにはほかに見分けられるものがありません。全体を塗るか、「ペイント」と「消去」でマスクを直してください
+Nothing in this mask was pressed on	このマスクにはクリックして選んだものがありません
+The mask was changed meanwhile: press Another result once more	その間にマスクが変更されました。もう一度「別の結果」を押してください
+A control cannot set a text	コントロールではテキストを設定できません
+A control cannot set a colour	コントロールではカラーを設定できません
+Controls are for values of clips, photos and the mixer	コントロールで操作できるのは、クリップ、写真、ミキサーの値です
+A control cannot be used for this value	この値にはコントロールを使えません
+{0} is at {1}: move the control there first	{0}は現在{1}です：先にコントロールをその位置まで動かしてください
+Only for photos, not for film	写真専用で、動画には使えません
+{0} has no effect of this kind	{0}にはこの種類のエフェクトがありません
+{0} sends nothing to {1}	{0}から{1}へのセンドはありません
+{name} has no {what}	{name}に「{what}」はありません
+{name} has no effect of this kind	{name}にはこの種類のエフェクトがありません
+{name}: {n} steps, for what it was recorded on: {what}	{name}：{n}ステップ、記録したときの対象に適用：{what}
+{n} is not there any more	{n} はもうありません
+{n} clips have grades of their own now: this step gave each another one. The shared version “{name}” is as it was	{n} 個のクリップはそれぞれ独自のグレードになりました：この操作で別々のグレードになったためです。共有バージョン「{name}」は元のままです
+“{name}” is now a node of each of these {n} clips by itself: this step made it another one in each	「{name}」はこれら {n} 個のクリップそれぞれのノードになりました：この操作でクリップごとに異なるものになったためです
+These clips share {0} and have this change already	これらのクリップは{0}を共有しており、この変更はすでに反映されています
+The profile is of another part of the sensor, and was fitted to the one that this recording uses	プロファイルはセンサーの別の範囲のもので、この素材が使う範囲に合わせて換算しました
+The profile may be of another part of the sensor: look whether lines are straight	プロファイルはセンサーの別の範囲のものかもしれません：直線がまっすぐか確認してください
+Covered · nobody looked at {names}	隠しました · 確認していないもの: {names}
+Covered. Every finished picture is looked at now	隠しました。仕上がった映像を1枚ずつ確認しています
+Not looked at: {name} · {why}	未確認: {name} · {why}
+a title	タイトルです
+a generated picture	生成された映像です
+an adjustment clip changes what is below it	調整クリップは下にある映像を変えるものです
+its media is offline	メディアがオフラインです
+its pictures cannot be read	映像を読み込めません
+an effect draws another picture over it	エフェクトが別の映像を重ねています
+Somebody whose face was not found: {name}	顔が見つからなかった人: {name}
+Faces below {n} % of the height of the picture may be missed: look at wide shots yourself	画面の高さの{n}%より小さい顔は見落とすことがあります。引きの映像はご自分で確認してください
+Perhaps a face: it was seen in one picture	顔かもしれません: 1枚の画像だけで見つかりました
+Still seen in the finished pictures: {n}	仕上がった映像にまだ見えている人: {n}
+Nobody else is seen in the finished pictures	仕上がった映像にほかの人は見えません
+Still seen	まだ見えています
+Press to go there. Find looks again, also at who is seen here	クリックするとそこへ移動します。検索し直すと、ここに見えている人も調べます
+The finished pictures were not all looked at	仕上がった映像をすべては確認していません
+Part of a face is seen	顔の一部が見えています
+A number plate can be read: {text}	ナンバープレートが読めます: {text}
+A screen is seen	画面が見えています
+Somebody, and no face was found	人がいますが、顔は見つかりませんでした
+Writing is seen	文字が見えています
+Something flat shows something	平らなものに何かが表示されています
+Perhaps a number plate	ナンバープレートかもしれません
+Something was not recognised here and may not be covered	ここで認識できなかったものがあり、隠れていない可能性があります
+{n} frames were not looked at, and somebody may be seen there: choose Cover faces, plates and screens again ({names})	{n} フレームが確認されておらず、誰かが映っているかもしれません：「顔・ナンバー・画面を隠す」をもう一度選んでください（{names}）
+{n} covers hide nothing: switch their nodes on, or delete them ({names})	{n} 個の目隠しが何も隠していません：ノードを有効にするか、削除してください（{names}）
+Covered by an earlier version of Pounce: look at every picture, or cover again ({names})	以前のバージョンの Pounce で隠されています：すべての画面を確認するか、隠し直してください（{names}）
+Rendered without grades, and so without covers: what they hide is seen ({names})	グレードなしでレンダリングするため、隠した部分も見えます（{names}）
+Covered clips get no handles where nobody looked: make them longer, cover them again and trim them back ({names})	隠したクリップには、確認されていない部分のハンドルが付きません：クリップを伸ばして隠し直し、元に戻してください（{names}）
+Files at the rate of the recording have frames that nobody looked at: look at them, or render at the rate of the timeline ({names})	素材のフレームレートのファイルには、確認されていないフレームがあります：確認するか、タイムラインのフレームレートでレンダリングしてください（{names}）
+A clip that came later shows the same recording: find again	あとから加えたクリップが同じ素材を表示しています。もう一度検索してください
+The clip's own grade is set aside, and a cover in it would not be seen	クリップ自身のグレードが使われていないため、隠しても表示されません
+The review is of another timeline	この確認結果は別のタイムラインのものです
+The timeline inside of the clip is missing	クリップの中のタイムラインがありません
+The clip shows an angle that is not there	クリップが表示しているアングルがありません
+There is nothing inside of the clip	クリップの中に何もありません
+A picture of {0} inside of the clip is not there	クリップの中の{0}の映像がありません
+{name} was moved, and its covers stayed where they were	{name}を動かしましたが、隠している部分は元の位置のままです
+{name} shows pictures that nobody looked at	{name}に、まだ確認していない映像が含まれています
+{name} has lost covers	{name}の隠していた部分がなくなりました
+{n} covered clips were changed: look at them again	隠したクリップ{n}個に変更があります。もう一度確認してください
+somebody may be seen	誰かが見えている可能性があります
+Check again	もう一度確認
+Changed since it was looked at	確認したあとに変更されています
+Nobody else is seen, but not all could be judged	ほかの人は見えませんが、判断できない箇所があります
+Plates narrower than {n} % of the picture and screens below {m} % may be missed too	画面の幅の{n}%より狭いナンバープレートや{m}%より小さい画面も見落とすことがあります
+Not looked at, as it cannot be read: {names}	読み込めないため未確認: {names}
+Still seen: {names}	まだ見えています: {names}
+Somebody, and no face was found: {names}	人がいますが、顔は見つかりませんでした: {names}
+Faces below {n} % of the height may be missed	画面の高さの{n}%より小さい顔は見落とすことがあります
+Changed while it was looked at: it is looked at again	確認中に変更されたため、もう一度確認します

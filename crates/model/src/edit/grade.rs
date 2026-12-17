@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Node spacing in the graph editor.
-const GRID: [f32; 2] = [160.0, 110.0];
+pub(super) const GRID: [f32; 2] = [160.0, 110.0];
 
 fn mixes(k: NodeType) -> bool {
     matches!(k, NodeType::Parallel | NodeType::Layer)
@@ -471,9 +471,11 @@ pub fn node_later(n: &Node, by: Time) -> Node {
     n
 }
 /// Deep copy with fresh node ids onto each clip (audio clips in the list are skipped). `from`: where the keyframes of `g` count from (`Clip::key_origin` of
-/// the clip it was taken from); they keep their distance from the head. None: they stay at the times they have.
+/// the clip it was taken from); they keep their distance from the head. None: they stay at the times they have. What covers somebody in a clip stays in it, and
+/// what covers somebody in the one that the grade is of does not come along: it would lie where somebody was there.
 pub fn set_grade(p: &mut Project, seq: Id, clips: &[Id], g: &Grade, from: Option<Time>) -> Result<()> {
     ensure!(topo_order(g).is_some(), "the grade has a cycle");
+    let g = &*super::without_covers(g);
     in_place(p, seq, |e| {
         let sel: Vec<_> = e.select(clips, false)?.into_iter().filter(|s| s.tr.0 != TrackKind::Audio).collect();
         ensure!(!sel.is_empty(), "audio clips have no grade: select a video clip");
@@ -483,10 +485,22 @@ pub fn set_grade(p: &mut Project, seq: Id, clips: &[Id], g: &Grade, from: Option
             if by.0 != 0 {
                 g.nodes.iter_mut().for_each(|n| *n = node_later(n, by));
             }
+            if let Some(own) = &e.c(s.tr, s.i).grade {
+                super::keep_covers(&mut g, own)
+            }
             e.cm(s.tr, s.i).grade = Some(Arc::new(g));
         }
         Ok(())
     })
+}
+/// The grade of a clip is taken away, but for what covers somebody in it.
+pub fn reset_grade(p: &mut Project, seq: Id, clip: Id) -> Result<()> {
+    let was = p.clip_mut(seq, clip)?.grade.take();
+    let Some(own) = was.filter(|g| g.nodes.iter().any(super::is_cover)) else { return Ok(()) };
+    let mut g = default_grade(p);
+    super::keep_covers(&mut g, &own);
+    p.clip_mut(seq, clip)?.grade = Some(Arc::new(g));
+    Ok(())
 }
 
 // ------------------------------------------------------------------ graph edits
@@ -941,6 +955,8 @@ fn paste_copies(p: &mut Project, seq: Id, clip: Id, of: GraphOf, nodes: &[Node],
         map.iter().for_each(|(a, b)| crate::copies::of(*a, *b));
         let mut copies = nodes.to_vec();
         for n in &mut copies {
+            // (a node that covers somebody is a node like others where it is pasted)
+            n.hides.clear();
             n.windows.iter_mut().for_each(|w| w.id = p.new_id());
         }
         // what stands inside a copied compound node goes into the copy of it, with its wires; the rest into the graph that is meant

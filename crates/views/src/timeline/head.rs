@@ -147,6 +147,11 @@ impl Heads {
             ui.draw.push_clip(part);
             for l in &g.lanes {
                 if (l.kind == TrackKind::Audio) == (part == g.audio_head) && l.head.b() > part.y && l.head.y < part.b() {
+                    if ui.recording() {
+                        // (what lies in it is told as of this track: `core::speak`)
+                        let own = if automatic_name(&l.track.name) { String::new() } else { format!(" {}", l.track.name) };
+                        ui.node(pn_ui::prelude::Id::NONE, l.label(), l.head, Role::Group, &format!("{}{own}", l.label()), |_| {});
+                    }
                     ui.push_scope(l.label());
                     let gid = ui.id_of("buttons");
                     ui.focus_group(gid, |ui| self.one(ui, s, g, l, tv, &mut asks));

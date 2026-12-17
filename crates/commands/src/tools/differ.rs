@@ -147,7 +147,11 @@ fn changed(v: Value, patch: &Value, what: &str) -> Result<Value> {
     ensure!(patch["to"] == json!(hash(&v)), "patch: what came out is not what the difference leads to; nothing was changed");
     Ok(v)
 }
+/// (What it is applied to is read before it is put in: where somebody has changed that meanwhile it is asked again whether it is what the change begins with.)
 fn apply(app: &App, a: &Args) -> Result<Out> {
+    app.of_what_is(|| applied(app, a))
+}
+fn applied(app: &App, a: &Args) -> Result<Out> {
     let patch = a.get("patch").filter(|p| p.is_object()).context("'patch' is required: the difference that compare(as=json) gives")?.clone();
     const KNOWN: [&str; 6] = ["of", "at", "from", "to", "change", "by"];
     if let Some(k) = patch.as_object().into_iter().flatten().map(|x| x.0).find(|k| !KNOWN.contains(&k.as_str())) {
@@ -160,7 +164,9 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
             let new = project_of(changed(content(&p)?, &patch, "the project")?)?;
             // (a difference that changes a record of whose voice may be used is the person's to apply)
             pn_model::decisions::check(&p, &Project { uuid: p.uuid.clone(), consents: new.consents.clone(), ..Default::default() })?;
+            pn_base::fault::step("read");
             let (_, info) = app.mutate(a, "Apply difference", |q| {
+                crate::as_read(q.is_as(&p))?;
                 let (keep, home, ui) = (q.snapshots.clone(), q.handoffs.clone(), q.ui.clone());
                 crate::versions::bring_back(q, new);
                 (q.snapshots, q.handoffs, q.ui) = (keep, home, ui);
@@ -174,7 +180,9 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
             let q = p.seq(id).with_context(|| format!("no {at}"))?;
             let new: Sequence = serde_json::from_value(changed(serde_json::to_value(&**q)?, &patch, at)?).context("patch: this is no timeline any more")?;
             ensure!(new.id == id, "patch: the difference makes another timeline of it");
+            pn_base::fault::step("read");
             let (_, info) = app.mutate(a, "Apply difference", |p| {
+                crate::as_read(p.seq(id).is_some_and(|s| **s == **q))?;
                 *p.seq_mut(id)? = new;
                 Ok(())
             })?;
@@ -191,7 +199,9 @@ fn apply(app: &App, a: &Args) -> Result<Out> {
             let sid = seq.id;
             // (it is also of whoever made the grade that it leads to)
             pn_model::by_ai::made_with(&patch["by"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect::<Vec<_>>());
+            pn_base::fault::step("read");
             let (_, info) = app.mutate(a, "Apply difference", |p| {
+                crate::as_read(p.clip_mut(sid, id)?.grade == c.grade)?;
                 // the nodes that are there keep their numbers, those that come get new ones
                 let count = new.nodes.len();
                 let held: usize = new.nodes.iter().map(|n| n.windows.len()).sum();

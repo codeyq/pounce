@@ -250,20 +250,29 @@ fn lib() -> Result<Lib> {
     static S: OnceLock<String> = OnceLock::new();
     gpu().compile("viewer", S.get_or_init(|| format!("{}\n{}", pn_color::MSL, include_str!("shaders/viewer.metal"))))
 }
-fn pso(f: Fmt, soft: bool) -> Result<RenderPso> {
-    gpu().render_pipeline(&lib()?, &PipelineDesc { vs: "vw_vs", fs: "vw_fs", color: &[f], blend: Blend::Premul, constants: &[(0, Const::Bool(soft))] })
+/// Which of the shaders: `One` is a single picture in all of its channels without video levels, `Soft` a split that is soft.
+#[derive(Copy, Clone, PartialEq)]
+enum Way {
+    One,
+    Any,
+    Soft,
+}
+fn pso(f: Fmt, way: Way) -> Result<RenderPso> {
+    let constants = [(0, Const::Bool(way == Way::Soft)), (1, Const::Bool(way == Way::One))];
+    gpu().render_pipeline(&lib()?, &PipelineDesc { vs: "vw_vs", fs: "vw_fs", color: &[f], blend: Blend::Premul, constants: &constants })
 }
 pub(crate) fn kernel(name: &str) -> Result<ComputePso> {
     gpu().compute_pipeline(&lib()?, name, &[])
 }
 /// Compile the pipelines for a target format ahead of first use.
 pub fn warm(f: Fmt) -> Result<()> {
-    pso(f, false)?;
+    pso(f, Way::One)?;
     kernel("vw_scale")?;
     kernel("vw_scale_line")?;
     kernel("vw_lut")?;
     kernel("vw_probe")?;
-    pso(f, true).map(|_| ())
+    pso(f, Way::Any)?;
+    pso(f, Way::Soft).map(|_| ())
 }
 fn layer_gamut(wide: bool) -> Gamut {
     if wide { Gamut::P3D65 } else { Gamut::Rec709 }
@@ -622,7 +631,13 @@ impl Viewer {
         u.sel[2] = p.lut.is_some() as u32;
         let lut = p.lut.as_ref().map_or_else(|| crate::luts::LutStore::global().dummy(), |l| l.0.clone());
         let raw = [src.tex.clone(), still.map_or(&src.tex, |s| &s.tex).clone()];
-        Ok(Prepared { pso: pso(f, u.sel[1] == 1 && u.split[2] > 0.0)?, u, t, raw, scissor, levels: levels(p.video.as_deref(), p.screen.wide), lut })
+        let levels = levels(p.video.as_deref(), p.screen.wide);
+        let way = match () {
+            _ if u.sel[1] == 1 && u.split[2] > 0.0 => Way::Soft,
+            _ if u.sel[0] == Channel::Color as u32 && u.sel[1] == 0 && levels[0][0] == 0.0 => Way::One,
+            _ => Way::Any,
+        };
+        Ok(Prepared { pso: pso(f, way)?, u, t, raw, scissor, levels, lut })
     }
     /// Prepare and draw over the existing contents of `target`.
     pub fn draw(&mut self, cmd: &mut Cmd, q: &Queue, src: &Source, still: Option<&Source>, p: &ViewerParams, target: &Tex) -> Result<()> {

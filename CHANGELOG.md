@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## 0.20.0 (preview) — 2026-12-17
+
+- Cover faces, plates and screens: every time that somebody is seen has its picture in the list, small faces far away are found, and transitions, compound and multicam clips are looked into; what was not looked at is said. It takes longer. Films that you covered with an earlier version: cover them again and watch them to the end. 人脸、车牌、屏幕打码：每个人每次出现都有一张画面列在清单里，能找到远处的小脸，转场、复合片段和多机位片段也会查看；没有查看过的会说明。需要的时间变长了。用以前的版本打过码的影片，请重新打码，并把成片从头看到尾。
+- The undo history comes back after Save As, after snapshots are removed and in projects kept in step between computers. Large projects: edits and snapshots are faster. “另存为”、删除快照之后，以及在几台电脑间同步的项目里，以前的撤销步骤都能恢复。大项目：编辑和快照更快。
+- Photos: what you type for a photo stays with it when the next one arrives from the camera; where a press can mean two things, Another result takes the other one. 照片：正在给照片输入的文字，不会因为相机传来下一张而丢失；点选可能有两种理解时，“另一个结果”换成另一个。
+- A knob or fader that has learnt a value is the slider of that value for what you look at, and does nothing where there is none. Picture and sound stay together on 60 Hz displays and on the whole display; the viewer draws faster. 学过的旋钮和推子等于你正在看的内容里的那个滑块，没有对应的滑块时什么都不改。在 60 Hz 屏幕和全屏播放时，画面和声音保持同步；检视器显示更快。
+- A preview; not notarised by Apple; known limits: [troubleshooting](docs/manual/troubleshooting.md). 预览版；没有经过苹果公证；已知限制见[手册](docs/manual/zh-CN/troubleshooting.md)。
+
 ## 0.19.0 (preview) — 2026-12-16
 
 - Photos: make a book of an album: a cover, one or two photos to a page, page numbers. Apple Maps on the photo map is a switch of its own (Settings, Connections), off at first. 照片：把相册做成照片书，带封面、每页一到两张、页码。照片地图使用 Apple 地图有了单独的开关（设置 · 连接），默认关闭。

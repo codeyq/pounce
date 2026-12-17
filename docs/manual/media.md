@@ -85,7 +85,7 @@ The search of the Pool takes words, and fields such as `cam:zf`, `space:nlog`, `
 | Sharpness, exposure, shake, closed eyes | Judge quality and Find best frames, in the menu of media items |
 | Shot size, people, main colours | `media_analyze` with `shot_type` and `write`; the Inspector shows them |
 | Slates | `media_analyze` with `slate` and `write`: scene, shot, take, roll and production, where a slate can be read at the head or the tail |
-| Faces | `media_analyze` with `faces`: followed and grouped by person over all footage; with names they are found by `person:` |
+| Faces | `media_analyze` with `faces`: followed and grouped by person over all footage, as far as faces can be told apart: look at the groups; with names they are found by `person:`. Names that are there stay, an empty one takes a name away |
 | Text and things in the picture | Find text and things, in the menu of media items. Type a word of a sign into the search: the recording is found, the source viewer stands where the word is seen, and a box lies on it. `seen:exit` looks in pictures alone |
 | The best of several takes | Compare takes, in the menu of media items that are transcribed: every line that is said more than once, the best reading first, with the reasons |
 | Speech, music, crowd, effects, silence | `media_analyze` with `sound` and `write`; found by `sound:speech` |

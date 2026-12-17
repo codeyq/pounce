@@ -193,20 +193,31 @@ fn line(v: &[Atom]) -> String {
     }
     out
 }
+/// A piece that is longer than a line, in pieces that are not: what must not begin a line takes what stands before it along, and what must not end one goes with what follows.
 fn force(a: Atom, most: f32, wide: bool) -> Vec<Atom> {
     if units(&a.text, wide) <= most {
         return vec![a];
     }
-    let mut out = vec![Atom { text: String::new(), ..a.clone() }];
+    let of = |v: &[char]| v.iter().map(|c| units(c.encode_utf8(&mut [0; 4]), wide)).sum::<f32>();
+    let mut out = vec![];
+    let (mut l, mut space, mut cost): (Vec<char>, bool, f32) = (vec![], a.space, a.cost);
     for c in a.text.chars() {
-        let full = out.last().is_some_and(|l| units(&l.text, wide) + units(&c.to_string(), wide) > most);
-        if full && !NO_START.contains(c) {
-            out.push(Atom { text: String::new(), space: false, cost: 12.0 })
+        l.push(c);
+        if of(&l) <= most {
+            continue;
         }
-        if let Some(l) = out.last_mut() {
-            l.text.push(c)
-        }
+        let may = |i: &usize| {
+            let before = l[..*i].iter().rev().find(|c| !blank(**c));
+            !blank(l[*i]) && !NO_START.contains(l[*i]) && before.is_some_and(|b| !NO_END.contains(*b)) && of(&l[*i..]) <= most
+        };
+        // (more marks in a row than a line has room for hang over its end: no text has them)
+        let Some(i) = (1..l.len()).rev().find(may) else { continue };
+        let rest = l.split_off(i);
+        out.push(Atom { text: l.iter().collect::<String>().trim_end().into(), space, cost });
+        (space, cost) = (blank(l[i - 1]), 12.0);
+        l = rest
     }
+    out.push(Atom { text: l.into_iter().collect(), space, cost });
     out
 }
 /// The lines of a text as one: a break is a space where a space belongs.
@@ -237,12 +248,18 @@ mod tests {
         assert!(!v[0].ends_with("the") && !v[0].ends_with("to"), "{v:?}");
         assert_eq!(lines("far too long for two lines of ten", None, 10.0, 2, false), None);
         assert_eq!(l("Donaudampfschifffahrtsgesellschaft", 20.0).concat(), "Donaudampfschifffahrtsgesellschaft");
+        // a word that is as long as a line, with its mark (in French behind a space): the mark neither begins a line nor makes it longer
+        assert_eq!(lines("C'est vraiment incroyablement !", None, 14.0, 3, false).unwrap(), ["C'est vraiment", "incroyablemen", "t !"]);
+        assert_eq!(l("Donaudampfschiff,", 16.0), ["Donaudampfschif", "f,"]);
     }
     #[test]
     fn chinese() {
         let l = |s: &str| lines(s, None, 16.0, 2, true).unwrap();
         assert_eq!(l("日出之前，山谷里一片寂静。"), ["日出之前，山谷里一片寂静。"]);
         assert_eq!(l("第一缕光落在山顶，短短几分钟，一切都变成了金色。"), ["第一缕光落在山顶，", "短短几分钟，一切都变成了金色。"]);
+        // marks in a row, behind a word that they make longer than a line: they stay with its end, and no line begins with the space between them
+        let v = lines("a aaaaaa 。。。」 」。」。 ，", None, 12.0, 4, true).unwrap();
+        assert_eq!(v, ["a aaaaa", "a 。。。」 」。」。 ，"]);
         // known words are not broken
         let text = "我们在沙漠与城市之间渐渐忘记了今天的日期是哪一天";
         let words = ["我们", "在", "沙漠", "与", "城市", "之间", "渐渐", "忘记", "了", "今天", "的", "日期", "是", "哪", "一天"];
@@ -271,13 +288,25 @@ mod tests {
     proptest! {
         #[test]
         fn lines_hold_the_text_and_the_rules(s in "[a-d]{1,5}( [a-d]{1,9}|[一-十，。「」]{1,6}| ){0,12}") {
+            // (the characters are drawn one by one, so that a dozen marks in a row come as often as a dozen words. No text has more of them than a line has room for, and what may not be
+            // parted then has no place: those are left out, down to the last mark that fits)
+            let (mut whole, mut most) = (String::new(), 0f32);
+            for c in s.chars() {
+                let before = whole.chars().rev().find(|c| !c.is_whitespace());
+                if !c.is_whitespace() && !NO_START.contains(c) && before.is_none_or(|b| !NO_END.contains(b)) {
+                    whole.clear()
+                }
+                whole.push(c);
+                most = most.max(units(whole.trim(), true))
+            }
+            prop_assume!(most <= 12.0);
             for (most, n, wide) in [(16.0, 2, true), (42.0, 2, false), (12.0, 4, true)] {
                 let Some(v) = lines(&s, None, most, n, wide) else { continue };
                 prop_assert!(v.len() <= n);
                 let solid_text = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
                 prop_assert_eq!(solid_text(&v.concat()), solid_text(&s));
                 for l in &v {
-                    prop_assert!(units(l, wide) <= most + 6.0 && l.trim() == l);
+                    prop_assert!(units(l, wide) <= most && l.trim() == l, "{:?}", v);
                 }
                 for l in v.iter().skip(1) {
                     prop_assert!(!l.starts_with(['，', '。', '」']), "{:?}", v);

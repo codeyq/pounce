@@ -25,11 +25,6 @@ pub(super) struct Win {
     pub surface: Surface,
     link: Retained<CADisplayLink>,
     _delegate: Retained<WinDelegate>,
-    /// Some of it can be seen.
-    visible: Cell<bool>,
-    /// Its display refreshed since the last frame was presented; a frame was built in between.
-    pub due: Cell<bool>,
-    pub pending: Cell<bool>,
     pub waits: Cell<u32>,
     /// The person wants it closed.
     close: Cell<bool>,
@@ -74,15 +69,13 @@ define_class!(
         }
         #[unsafe(method(windowDidChangeOcclusionState:))]
         fn occlusion(&self, _n: &NSNotification) {
-            let on = with(self.id(), |w| {
-                let on = w.window.occlusionState().contains(NSWindowOcclusionState::Visible);
-                w.visible.set(on);
-                on
-            });
+            let on = with(self.id(), |w| w.window.occlusionState().contains(NSWindowOcclusionState::Visible));
+            if let Some(on) = on {
+                g(|s| s.turns.borrow_mut().see(self.id(), on))
+            }
             if self.id().is_main() {
                 frame::set_visible(on.unwrap_or(true));
             } else if on == Some(true) {
-                with(self.id(), |w| w.due.set(true));
                 frame::request();
             }
         }
@@ -192,6 +185,11 @@ pub(super) fn of_link(link: &objc2::runtime::AnyObject) -> Option<WindowId> {
 pub(super) fn refresh_of(id: WindowId) -> Option<(f64, f64)> {
     with(id, |w| (w.link.targetTimestamp(), w.link.targetTimestamp() - w.link.timestamp()))
 }
+/// The next refresh of that display, also between two of them.
+pub(super) fn next_refresh(id: WindowId) -> Option<(f64, f64)> {
+    let (at, lasts) = refresh_of(id)?;
+    Some((crate::presented::next(at, lasts, objc2_quartz_core::CACurrentMediaTime()), lasts))
+}
 /// Window under a point of the screen.
 pub(super) fn at_screen(p: NSPoint) -> Option<WindowId> {
     let mtm = MainThreadMarker::new()?;
@@ -206,23 +204,20 @@ pub(super) fn at_screen(p: NSPoint) -> Option<WindowId> {
 }
 /// The link that sets the pace is not ticking: the main window's, or any when that one is covered.
 pub(super) fn paused() -> bool {
-    let main = with_win(|w| w.visible.get().then(|| w.link.isPaused())).flatten();
+    let main = with_win(|w| seen(w).then(|| w.link.isPaused())).flatten();
     main.unwrap_or_else(|| {
         let mut all = true;
         each(|w| all &= w.link.isPaused());
         all
     })
 }
-pub(super) fn visible(id: WindowId) -> bool {
-    with(id, seen).unwrap_or(false)
-}
 pub(super) fn seen(w: &Win) -> bool {
-    w.visible.get()
+    g(|s| s.turns.borrow().seen(w.id))
 }
 /// Pause or start the links. Those of covered windows stay paused, and those that still have a frame to show keep ticking.
 pub(super) fn pause_links(on: bool) {
     each(|w| {
-        let on = on && !w.pending.get() || !w.visible.get();
+        let on = on && !g(|s| s.turns.borrow().pending(w.id)) || !seen(w);
         if w.link.isPaused() != on {
             w.link.setPaused(on);
         }
@@ -246,6 +241,7 @@ pub(super) fn create(mtm: MainThreadMarker, o: &RunOpts) {
         restore_frame(&win, mtm);
     }
     g(|s| s.wins.borrow_mut().insert(0, win));
+    g(|s| s.turns.borrow_mut().open(WindowId::MAIN));
     resized(WindowId::MAIN, false);
 }
 /// Open a further window (outside of frames).
@@ -284,6 +280,7 @@ fn open(id: WindowId, key: &str, o: &WindowOpts) {
     };
     let w = win.window.clone();
     g(|s| s.wins.borrow_mut().push(win));
+    g(|s| s.turns.borrow_mut().open(id));
     w.orderFrontRegardless();
     resized(id, false);
     frame::request();
@@ -297,6 +294,8 @@ fn close(id: WindowId) {
     }) else {
         return;
     };
+    g(|s| s.turns.borrow_mut().close(id));
+    crate::presented::closed(id);
     w.link.invalidate();
     w.window.setDelegate(None);
     w.window.orderOut(None);
@@ -363,9 +362,6 @@ fn make(mtm: MainThreadMarker, id: WindowId, key: &str, o: &WindowOpts, r: NSRec
         surface,
         link,
         _delegate: d,
-        visible: Cell::new(true),
-        due: Cell::new(true),
-        pending: Cell::new(false),
         waits: Cell::new(0),
         close: Cell::new(false),
     }
@@ -463,7 +459,7 @@ pub(super) fn resized(id: WindowId, live: bool) {
     })
     .unwrap_or(false);
     if changed {
-        with(id, |w| w.due.set(true));
+        g(|s| s.turns.borrow_mut().at_once(id));
         if live || g(|s| s.core.try_borrow().is_ok_and(|c| c.is_some())) {
             // The new size is drawn in the same transaction that resizes the window: nothing stretches or flickers.
             frame::run();

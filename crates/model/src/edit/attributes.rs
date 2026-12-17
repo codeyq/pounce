@@ -264,7 +264,10 @@ pub fn remove_attributes(p: &mut Project, seq: Id, clips: &[Id], what: &Attribut
                         if (a.grade || a.pipeline) && n.grade.is_some() {
                             let mut g = n.grade.as_ref().map(|g| Grade::clone(g)).unwrap_or_default();
                             if a.grade {
-                                g = Grade { pipeline: g.pipeline, ..Default::default() };
+                                // (what covers somebody stays)
+                                let own = g;
+                                g = Grade { pipeline: own.pipeline.clone(), ..Default::default() };
+                                super::keep_covers(&mut g, &own)
                             }
                             if a.pipeline {
                                 g.pipeline = Default::default();

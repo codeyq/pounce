@@ -9,6 +9,8 @@ pub struct Part {
     pub name: String,
     /// Frames before and after the clip that its source has.
     pub handles: (i64, i64),
+    /// And those that it has not, as nobody has looked at them and somebody in the clip is covered.
+    pub less: (i64, i64),
     pub seq: Sequence,
 }
 /// What an individual render writes: the clips of files on tracks that are seen, in the order of their beginnings. Clips that lie partly in the
@@ -57,7 +59,9 @@ pub fn parts(p: &Project, seq: &Sequence, range: (i64, i64), s: &ExportSettings,
             (None, Some(q)) => (q.rate, q.width & !1, q.height & !1),
             _ => (seq.rate, seq.width, seq.height),
         };
-        let handles = reach(p, t, c, rate, s.handles as i64);
+        let there = reach(p, t, c, rate, s.handles as i64);
+        // (of a covered clip as far as somebody looked at it: who is seen beyond that nobody knows)
+        let handles = pn_model::looked::beyond(p, c, rate, there);
         let mut one = (***c).clone();
         // transitions belong to the timeline
         (one.head, one.tail) = (None, None);
@@ -126,7 +130,7 @@ pub fn parts(p: &Project, seq: &Sequence, range: (i64, i64), s: &ExportSettings,
                 r.audio.push(Arc::new(Track { clips: mine, ..(**at).clone() }));
             }
         }
-        out.push(Part { clip: c.id, name: unique, handles, seq: r });
+        out.push(Part { clip: c.id, name: unique, handles, less: (there.0 - handles.0, there.1 - handles.1), seq: r });
     }
     out
 }

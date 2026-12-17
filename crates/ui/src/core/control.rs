@@ -65,7 +65,8 @@ impl Ui {
         let p = self.input.mouse;
         let here = |n: &&Node| n.win == self.input.win && (n.visible.contains(p) || n.hit.contains(p)) && n.layer == self.m.hot_layer;
         let meant = |n: &&Node| is_control(n.role) || n.role == Role::Group && !n.addr.is_empty();
-        let hot = self.m.nodes.iter().find(|n| n.id == self.m.hot && !n.id.is_none() && here(n) && is_control(n.role));
+        // (the head of a section is pressed and is no control by its role)
+        let hot = self.m.nodes.iter().find(|n| n.id == self.m.hot && !n.id.is_none() && here(n) && (is_control(n.role) || n.role == Role::Group));
         // (something without a node of its own: what lies about it, the smallest)
         let about = || self.m.nodes.iter().filter(here).filter(meant).min_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)));
         hot.or_else(about).filter(|n| n.role != Role::MenuItem).cloned()

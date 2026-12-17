@@ -380,6 +380,10 @@ impl CmdRun {
     pub fn held_by(&self) -> Option<u32> {
         self.held.as_ref().map(|h| h.by)
     }
+    /// A command of the person is carried out in this pass, or is still to be.
+    pub fn waits_for_person(&self) -> bool {
+        self.queue.iter().any(|c| c.by == 0) || self.cur.is_some() && self.by == 0
+    }
     /// Who ran the next command.
     pub fn next_by(&self) -> Option<u32> {
         self.queue.front().map(|c| c.by)
@@ -638,6 +642,14 @@ impl Ui {
         // A press while a quasimode is held makes it one, whatever its length.
         if self.input.pressed.is_some() && self.m.cmd.held.as_ref().is_some_and(|h| !h.eager) {
             self.use_quasimode();
+        }
+        // Escape in the middle of a pull that nobody took ends the pull, whatever it is (G-26, G-61): what is pulled hears it in the next pass (`Response::cancelled`,
+        // `Ui::put_back`), and nothing else goes a step back.
+        if let Some(a) = self.m.active.filter(|a| a.dragging && self.m.dnd.is_none()) {
+            if self.input.take(Mods::NONE, Key::Escape) {
+                (self.m.active, self.m.cancelled_next) = (None, a.id);
+                self.relayout();
+            }
         }
         // Escape ends a held quasimode before it goes up the subject path (G-26).
         if self.m.cmd.held.is_some() && !self.m.doer.taking && self.input.take(Mods::NONE, Key::Escape) {

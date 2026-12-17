@@ -21,8 +21,9 @@ pub(crate) struct Doer {
     pub taking: bool,
     /// Who gave the keyboard to what has it, or typed last.
     pub keys: u32,
-    /// Last frame in which the person did something.
+    /// Last frame in which the person did something, and when it was.
     person: u64,
+    pub person_at: f64,
     /// The last request that did something.
     last: u32,
     /// The same, since the person last pressed a key or a button: what it has left at the keyboard is not theirs.
@@ -190,6 +191,9 @@ impl Ui {
         });
         if by == 0 && self.m.doer.by != 0 {
             self.input.mods = self.m.doer.mods;
+        }
+        if by == 0 {
+            self.person_did()
         }
         let d = &mut self.m.doer;
         (d.by, d.at) = (by, frame);

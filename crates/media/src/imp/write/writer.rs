@@ -1162,6 +1162,8 @@ mod tests {
             let i = crate::probe(&f).unwrap();
             assert_eq!((i.video[0].frames, i.start_tc, i.audio.len()), (total, Some(90_000), 1), "{name}");
             assert!((i.audio[0].duration.secs() - total as f64 / 25.0).abs() < 0.03, "{name}: {:?}", i.audio[0]);
+            // (not while the tests of decoders let those of everybody here keep what they are given)
+            let _alone = crate::imp::movie::ALONE.lock();
             let v = crate::open_video(&f, 0, Default::default()).unwrap();
             for n in [0, 49, 50, 51, 99, 100, 120, 149, 150, 199, 229, 24, 25, 59, 60] {
                 let x = v.get(n).unwrap_or_else(|e| panic!("{name}: {n}: {e:#}"));
@@ -1409,6 +1411,7 @@ mod tests {
     /// and the matrix is still said (without the box, AVFoundation reads a small picture with that of SD: 20 255 8 for a pure green).
     #[test]
     fn what_is_not_said_is_not_claimed() {
+        let _alone = crate::imp::movie::ALONE.lock();
         let dir = std::env::temp_dir().join(format!("pn-writer-tags-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("src.mov");
@@ -1458,6 +1461,7 @@ mod tests {
     /// Pixels that are not square: the box says it, the track is as wide as it is seen, other programs and our reader see the shape.
     #[test]
     fn the_shape_of_pixels_is_said() {
+        let _alone = crate::imp::movie::ALONE.lock();
         let dir = std::env::temp_dir().join(format!("pn-writer-par-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, args, codec) in [("a.mov", &["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"][..], VideoCodec::Prores422), ("b.mp4", &["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"], VideoCodec::H264)] {

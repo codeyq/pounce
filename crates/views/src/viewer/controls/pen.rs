@@ -32,7 +32,7 @@ impl Controls {
         let t = ui.theme;
         let clip = q.clip(d.clip).cloned();
         let gone = d.clip != 0 && !clip.as_ref().is_some_and(|c| shown(s, c));
-        if gone || s.f.playing || ui.input.take(Mods::NONE, Key::Escape) {
+        if gone || s.f.playing || ui.esc_of_tool() {
             s.viewer.pen = None;
             ui.repaint();
             return false;
@@ -63,6 +63,10 @@ impl Controls {
         if ui.input.take(Mods::NONE, Key::Backspace) {
             d.pts.pop();
             d.pulling = false;
+        }
+        if o.cancelled && d.pulling {
+            // (the point that was being made)
+            d.pts.pop();
         }
         if o.pressed && o.button == MouseButton::Left {
             // (the second press of a double click lies on the point that the first one made)

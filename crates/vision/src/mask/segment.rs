@@ -440,6 +440,94 @@ fn settled<L>(given: &mut bool, mut found: Found<L>, again: impl FnOnce(L, bool)
 }
 /// A frame whose things are looked for now.
 type Looking = (i64, Arc<Picture>, std::thread::JoinHandle<Result<Found>>);
+/// The frames of a film whose sky is looked for, from where they were read to where each look at the sky is held against the ones around it (`hold`).
+#[derive(Default)]
+struct Skies {
+    /// Number, picture, what was found (of a frame that was looked at), and whether another shot begins with it.
+    wait: VecDeque<(i64, Picture, Option<Mask>, bool)>,
+    /// The last look of this shot, as it was settled, and its number.
+    before: Option<super::hold::Settled>,
+    last: Option<i64>,
+    /// The same, as it is when nothing was looked at before `LEAD` frames before the next piece: it takes the place of the other one look before that piece, whose first frame goes by that look too. So a film looked at
+    /// in one has the bytes of its pieces, which do not know what was before.
+    young: Option<super::hold::Settled>,
+    /// A look at this shot found its sky only without the grain of the picture: grain is of a recording, not of a frame, so it is taken out in all of them.
+    grain: bool,
+}
+/// So many frames before a piece its sky is looked for already: so many looks that all that was said before them is forgotten, and the one that its first frame goes by.
+pub(super) const LEAD: i64 = SKY * (super::hold::FORGETS as i64 + 1);
+impl Skies {
+    /// A look held against the ones around it, as it goes on from `before`.
+    fn settled(before: Option<&super::hold::Settled>, this: &super::hold::Look, after: &[&super::hold::Look]) -> Result<super::hold::Settled> {
+        let (m, so_far) = super::hold::held(before, this, after)?;
+        Ok(super::hold::Settled { look: super::hold::Look { p: this.p.clone(), m }, so_far })
+    }
+    /// The look `index` of this shot, settled.
+    fn settle(&mut self, index: i64, this: &super::hold::Look, after: &[&super::hold::Look]) -> Result<Mask> {
+        if let Some(last) = self.last.replace(index) {
+            if (index + SKY) / super::PIECE > (last + SKY) / super::PIECE && let Some(y) = self.young.take() {
+                self.before = Some(y)
+            }
+            if self.young.is_some() || (index + LEAD) / super::PIECE > (last + LEAD) / super::PIECE {
+                self.young = Some(Skies::settled(self.young.as_ref(), this, after)?)
+            }
+        }
+        let now = Skies::settled(self.before.as_ref(), this, after)?;
+        let m = now.look.m.clone();
+        self.before = Some(now);
+        Ok(m)
+    }
+    /// The picture that was read last goes on in this one: what is unlike it place by place is the same view, moved (a camera held in a hand over dark things before a light sky). That one waits still: a look waits for those after it.
+    fn goes_on(&self, p: &Picture) -> Result<bool> {
+        Ok(match self.wait.back() { Some(x) => super::hold::goes_on(&x.1, p)? > SAME_VIEW, None => false })
+    }
+    fn look(&mut self, p: &Picture, raw: bool, cut: bool) -> Result<Mask> {
+        let (m, grain) = super::photo::film_sky_of(p, raw, self.grain && !cut)?;
+        if grain && m.area() > 0.0 && (cut || !self.grain) {
+            // (those of the shot that wait for it are looked at once more so)
+            if !cut {
+                let from = self.wait.iter().rposition(|x| x.3).unwrap_or(0);
+                for x in self.wait.iter_mut().skip(from).filter(|x| x.2.is_some()) {
+                    x.2 = Some(super::photo::film_sky_of(&x.1, raw, true)?.0)
+                }
+            }
+            self.grain = true
+        } else if cut {
+            self.grain = false
+        }
+        Ok(m)
+    }
+    fn push(&mut self, index: i64, p: Picture, found: Option<Mask>, cut: bool) {
+        self.wait.push_back((index, p, found, cut))
+    }
+    /// The next frame with its mask (none where nobody looked), when all that has a say in it is there. `end`: no more frames come.
+    fn next(&mut self, end: bool) -> Result<Option<(i64, Picture, Vec<Mask>)>> {
+        let Some(first) = self.wait.front() else { return Ok(None) };
+        if first.2.is_some() {
+            let shot = self.wait.iter().skip(1).take_while(|x| !x.3);
+            let over = self.wait.iter().skip(1).any(|x| x.3);
+            if !end && !over && shot.filter(|x| x.2.is_some()).count() < super::hold::AFTER {
+                return Ok(None);
+            }
+        }
+        let Some((index, p, found, cut)) = self.wait.pop_front() else { return Ok(None) };
+        if cut {
+            (self.before, self.young, self.last) = (None, None, None)
+        }
+        let Some(m) = found else { return Ok(Some((index, p, vec![]))) };
+        let this = super::hold::Look { p, m };
+        // (the pictures of the looks after it are lent for this)
+        let mut after: Vec<(usize, super::hold::Look)> = vec![];
+        for (k, x) in self.wait.iter_mut().enumerate().take_while(|x| !x.1.3) {
+            if after.len() < super::hold::AFTER && let Some(m) = &x.2 {
+                after.push((k, super::hold::Look { p: std::mem::take(&mut x.1), m: m.clone() }))
+            }
+        }
+        let m = self.settle(index, &this, &after.iter().map(|l| &l.1).collect::<Vec<_>>());
+        after.into_iter().for_each(|(k, l)| self.wait[k].1 = l.p);
+        Ok(Some((index, this.p, vec![m?])))
+    }
+}
 /// Frames of a film whose things are looked for at once: what is found in one hangs on the one before only by `Found::before` (`settled`), and the networks of
 /// the system and the colours of a cut are waited for side by side.
 const AT_ONCE: usize = 3;
@@ -532,18 +620,39 @@ const WITNESS: i64 = 5;
 pub(super) const REACH: i64 = 2;
 /// The sky is looked for in every so many frames, and goes along with the picture between them: what knows it takes as long as ten frames of film may.
 pub(super) const SKY: i64 = 4;
-/// Frames that are so much unlike (on average, of 255) are of two shots.
+/// Frames that are so much unlike (on average, of 255) are of two shots: some of their pixels, and the parts of the picture in the large (a camera that moves over leaves or windows changes every pixel of
+/// them from frame to frame, and no part of the picture much).
 const CUT: f32 = 24.0;
-/// How unlike two pictures are.
-fn unlike(a: &Picture, b: &[u8]) -> f32 {
-    let v = spots(a);
-    if v.len() != b.len() { return f32::MAX }
-    v.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f32).sum::<f32>() / v.len().max(1) as f32
+const LARGE: f32 = 10.0;
+/// Where so much of a picture is in the one before it, wherever it went there, no other shot begins. (130 photographs as a camera moves over them by up to 24 pixels of 640: 0.84 at least; 645 pairs of two of them: 0.77 at most, 0.46
+/// in all but two of a hundred.)
+const SAME_VIEW: f32 = 0.8;
+/// What a picture is like: some of its pixels, and the mean colours of 16 by 9 parts of it.
+#[derive(Default)]
+struct Like {
+    spots: Vec<u8>,
+    parts: Vec<u8>,
 }
-/// Some of its pixels.
-fn spots(p: &Picture) -> Vec<u8> {
-    let (w, h) = (p.w as usize, p.h as usize);
-    (0..64 * 36).flat_map(|i| { let o = ((i / 64 * 2 + 1) * h / 72 * w + (i % 64 * 2 + 1) * w / 128) * 4; [p.bgra[o], p.bgra[o + 1], p.bgra[o + 2]] }).collect()
+impl Like {
+    fn of(p: &Picture) -> Like {
+        let (w, h) = (p.w as usize, p.h as usize);
+        let spots = (0..64 * 36).flat_map(|i| { let o = ((i / 64 * 2 + 1) * h / 72 * w + (i % 64 * 2 + 1) * w / 128) * 4; [p.bgra[o], p.bgra[o + 1], p.bgra[o + 2]] }).collect();
+        let mut sum = vec![[0u32; 4]; 16 * 9];
+        for y in (0..h).step_by(2) {
+            let row = y * 9 / h * 16;
+            for x in (0..w).step_by(2) {
+                let (o, s) = ((y * w + x) * 4, &mut sum[row + x * 16 / w]);
+                (0..3).for_each(|k| s[k] += p.bgra[o + k] as u32);
+                s[3] += 1
+            }
+        }
+        Like { spots, parts: sum.iter().flat_map(|s| [0, 1, 2].map(|k| (s[k] / s[3].max(1)) as u8)).collect() }
+    }
+    /// Whether another shot begins with this one after `was`.
+    fn is_cut(&self, was: &Like) -> bool {
+        let off = |a: &[u8], b: &[u8]| if a.len() != b.len() { f32::MAX } else { a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f32).sum::<f32>() / a.len().max(1) as f32 };
+        off(&self.spots, &was.spots) > CUT && off(&self.parts, &was.parts) > LARGE
+    }
 }
 struct Entry {
     index: i64,
@@ -646,7 +755,8 @@ pub fn segment_by(
     let film_sky = o.subject == Subject::Sky && !photo;
     let reach = if film_sky { SKY } else { REACH };
     // (of the sky: the frame that was looked at last, and what the last one of all was like)
-    let (mut looked_at, mut like): (Option<i64>, _) = (None, vec![]);
+    let (mut looked_at, mut like): (Option<i64>, _) = (None, Like::default());
+    let mut skies = Skies::default();
     let mut follow = Follower::default();
     let mut window: VecDeque<Arc<Entry>> = VecDeque::new();
     let mut tracks: Vec<MaskTrack> = vec![];
@@ -760,14 +870,22 @@ pub fn segment_by(
             (None, Subject::Sky) if photo => vec![super::photo::sky(&p, raw)?],
             (None, _) if land.is_some() => vec![super::photo::land(&p, raw, land.unwrap_or(&[]))?],
             (None, Subject::Sky) => {
-                let cut = unlike(&p, &like) > CUT;
-                like = spots(&p);
-                if cut || looked_at.is_none_or(|i| f.index - i >= SKY) || f.index == to {
+                let now = Like::of(&p);
+                let cut = now.is_cut(&like) && !skies.goes_on(&p)?;
+                like = now;
+                let looks = cut || looked_at.is_none_or(|i| f.index - i >= SKY) || f.index == to;
+                let found = if looks {
                     looked_at = Some(f.index);
-                    vec![super::photo::film_sky(&p, raw)?]
+                    Some(skies.look(&p, raw, cut)?)
                 } else {
-                    vec![]
+                    None
+                };
+                // (a frame goes on when the looks that its own is held against are there)
+                skies.push(f.index, p, found, cut);
+                while let Some((i, p, m)) = skies.next(false)? {
+                    then(i, &p, m)?
                 }
+                return Ok(true);
             }
             (None, of) if of.of_face() => {
                 let all = if matches!(of, Subject::FaceSkin | Subject::Skin | Subject::Hair | Subject::Clothes) { super::hair::find(&p, of, photo)? } else { super::parts::find(&p, of, photo)? };
@@ -782,6 +900,11 @@ pub fn segment_by(
         then(f.index, &p, masks)?;
         Ok(true)
     });
+    if read.is_ok() {
+        while let Some((i, p, m)) = skies.next(true)? {
+            then(i, &p, m)?
+        }
+    }
     // (also after an error nobody goes on looking)
     for (i, p, h) in looking {
         let masks = found(h);

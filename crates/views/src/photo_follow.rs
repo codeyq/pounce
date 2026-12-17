@@ -1,5 +1,6 @@
 //! While one photographs: what the program of a camera writes into a folder comes into an album as it is taken. Who looks at the newest photo sees the next one as soon as it is
-//! there; who looks at another one stays with it.
+//! there; who looks at another one stays with it. Who is in the middle of something with a photo (a title, a menu, a slider, the crop, several that are chosen) finishes it, and then sees the
+//! newest one.
 use crate::photo_grid;
 use crate::session::{Page, Session};
 use pn_base::Id as Num;
@@ -16,7 +17,7 @@ pub const STRINGS: &[Entry] = &[
     ("follow.gone", "{name} is not there: its photos come again when it is back", "{name} 不在了：它回来后照片会继续进来"),
 ];
 pub const ID: &str = "photo.follow";
-/// Of every folder the newest photo of its album, as it was looked at last.
+/// Of every folder the newest photo of its album that was gone to, or that was not gone to because another one was looked at.
 #[derive(Default)]
 struct Newest(HashMap<PathBuf, Option<Num>>, std::collections::HashSet<PathBuf>);
 
@@ -42,8 +43,13 @@ pub fn enable(s: &mut Session, ui: &mut Ui) {
     }
     for (folder, album) in on {
         let newest = s.f.p.seq(album).and_then(|q| q.video.iter().flat_map(|t| &t.clips).max_by_key(|c| c.start)).map(|c| c.id);
+        let here = s.page == Page::Photo && st.0.get(&folder).is_some_and(|w| *w != newest);
+        if here && (!s.hands_free() || s.sel.len() > 1) {
+            ui.repaint_after(MOMENT as f32);
+            continue;
+        }
         let Some(was) = st.0.insert(folder, newest) else { continue };
-        let Some(new) = newest.filter(|n| was != Some(*n) && s.page == Page::Photo && !s.dragging()) else { continue };
+        let Some(new) = newest.filter(|n| was != Some(*n) && here) else { continue };
         let seen = s.clip_under_playhead().map(|c| c.id);
         // (the one that was looked at may have gone: its camera RAW took its place)
         let gone = seen.is_none_or(|c| s.seq().is_none_or(|q| q.clip(c).is_none()));

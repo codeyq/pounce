@@ -36,6 +36,23 @@ impl Kept {
     pub(super) fn area(&self) -> Box2 {
         Box2::new(self.area[0], self.area[1], self.area[2] - self.area[0], self.area[3] - self.area[1])
     }
+    /// The place of it that is farthest from its edge (0..1 of the picture). None: there is nothing of it.
+    pub fn innermost(&self) -> Option<[f32; 2]> {
+        let (w, h) = (self.w, self.h);
+        // (how many cells away the nearest is that is none of it: there and back)
+        let mut d = vec![0u32; w * h];
+        for i in 0..w * h {
+            if self.on[i] == 1 {
+                d[i] = 1 + if i % w == 0 || i < w { 0 } else { d[i - 1].min(d[i - w]).min(d[i - w - 1]) }
+            }
+        }
+        for i in (0..w * h).rev() {
+            let last = i % w == w - 1 || i / w == h - 1;
+            d[i] = d[i].min(1 + if last { 0 } else { d[i + 1].min(d[i + w]).min(d[i + w + 1]) })
+        }
+        let i = (0..w * h).max_by_key(|i| (d[*i], std::cmp::Reverse(*i))).filter(|i| d[*i] > 0)?;
+        Some([self.area[0] + (self.area[2] - self.area[0]) * ((i % w) as f32 + 0.5) / w as f32, self.area[1] + (self.area[3] - self.area[1]) * ((i / w) as f32 + 0.5) / h as f32])
+    }
     /// How much of a stroke is there at a place (0..1 of the picture).
     pub fn at(&self, q: [f32; 2]) -> f32 {
         let p = |k: usize, n: usize| ((q[k] - self.area[k]) / (self.area[k + 2] - self.area[k]) * n as f32 - 0.5).clamp(0.0, n as f32 - 1.0);

@@ -612,10 +612,10 @@ impl Keyframes {
         drop(descs);
         if let Some(k) = out.seek {
             let t = time_of(s, k.frame.round()).clamp(Time::ZERO, q.duration().max(span.1));
-            if k.phase.starts() {
-                s.push_back();
+            s.scrub(t, if k.phase == EditPhase::End { EditPhase::Change } else { k.phase });
+            if k.phase == EditPhase::End {
+                s.place_playhead(t, false)
             }
-            s.place_playhead(t, !k.phase.finishes());
         }
         for e in out.events {
             match e {

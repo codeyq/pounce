@@ -701,7 +701,7 @@ fn an_archive_loses_nothing() {
     assert_eq!(r["offline"], json!([]), "{r}");
     let now = k.p();
     // (what they hold names its files in the archive: they are gone back to below)
-    let named = |p: &pn_model::Project| p.snapshots.iter().map(|s| pn_model::Snapshot { state: Default::default(), hash: String::new(), ..s.clone() }).collect::<Vec<_>>();
+    let named = |p: &pn_model::Project| p.snapshots.iter().map(|s| pn_model::Snapshot { state: Default::default(), hash: Default::default(), ..s.clone() }).collect::<Vec<_>>();
     assert_eq!(named(&now), named(&before));
     assert_eq!(pn_model::named::readable(&now.snapshots).len(), 2);
     assert_eq!((&now.notes, &now.vars, &now.ui, &now.lut_dirs, &now.draft, &now.uuid), (&before.notes, &before.vars, &before.ui, &before.lut_dirs, &before.draft, &before.uuid));

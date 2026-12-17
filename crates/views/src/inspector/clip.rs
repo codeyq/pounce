@@ -31,6 +31,11 @@ pub const STRINGS: &[Entry] = &[
     ("clip.colour", "Camera colour", "摄影机色彩"),
 ];
 
+/// How the pictures of these clips are read; alpha where all of them have it.
+pub(crate) fn input(s: &Session, video: &[Obj], keep: impl Fn(&ParamDef) -> bool) -> Option<Params> {
+    let alpha = video.iter().filter_map(|o| s.clip_of(o)).all(|c| own::get(&s.f.p, None, &Target::Media(c.media), "alpha").is_some());
+    if video.is_empty() { None } else { Params::own(s, video, |d| keep(d) && (d.group == "raw" || d.group == "input" && (d.id != "alpha" || alpha))) }
+}
 fn clips<'a>(s: &'a Session, objs: &'a [Obj]) -> impl Iterator<Item = &'a ClipRef> {
     objs.iter().filter_map(|o| if let Obj::Clip(i) = o { s.clip_ref(*i) } else { None })
 }
@@ -107,9 +112,7 @@ pub fn show(g: &mut Grid, ui: &mut Ui, s: &mut Session, objs: &[Obj]) {
     let mut snd = Params::table(s, audio, Table::Audio, |_| true);
     // the sound of a linked clip is another object with its own fades
     let mut sound = if only_audio { None } else { Params::own(s, audio, |d| matches!(d.group, "volume" | "fades")) };
-    // how the pictures of these clips are read; alpha where all of them have it
-    let alpha = video.iter().filter_map(|o| s.clip_of(o)).all(|c| own::get(&s.f.p, None, &Target::Media(c.media), "alpha").is_some());
-    let mut input = if video.is_empty() { None } else { Params::own(s, video, |d| d.group == "raw" || d.group == "input" && (d.id != "alpha" || alpha)) };
+    let mut input = input(s, video, |_| true);
     let targets = s.target_nodes();
     let mut node = if crate::params::pins::all(ui).iter().any(|p| p.0 == "node") { Params::of(s, &targets, false, |_| true) } else { None };
     for p in [&mut own, &mut pic, &mut text, &mut snd, &mut sound, &mut node, &mut input].into_iter().flatten() {
@@ -235,19 +238,7 @@ fn has_keys(c: &pn_model::Clip) -> bool {
 fn speed(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[Obj]) {
     let lead = clips(s, &objs[..1]).next().cloned();
     let ramp = lead.as_ref().map_or(0, |c| c.remap.len());
-    // sound has no frames to interpolate
-    let sound = objs.iter().all(|o| matches!(o, Obj::Clip(i) if on_audio(s, *i)));
-    // how motion is estimated is of optical flow
-    let flows = clips(s, objs).any(|c| matches!(c.retime, pn_model::RetimeMode::OpticalFlow | pn_model::RetimeMode::Ml));
-    let mut skip: Vec<&str> = match (sound, flows) {
-        (true, _) => vec!["retime", "flow_range", "flow_quality", "freeze"],
-        (_, false) => vec!["flow_range", "flow_quality"],
-        _ => vec![],
-    };
-    // what keyframes go with is asked where there are any (or where it was said)
-    if !clips(s, objs).any(|c| has_keys(&c) || c.keys_go != Default::default()) {
-        skip.push("keys_go")
-    }
+    let skip = without(s, objs);
     g.group(ui, s, p, "retime", Head::new("clip/speed"), &skip, |g, ui, s, _| {
         let Some(c) = lead else { return };
         super::length::row(g, ui, s, objs);
@@ -277,6 +268,23 @@ fn speed(g: &mut Grid, ui: &mut Ui, s: &mut Session, p: &mut Params, objs: &[Obj
             stretches(g, ui, s, &c);
         }
     });
+}
+/// What of the speed of these clips is not shown: it would be of no use to them.
+pub(crate) fn without(s: &Session, objs: &[Obj]) -> Vec<&'static str> {
+    // sound has no frames to interpolate
+    let sound = objs.iter().all(|o| matches!(o, Obj::Clip(i) if on_audio(s, *i)));
+    // how motion is estimated is of optical flow
+    let flows = clips(s, objs).any(|c| matches!(c.retime, pn_model::RetimeMode::OpticalFlow | pn_model::RetimeMode::Ml));
+    let mut skip: Vec<&'static str> = match (sound, flows) {
+        (true, _) => vec!["retime", "flow_range", "flow_quality", "freeze"],
+        (_, false) => vec!["flow_range", "flow_quality"],
+        _ => vec![],
+    };
+    // what keyframes go with is asked where there are any (or where it was said)
+    if !clips(s, objs).any(|c| has_keys(&c) || c.keys_go != Default::default()) {
+        skip.push("keys_go")
+    }
+    skip
 }
 /// The speed of each stretch of a ramp in percent: typed, pulled, put back to 100 %; what follows moves (`speed op=stretch`).
 fn stretches(g: &mut Grid, ui: &mut Ui, s: &mut Session, c: &Clip) {

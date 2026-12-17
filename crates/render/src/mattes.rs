@@ -67,6 +67,11 @@ fn store() -> parking_lot::MutexGuard<'static, Store> {
 pub fn place(o: &Outline, m: &MediaItem, stream: u32) -> std::path::PathBuf {
     pn_vision::mask::file(m.pictured(), stream, &piece(o.in_photo(m.id).as_deref().unwrap_or(o), 0))
 }
+/// What an effect of a clip goes by, as it is looked for in that clip: in a photo as a photo, and in the way in which somebody had it made again (`Clip::way`; a surface is followed anew by its corners).
+pub(crate) fn of_clip(o: Outline, c: &Clip, m: Option<&MediaItem>) -> Outline {
+    let o = fx::depth::in_photo(o, m);
+    if o.of == OutlineOf::Surface { o } else { Outline { way: c.way, ..o } }
+}
 /// What the effects of a clip go by and that is found in its recording (how near things are, the sky, faces, a surface, who or what is there): of its effects,
 /// and of effects that are nodes (of its own grade or its group's). Whatever the moment. Depth that was recorded has not to be found.
 pub fn wanted(p: &Project, c: &Clip) -> Vec<Outline> {
@@ -76,7 +81,7 @@ pub fn wanted(p: &Project, c: &Clip) -> Vec<Outline> {
         let Some(s) = schemas::video_fx(kind) else { return };
         let keyed = ["focus", "what"].into_iter().filter_map(|k| set.keys(k)).flat_map(|k| k.iter().map(|k| k.t).collect::<Vec<_>>());
         for t in std::iter::once(Time::ZERO).chain(keyed) {
-            for o in fx::found_in(kind, &fx::P::new(s, set, t)).into_iter().map(|o| fx::depth::in_photo(o, p.media.get(&c.media).map(|m| &**m))) {
+            for o in fx::found_in(kind, &fx::P::new(s, set, t)).into_iter().map(|o| of_clip(o, c, p.media.get(&c.media).map(|m| &**m))) {
                 if !v.contains(&o) && !(recorded && o.of == OutlineOf::Depth) {
                     v.push(o)
                 }
@@ -371,6 +376,7 @@ impl Renderer {
                 }
             };
         }
+        let o = if o.of == OutlineOf::Surface { o } else { Outline { way: l.clip.way, ..o } };
         let r = Request { outline: Some(o), soft: 0.0, fine: None, paint: vec![], win: 0 };
         match self.matte(cmd, env, l, &p, &r) {
             Ok(t) => Ok(Some(t)),
@@ -421,6 +427,7 @@ impl Renderer {
             return None;
         };
         let m = l.media.as_ref()?;
+        let o = &if o.of == OutlineOf::Surface { o.clone() } else { Outline { way: l.clip.way, ..o.clone() } };
         let mut list = vec![(need, 1.0)];
         if let Some((b, k)) = blend {
             list = vec![(need, 1.0 - k), (b, k)]

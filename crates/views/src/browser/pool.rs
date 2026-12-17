@@ -1256,7 +1256,7 @@ fn cell(ui: &mut Ui, s: &mut Session, cat: &Catalog, r: Rect, o: &Obj, col: &str
                 text(ui, &short_space(m.color_space()));
                 return None;
             }
-            let st = card::State { text: short_space(m.color_space()), icon: "", unsure: super::catalog::unsure(&m) };
+            let st = card::State { text: short_space(m.color_space()), icon: "", unsure: super::catalog::unsure(&m), of: m.name.to_string() };
             let mut l = r;
             let o = card::state_mark(ui, &mut l, &st, it, one, T11, true);
             if o.clicked {
@@ -1552,6 +1552,7 @@ pub fn card_slider(ui: &mut Ui, r: Rect, d: &ParamDesc, v: &mut f32) {
     let t = ui.theme;
     let id = ui.make_id(d.id);
     let o = ui.interact(r, id, Sense::CLICK | Sense::DRAG | Sense::VALUE);
+    ui.put_back(&o, v);
     let k = ui.nudged(id);
     if k != 0.0 {
         *v = (*v + k * 4.0).clamp(d.smin, d.smax);

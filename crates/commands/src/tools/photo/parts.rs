@@ -63,6 +63,71 @@ pub fn kind(w: &Window) -> &'static str {
 fn is_thing(s: &MaskStroke) -> bool {
     !s.kept.is_empty() && s.soft == 0.0 && !s.erase && matches!(s.points[..], [a, b] if a[0] == b[0] || a[1] == b[1])
 }
+/// The masks of a photo that are of a thing (those of its set with it): whose grade, which node, the window.
+pub(in crate::tools) fn things(p: &Project, c: &Clip) -> Vec<(Id, Id, Window)> {
+    let set = p.groups.iter().filter(|g| c.group != 0 && g.id == c.group).flat_map(|g| [(g.id, &g.pre), (g.id, &g.post)]);
+    let mut v = vec![];
+    for (owner, g) in std::iter::once((c.id, &c.grade)).chain(set) {
+        for n in g.iter().flat_map(|g| &g.nodes) {
+            v.extend(n.windows.iter().filter(|w| kind(w) == "object").map(|w| (owner, n.id, w.clone())))
+        }
+    }
+    v
+}
+/// A thing of a set that was looked for once more: what it is where it was pressed on, where that is, and which it is of those that can be meant there.
+pub(in crate::tools) type Lead = (vm::Touched, [f32; 2], [u8; 2]);
+/// Stroke `i` of a window, a thing on a photo (`m`), looked for once more: where it was pressed on, or (of one from before that was written) in its middle; of the things that can be meant there it is the one that was
+/// chosen (`another`). In the other photos of a set it is looked for as the press did it, from the photo that was pressed on (`leads`: what was found there, by window). None: it comes out as it is.
+pub(in crate::tools) fn found_again(p: &Project, w: &Window, i: usize, m: &std::sync::Arc<MediaItem>, leads: &mut std::collections::BTreeMap<Id, Lead>) -> Result<Option<MaskStroke>> {
+    let s = &*w.paint[i];
+    if !is_thing(s) {
+        return Ok(None);
+    }
+    let here = |s: &MaskStroke, m: &std::sync::Arc<MediaItem>| -> Result<Option<Lead>> {
+        let Some(at) = s.pressed_at.or_else(|| vm::Kept::read(&s.kept)?.innermost()) else { return Ok(None) };
+        let mut all = vm::things(&*repair::picture(m)?, &[at], width(s))?;
+        ensure!(!all.is_empty(), "what was pressed on in '{}' does not stand out any more", m.name);
+        let (n, k) = (all.len(), usize::from(s.meant[0] > 1).min(all.len() - 1));
+        Ok(Some((all.swap_remove(k), at, [k as u8 + 1, n as u8])))
+    };
+    let press = last_press(w);
+    let lead = press.clone().find(|k| w.paint[*k].pressed_at.is_some()).unwrap_or(press.start);
+    let now = if !press.contains(&i) || i == lead || s.pressed_at.is_some() {
+        here(s, m)?.map(|(t, at, meant)| thing_of(s, t, Some(at), meant))
+    } else {
+        let of = &w.paint[lead];
+        let media = p.media.get(&of.media).with_context(|| format!("media:{}", of.media))?;
+        if !leads.contains_key(&w.id) && let Some(l) = here(of, media)? {
+            leads.insert(w.id, l);
+        }
+        let Some((t, at, meant)) = leads.get(&w.id) else { return Ok(None) };
+        vm::again_as(&*repair::picture(media)?, t, &[*at], width(of), &*repair::picture(m)?, meant[0] > 1)?.map(|t| thing_of(s, t, None, *meant))
+    };
+    Ok(now.filter(|now| now.kept != s.kept || now.meant != s.meant))
+}
+/// How wide the press was that a thing was found by.
+fn width(s: &MaskStroke) -> f32 {
+    if s.pressed_with > 0.0 { s.pressed_with } else { THING }
+}
+/// A stroke that stands for another thing than it does.
+fn thing_of(s: &MaskStroke, t: vm::Touched, at: Option<[f32; 2]>, meant: [u8; 2]) -> MaskStroke {
+    MaskStroke { points: t.points, radius: t.radius, kept: t.kept, pressed_at: at, meant, ..s.clone() }
+}
+/// The strokes of a window that the last press on a thing made: one of each photo that it was found in. (What was painted over them since stands behind.)
+pub(in crate::tools) fn last_press(w: &Window) -> std::ops::Range<usize> {
+    let end = w.paint.iter().rposition(|s| is_thing(s)).map_or(0, |i| i + 1);
+    let mut from = end;
+    while from > 0 && is_thing(&w.paint[from - 1]) && !w.paint[from..end].iter().any(|s| s.media == w.paint[from - 1].media) {
+        from -= 1
+    }
+    from..end
+}
+/// Of the things that the last press on one can mean: which one the window is of, from 1, and how many there are (0: nobody looked). None: nothing was pressed on.
+pub fn meant(w: &Window) -> Option<[u8; 2]> {
+    w.paint[last_press(w)].iter().find(|s| s.pressed_at.is_some()).map(|s| s.meant)
+}
+/// How wide a press is, heights of the photo, when nothing says it.
+const THING: f32 = 0.03;
 /// What a range of a mask is.
 pub fn range_kind(n: &Node) -> &'static str {
     let s = schemas::node();
@@ -128,7 +193,7 @@ fn by_hand(what: &str) -> bool {
     matches!(what, "brush" | "object")
 }
 /// The part that is asked for, as a window; when it is drawn it lies on the photo. `o`: what is looked for.
-fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem, kept: &str, things: &[(Id, vm::Touched)]) -> Result<Window> {
+fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem, kept: &str, things: &[(Id, vm::Touched)], ways: u8) -> Result<Window> {
     let sc = schemas::window();
     let op = match a.str("join") {
         None | Some("add") => MaskOp::Add,
@@ -155,7 +220,13 @@ fn window(a: &Args, what: &str, o: Option<&Outline>, invert: bool, m: &MediaItem
             match what {
                 "brush" => w.paint.push(s),
                 // (in every photo it is where it is there)
-                _ => w.paint.extend(things.iter().map(|(media, t)| std::sync::Arc::new(MaskStroke { media: *media, points: t.points.clone(), radius: t.radius, kept: t.kept.clone(), soft: 0.0, press: vec![], flow: 1.0, ..MaskStroke::clone(&s) })))
+                _ => {
+                    // (where it was pressed on is known of the photo that somebody pressed on)
+                    let at = vm::is_press(&s.points, s.radius, aspect as f32).then(|| s.points[0]);
+                    let (with, meant) = at.map_or((0.0, [0; 2]), |_| (s.radius, [1, ways]));
+                    let s = MaskStroke { soft: 0.0, press: vec![], flow: 1.0, pressed_with: with, ..MaskStroke::clone(&s) };
+                    w.paint.extend(things.iter().map(|(media, t)| std::sync::Arc::new(thing_of(&MaskStroke { media: *media, ..s.clone() }, t.clone(), at.filter(|_| *media == m.id), meant))))
+                }
             }
         }
         "linear" => {
@@ -205,7 +276,7 @@ fn stroke(a: &Args, p: Vec<[f64; 2]>, m: &MediaItem, kept: &str) -> Result<std::
     ensure!(p.len() <= MaskStroke::POINTS, "points: at most {} of one stroke", MaskStroke::POINTS);
     let r = a.f64("radius").unwrap_or(0.03);
     ensure!((0.0005..=1.0).contains(&r), "radius: 0.0005 to 1 heights of the photo");
-    Ok(std::sync::Arc::new(MaskStroke { erase: a.bool("erase").unwrap_or(false), radius: r as f32, soft: a.f64("soft").unwrap_or(0.5) as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, press: super::super::comp::pressure(a, p.len())?, points: p.iter().map(|p| p.map(|v| v as f32)).collect(), kept: kept.into(), flow: vision::flow(a)? }))
+    Ok(std::sync::Arc::new(MaskStroke { erase: a.bool("erase").unwrap_or(false), radius: r as f32, soft: a.f64("soft").unwrap_or(0.5) as f32, frame: 0, first: 0, last: i64::from(i32::MAX), media: m.id, press: super::super::comp::pressure(a, p.len())?, points: p.iter().map(|p| p.map(|v| v as f32)).collect(), kept: kept.into(), flow: vision::flow(a)?, ..Default::default() }))
 }
 /// Colours or light that a mask is of: parameters of its node, and the colours that were picked.
 #[derive(Clone, Debug, Default)]
@@ -353,6 +424,9 @@ fn who(c: &Ctx, p: &Project, all: &[&ClipRef], named: &Clip, q: [f32; 2]) -> Res
     Ok(ids.iter().enumerate().filter_map(|x| place(x, ids[i][k])).collect())
 }
 pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    if a.bool("again") == Some(true) {
+        return another(app, c, a);
+    }
     let what = a.str("part").unwrap_or("");
     let p0 = app.begun();
     let list = owners(app, &p0, a, what)?;
@@ -453,14 +527,18 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     }
     // the thing that was painted over, and where it is in the other photos of a set
     let mut things: Vec<Vec<(Id, vm::Touched)>> = vec![vec![]; list.len()];
+    // (how many things a press can mean there)
+    let mut ways = vec![0u8; list.len()];
     if what == "object" {
         ensure!(!at.is_empty(), "points: a stroke over the thing, or around it, [x, y] each in shares of the photo");
-        let (line, radius): (Vec<[f32; 2]>, f32) = (at.iter().map(|p| p.map(|v| v as f32)).collect(), a.f64("radius").unwrap_or(0.03) as f32);
-        for (x, t) in list.iter().zip(&mut things) {
+        let (line, radius): (Vec<[f32; 2]>, f32) = (at.iter().map(|p| p.map(|v| v as f32)).collect(), a.f64("radius").unwrap_or(THING as f64) as f32);
+        for ((x, t), ways) in list.iter().zip(&mut things).zip(&mut ways) {
             let media = |id: Id| p0.media.get(&id).with_context(|| format!("media:{id}"));
             let here = named(x).context("photo")?.media;
             let p = repair::picture(media(here)?)?;
-            let thing = vm::touched(&p, &line, radius)?.context("nothing that the stroke is over stands out as one thing: a stroke over all of it takes it")?;
+            let all = vm::things(&p, &line, radius)?;
+            *ways = all.len() as u8;
+            let thing = all.into_iter().next().context("nothing that the stroke is over stands out as one thing: a stroke over all of it takes it")?;
             let mut others: Vec<Id> = x.photos.iter().map(|c| c.media).filter(|m| *m != here).collect();
             others.sort_unstable();
             others.dedup();
@@ -495,7 +573,7 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     let c = named(if by_hand(what) { x } else { &list[0] }).context("photo")?;
                     let m = p.media.get(&c.media).cloned().context("media")?;
                     let id = p.new_id();
-                    Some(Window { id, ..window(a, what, outline.as_ref(), found.is_some_and(|f| f.2), &m, &kept[i], &things[i])? })
+                    Some(Window { id, ..window(a, what, outline.as_ref(), found.is_some_and(|f| f.2), &m, &kept[i], &things[i], ways[i])? })
                 }
             };
             let wid = w.as_ref().map(|w| w.id);
@@ -550,16 +628,91 @@ pub(super) fn mask(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Ok(made)
     })?;
     app.engine.playback.invalidate();
-    let masks: Vec<Value> = made.iter().zip(&list).map(|((o, n, w, r), x)| with(json!({"mask": format!("node:{o}/{n}"), "photos": x.photos.len()}), match w {
+    let masks: Vec<Value> = made.iter().zip(&list).zip(&ways).map(|(((o, n, w, r), x), ways)| with(json!({"mask": format!("node:{o}/{n}"), "photos": x.photos.len()}), match w {
+        Some(w) if *ways > 1 => json!({"window": format!("window:{w}"), "result": 1, "results": ways}),
         Some(w) => json!({"window": format!("window:{w}")}),
         None if r != n => json!({"range": format!("node:{o}/{r}")}),
         None => json!({}),
     })).collect();
     let mut o = json!({"mask": masks.first().map(|m| m["mask"].clone()), "masks": masks});
+    if ways.iter().any(|n| *n > 1) {
+        o["note"] = json!("another thing can be meant there: photo(op=mask, mask=<this one>, again=true) takes it, and once more this one")
+    }
     if !rows.is_empty() {
         o["found"] = json!(rows)
     }
     Ok(with(info, o).into())
+}
+/// `again`: where somebody pressed on a thing, another one that can be meant there (`vm::things`), and after the last one the first; in a set it is found in its photos as the first was. `mask` is the mask, or a
+/// piece of one (window:<id>); what was painted over it stays. One step.
+fn another(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
+    let p0 = app.begun();
+    let t = a.str("mask").context("again: another thing that a press can mean, of a mask that is there (mask)")?;
+    ensure!(a.str("part").is_none_or(|x| x == "object") && ["points", "join", "values", "amount", "name"].iter().all(|k| a.get(k).is_none()), "again: it takes the mask alone; everything else is said in a call of its own");
+    let mut piece = None;
+    let x = match t.strip_prefix("window:") {
+        None => owners(app, &p0, a, "object")?.swap_remove(0),
+        Some(w) => {
+            let w: Id = w.parse().ok().with_context(|| format!("mask: '{t}' is no mask: node:<photo or group>/<node>, photo(op=get) tells them"))?;
+            piece = Some(w);
+            let has = |g: &Grade| g.nodes.iter().find(|n| n.windows.iter().any(|x| x.id == w)).map(|n| n.id);
+            let of = |s: &SequenceRef, c: &ClipRef| {
+                let group = p0.groups.iter().find(|g| c.group != 0 && g.id == c.group);
+                let set = group.and_then(|g| g.pre.iter().chain(&g.post).find_map(|x| has(x)).map(|n| (g.id, n)));
+                let (owner, node) = set.or(c.grade.as_ref().and_then(|g| has(g)).map(|n| (c.id, n)))?;
+                let photos = of_album(&p0, s).into_iter().filter(|c| c.id == owner || c.group != 0 && c.group == owner).collect();
+                Some(Place { album: s.clone(), owner, photos, node })
+            };
+            albums(&p0).find_map(|s| of_album(&p0, s).iter().find_map(|c| of(s, c))).with_context(|| format!("mask: {t} is of no photo"))?
+        }
+    };
+    let node = format!("node:{}/{}", x.owner, x.node);
+    let graph = ed::graph_of(&p0, x.album.id, x.owner, x.node.into()).context("no grade")?;
+    let w = graph.node(x.node).into_iter().flat_map(|n| &n.windows).rfind(|w| piece.map_or(meant(w).is_some(), |id| w.id == id));
+    let w = w.filter(|w| meant(w).is_some()).context("again: nothing in this mask was pressed on; what is found by itself, or under a stroke, is one thing")?.clone();
+    let at = last_press(&w);
+    let was = w.paint[at.clone()].to_vec();
+    let media = |id: Id| p0.media.get(&id).with_context(|| format!("media:{id}"));
+    let lead = was.iter().find(|s| s.pressed_at.is_some()).context("press")?;
+    let q = lead.pressed_at.context("press")?;
+    let p = repair::picture(media(lead.media)?)?;
+    let all = vm::things(&p, &[q], width(lead))?;
+    ensure!(all.len() > 1, "nothing else can be meant where it was pressed on: a stroke over all of the thing says which one it is, and Paint and Erase mend the mask");
+    // (the one that it is, or is most like: an earlier version may have found it)
+    let is = (0..all.len()).max_by(|a, b| vm::alike(&all[*a].kept, &lead.kept).total_cmp(&vm::alike(&all[*b].kept, &lead.kept))).unwrap_or(0);
+    let k = (is + 1) % all.len();
+    let meant = [k as u8 + 1, all.len() as u8];
+    let t = &all[k];
+    // (in the other photos of a set as it was there; one that has a press of its own has what can be meant by that)
+    let mut others: Vec<Id> = x.photos.iter().map(|c| c.media).filter(|m| *m != lead.media).collect();
+    others.sort_unstable();
+    others.dedup();
+    let own = |m: Id| was.iter().find(|s| s.media == m).filter(|s| s.pressed_at.is_some());
+    let look = |i: usize| {
+        let m = media(others[i])?;
+        match own(others[i]) {
+            Some(s) => { let mut v = vm::things(&*repair::picture(m)?, &[s.pressed_at.unwrap_or(q)], width(s))?; Ok((!v.is_empty()).then(|| v.swap_remove(k.min(v.len() - 1)))) }
+            None => vm::again_as(&p, t, &[q], width(lead), &repair::seen(m)?, k > 0),
+        }
+    };
+    let found = all_of(c, others.len(), "looking for it in the set", &look)?;
+    let there: Vec<(Id, vm::Touched)> = std::iter::once((lead.media, t.clone())).chain(others.iter().zip(found).filter_map(|(m, t)| Some((*m, t?)))).collect();
+    ensure!(!(c.cancelled)(), "cancelled");
+    let covers: Vec<Value> = x.photos.iter().map(|c| json!({"photo": cid(c.id), "covers": round(there.iter().find(|t| t.0 == c.media).map_or(0.0, |t| t.1.covers as f64), 4)})).collect();
+    let at_press = |m: Id| if m == lead.media { Some(q) } else { own(m).and_then(|s| s.pressed_at) };
+    let now: Vec<std::sync::Arc<MaskStroke>> = there.into_iter().map(|(m, t)| std::sync::Arc::new(thing_of(&MaskStroke { media: m, ..MaskStroke::clone(lead) }, t, at_press(m), meant))).collect();
+    let (_, info) = app.mutate(a, "Another result", |p| {
+        ed::mutate_graph(p, x.album.id, x.owner, x.node, |g| {
+            let y = crate::there::node(g, x.node)?.windows.iter_mut().find(|y| y.id == w.id).context("the window is gone")?;
+            ensure!(y.paint.get(at.clone()) == Some(&was[..]), "the mask was changed while another result was looked for; ask for it again");
+            ensure!(y.paint.len() - was.len() + now.len() <= MaskStroke::MOST, "there are {} strokes already", y.paint.len());
+            y.paint.splice(at.clone(), now.iter().cloned());
+            Ok(())
+        })
+    })?;
+    app.engine.playback.invalidate();
+    let m = json!({"mask": node, "window": format!("window:{}", w.id), "photos": x.photos.len(), "result": meant[0], "results": meant[1]});
+    Ok(with(info, json!({"mask": node, "masks": [m], "found": covers})).into())
 }
 /// The node that a range of this kind of a mask is: the mask, or, where that has one of the other kind, one before it that is there for its key alone.
 fn beside(p: &mut Project, x: &Place, n: Id, what: &str) -> Result<Id> {
@@ -845,7 +998,11 @@ pub(super) fn of_photo(p: &Project, c: &Clip) -> Vec<Value> {
             let parts: Vec<Value> = n
                 .windows
                 .iter()
-                .map(|w| json!({"window": format!("window:{}", w.id), "part": kind(w), "join": w.op, "invert": w.invert}))
+                .map(|w| {
+                    let o = json!({"window": format!("window:{}", w.id), "part": kind(w), "join": w.op, "invert": w.invert});
+                    // (of a press: which of the things that can be meant there)
+                    match meant(w) { Some([k, n]) if n > 1 => with(o, json!({"result": k, "results": n})), _ => o }
+                })
                 .chain(std::iter::once(n).chain(beside).filter(|n| ranged(n)).map(|n| {
                     let of = |k: &str| n.params.value(schemas::node(), k, Time::ZERO);
                     let join = if n.params.b(schemas::node(), schemas::np::QUAL_INVERT, Time::ZERO) { "subtract" } else { "intersect" };

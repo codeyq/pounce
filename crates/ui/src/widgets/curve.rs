@@ -294,7 +294,8 @@ impl<'a> CurveEditor<'a> {
         let mut st = ui.remove_state::<State>(id).unwrap_or_default();
         // View: 1 = whole curve, up to 8×.
         st.zoom = st.zoom.max(1.0);
-        let (w, h) = (area.w as f64, area.h as f64);
+        // (in a window with no room for it nothing is seen of it, and all of it has its place still)
+        let (w, h) = (area.w.max(1.0) as f64, area.h.max(1.0) as f64);
         let mut v = View { x: st.pan.x as f64, y: st.pan.y as f64, zx: w * st.zoom as f64, zy: h * st.zoom as f64 };
         let o = NavOpts {
             axes: crate::core::Axes::Free,

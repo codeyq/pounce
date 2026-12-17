@@ -132,7 +132,7 @@ fn colour(ui: &mut Ui, s: &mut Session, m: &Marker, c: &mut Rect, it: &ItemOut) 
     ui.tooltip(&o, word, None, None);
     ui.node(id, "colour", b, Role::Button, word, |n| {
         n.min_hit = 12.0;
-        n.value(super::card::label_id(m.color).to_string());
+        n.value(LABELS.iter().find(|l| l.id == super::card::label_id(m.color)).map_or("", |l| pick(l.en, l.zh)));
     });
     c.cut_l(2.0);
     let menu = id.child("menu");

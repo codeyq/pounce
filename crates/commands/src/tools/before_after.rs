@@ -54,8 +54,9 @@ pub(super) fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
             let (new, _) = app.mutate(&none, "Split", |p| {
                 let new = ed::split_clip(p, seq.id, x.id, mid, false)?;
                 let k = p.clip_mut(seq.id, x.id)?;
-                // what is before has nothing of its grade
-                (k.grade, k.group, k.versions, k.shared) = (None, 0, vec![], String::new());
+                // what is before has nothing of its grade, but for what covers somebody
+                (k.group, k.versions, k.shared) = (0, vec![], String::new());
+                ed::reset_grade(p, seq.id, x.id)?;
                 if *flat {
                     ed::mutate_grade(p, seq.id, x.id, |g| {
                         g.pipeline.mode = PipelineMode::Bypass;

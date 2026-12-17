@@ -305,6 +305,7 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, nodes: &[Obj], area: Re
         let soft = p.val_of("softness").map_or([0.0; 4], |v| v.v);
         let apart = sides.iter().any(|x| (soft[x.0] - soft[0]).abs() > 1e-4);
         let mut linked = d.linked && !apart;
+        s.win.soft_apart = !linked;
         if linked {
             let r = ui.alloc_fill(dim::ROW);
             component(ui, &mut p, r, "softness", &[0, 1, 2, 3], name, None, ParamLook::Row);

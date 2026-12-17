@@ -56,6 +56,8 @@ pub(super) struct Shared {
     pub want: Cell<bool>,
     pub in_frame: Cell<bool>,
     pub visible: Cell<bool>,
+    /// Which window sets the pace, and when the others show what was built.
+    pub turns: RefCell<crate::turns::Turns>,
     pub quitting: Cell<bool>,
     pub timer: Cell<u64>,
     pub idle: Cell<u32>,
@@ -86,6 +88,7 @@ thread_local! {
         want: Cell::new(false),
         in_frame: Cell::new(false),
         visible: Cell::new(true),
+        turns: RefCell::default(),
         quitting: Cell::new(false),
         timer: Cell::new(0),
         idle: Cell::new(0),
@@ -199,12 +202,7 @@ define_class!(
         }
         #[unsafe(method(pounceTick:))]
         fn tick(&self, link: &AnyObject) {
-            let id = window::of_link(link).unwrap_or_default();
-            if let Some((at, lasts)) = window::refresh_of(id).filter(|_| id.is_main()) {
-                crate::presented::begins(at, lasts)
-            }
-            frame::tick(id);
-            crate::presented::ends()
+            frame::tick(window::of_link(link).unwrap_or_default());
         }
         #[unsafe(method(pounceCommand:))]
         fn command(&self, sender: &NSMenuItem) {

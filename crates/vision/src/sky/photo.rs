@@ -403,19 +403,29 @@ fn again(s: &Small, said: &mut [f32], p: &mut [f32]) {
 }
 /// The sky of a photograph: how much of it shows at every place. Empty: there is none.
 pub fn mask(p: &Picture, ask: Ask) -> Mask {
-    found(p, ask).0
+    found(p, ask, false).0
 }
-/// `mask`, and whether it was found only without the grain of the picture (`calm`).
-pub(crate) fn found(p: &Picture, ask: Ask) -> (Mask, bool) {
+/// `mask`, and whether it was found only without the grain of the picture (`calm`). `grain`: it is known that there is grain (another frame of the recording said so): it is taken out at once, and only
+/// where there is no sky then it is looked for with it.
+pub(crate) fn found(p: &Picture, ask: Ask, grain: bool) -> (Mask, bool) {
+    if grain {
+        let (m, is) = looked(p, ask, true);
+        if m.area() > 0.0 {
+            return (m, is);
+        }
+    }
+    looked(p, ask, false)
+}
+fn looked(p: &Picture, ask: Ask, grain: bool) -> (Mask, bool) {
     let none = (Mask::empty(p.w, p.h), false);
     if p.w < 32 || p.h < 32 {
         return none;
     }
     let mut s = small(p);
     let mut rough = detail(p, &s);
-    let [mut said, mut sure] = coarse(p, &s, &rough, ask);
+    let [mut said, mut sure] = if grain { [vec![], vec![]] } else { coarse(p, &s, &rough, ask) };
     // (no place of it is sure, and the system says that there is sky: grain all over it, which a sky that is asked for has not, is taken out and it is asked again)
-    let grain = sure.is_empty() && ask([0.0, 0.0, 1.0, 1.0])[0] >= SAID;
+    let grain = grain || sure.is_empty() && ask([0.0, 0.0, 1.0, 1.0])[0] >= SAID;
     if grain {
         let q = calm(p);
         s = small(&q);

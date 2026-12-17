@@ -482,6 +482,11 @@ impl Timelines {
             _ => true,
         }).map(TimelineSlot::get)
     }
+    /// Of those that are not read those whose text has one of `words` and one of these numbers, which are read for it.
+    pub(crate) fn unread_with(&self, words: &[&str], ids: &[Id]) -> Vec<&SequenceRef> {
+        let of = self.0.values().filter(|s| matches!(s, TimelineSlot::Later(l) if l.read.get().is_none() && words.iter().any(|w| l.has(w)) && ids.iter().any(|i| l.numbers().binary_search(i).is_ok())));
+        of.collect::<Vec<_>>().into_iter().map(TimelineSlot::get).collect()
+    }
     /// Those that are read, and of the others those whose text has a member `key` of this id (as this version writes it: `"group": 12`), which are
     /// read for it: what looks for whatever names one thing by its id in a field of that name (a clip that shows a timeline, one of a grade group).
     pub fn naming(&self, key: &str, id: Id) -> impl Iterator<Item = &SequenceRef> + '_ {
@@ -749,7 +754,7 @@ impl Timelines {
     /// A number of what one is, read or not, by which it is known again in another session: the same for one that was edited and for what its file gives of
     /// it later. One that is not read is read apart for it, once.
     pub fn said(&self, id: &Id) -> Option<u64> {
-        let of = |s: &crate::model::Sequence| pn_base::hash64(&serde_json::to_vec(s).unwrap_or_default(), 0);
+        let of = |s: &crate::model::Sequence| crate::said::of(s).unwrap_or(0);
         Some(match self.0.get(id)? {
             TimelineSlot::Here(s) => of(s),
             TimelineSlot::Later(l) => *l.known.said.get_or_init(|| l.read.get().map_or_else(|| of(&crate::load::later(l.text(), &l.how)), |s| of(s))),
@@ -895,6 +900,10 @@ pub(crate) fn opening<T>(f: impl FnOnce() -> T) -> T {
     }
     let _back = Back(BLIND.replace(true));
     f()
+}
+/// Within `opening`.
+pub(crate) fn is_opening() -> bool {
+    BLIND.get()
 }
 fn blind() -> bool {
     BLIND.get() || diagnose()

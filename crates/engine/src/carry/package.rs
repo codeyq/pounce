@@ -180,7 +180,7 @@ impl Prepared {
     pub fn film(&self) -> Result<Project> {
         let one = |s: &State| -> Result<(Snapshot, Value)> {
             let v = s.film.as_ref().map_or_else(|| Ok(s.value.clone()), pn_model::named::content)?;
-            Ok((Snapshot { hash: pn_model::named::hash(&v), ..s.kept.clone() }, v))
+            Ok((Snapshot { hash: pn_model::named::hash(&v).into(), ..s.kept.clone() }, v))
         };
         let mut snapshots = pn_model::named::chain(self.states.iter().map(one).collect::<Result<_>>()?);
         snapshots.extend(self.rest.iter().cloned());
@@ -750,14 +750,14 @@ pub struct State {
 }
 /// The named states of a film that goes along: out of it, each as the film that it is. And those that cannot be read.
 fn states(p: &Project, q: &mut Project, o: &Options) -> (Vec<State>, Vec<Snapshot>) {
-    let mut all = std::mem::take(&mut q.snapshots);
-    let values = pn_model::named::readable(&all);
-    let rest = all.split_off(values.len());
+    let all = std::mem::take(&mut q.snapshots);
+    let values = pn_model::named::each(&all);
+    let (whole, rest): (Vec<_>, Vec<_>) = all.into_iter().zip(values).partition(|x| x.1.is_some());
     let one = |(kept, value): (Snapshot, Value)| {
         let film = pn_model::named::film(p, value.clone()).ok().map(|f| only(&Project { path: p.path.clone(), ..f }, &[], o.used_only));
         State { kept, value, whole: film.is_some(), film }
     };
-    (all.into_iter().zip(values).map(one).collect(), rest)
+    (whole.into_iter().filter_map(|(s, v)| Some((s, v?))).map(one).collect(), rest.into_iter().map(|x| x.0).collect())
 }
 /// A media item that begins `c.from` later and ends at `c.to`: everything that names a place in its source follows.
 pub fn shift(p: &mut Project, id: Id, c: &Cut) {
@@ -788,6 +788,16 @@ pub fn shift(p: &mut Project, id: Id, c: &Cut) {
         // (places that an analysis has written down)
         if let Some(t) = m.info.meta.get_mut("quality.best_frames") {
             *t = t.split(' ').filter_map(|s| s.parse::<f64>().ok()).map(|s| s - d.secs()).filter(|s| (0.0..len.secs()).contains(s)).map(|s| format!("{s:.3}")).collect::<Vec<_>>().join(" ")
+        }
+        // (and where the faces are that have names)
+        if let Some(t) = m.info.meta.get_mut("faces.places") {
+            let moved = |x: &str| {
+                let (name, at) = x.rsplit_once('@')?;
+                let (s, at) = at.split_once(' ')?;
+                let s = s.parse::<f64>().ok()? - d.secs();
+                (0.0..len.secs()).contains(&s).then(|| format!("{name}@{} {at}", (s * 1e4).round() / 1e4))
+            };
+            *t = t.split("; ").filter_map(moved).collect::<Vec<_>>().join("; ")
         }
         for t in &mut m.transcripts {
             Arc::make_mut(t).part(d, c.to);

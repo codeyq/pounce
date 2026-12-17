@@ -152,6 +152,54 @@ pub(crate) fn tell(a: &Args, info: &mut Value, before: &Project, after: &Project
         info["shown_in"] = json!(v)
     }
 }
+/// What was changed in one clip that shares it is changed in all: shared nodes, then versions of a source. Each call of a batch does it, so that the next one finds
+/// what this one made in every clip. Returns the clips that were given each another one, and share it no more.
+pub(crate) fn spread(before: &Project, p: &mut Project) -> Result<Vec<pn_model::edit::Parted>> {
+    let mut v = pn_model::edit::spread_nodes(before, p, true)?;
+    v.extend(pn_model::edit::spread(before, p));
+    Ok(v)
+}
+/// Says which clips have something of their own now that they shared, and to an agent which version a step changed in clips that it did not name.
+pub(crate) fn parted(info: &mut Value, before: &Project, after: &Project, l: &[pn_model::edit::Parted]) {
+    let mut told: Vec<(&str, bool)> = vec![];
+    for x in l {
+        if told.contains(&(&x.name, x.node)) {
+            continue;
+        }
+        told.push((&x.name, x.node));
+        let of: Vec<Id> = l.iter().filter(|y| (&y.name, y.node) == (&x.name, x.node)).map(|y| y.clip).collect();
+        let who = named(&of);
+        crate::value::warn(if x.node {
+            format!("the shared node '{}' is a node of its own now in {who}: this step made it another one in each, and a shared node is one for all. grade_node(op=share, shared) puts the shared one in again", x.name)
+        } else {
+            format!("{who} have grades of their own now: this step gave each another one, and the version '{}' that they shared is one for all. It is as it was; grade_version(op=select, clips, shared) puts it in use again", x.name)
+        })
+    }
+    if !l.is_empty() {
+        info["parted"] = json!(l.iter().map(|x| json!({"clip": format!("clip:{}", x.clip), "timeline": format!("timeline:{}", x.timeline), if x.node { "node" } else { "version" }: x.name})).collect::<Vec<_>>())
+    }
+    if pn_model::actor() == "person" {
+        return;
+    }
+    for (id, m) in after.media.iter().filter(|(_, m)| !m.grades.is_empty()) {
+        let Some(was) = before.media.get(id).filter(|o| !Arc::ptr_eq(o, m)) else { continue };
+        for g in m.grades.iter().filter(|g| was.grades.iter().any(|o| o.name == g.name && o != *g)) {
+            let u: Vec<Id> = pn_model::edit::users_of_shared(after, *id, &g.name).into_iter().map(|x| x.1).collect();
+            if u.len() > 1 {
+                crate::value::warn(format!("the version '{}' that '{}' shares was changed, and with it every clip that uses it: {}. grade_version(op=unshare, clips) first gives a clip a grade of its own", g.name, m.name, named(&u)))
+            }
+        }
+    }
+}
+/// "clip:1, clip:2 and 7 more"
+fn named(c: &[Id]) -> String {
+    const MOST: usize = 12;
+    let mut s = c.iter().take(MOST).map(|i| format!("clip:{i}")).collect::<Vec<_>>().join(", ");
+    if c.len() > MOST {
+        s += &format!(" and {} more", c.len() - MOST)
+    }
+    s
+}
 /// Timelines that show a timeline: (timeline, its name, its clips).
 pub(crate) fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
     // no other timeline, and nothing that could show one: no clip is asked
@@ -182,13 +230,14 @@ fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
     let nested = |p: &Project, s: &Sequence| s.tracks().flat_map(|t| &t.clips).flat_map(|c| pn_model::comp::timelines_of(p, c).into_iter().map(|q| (c.id, q))).collect::<Vec<_>>();
     // timeline -> those that show it
     let mut by: HashMap<Id, HashSet<Id>> = HashMap::new();
-    for s in after.sequences.having(&["\"sequence\": ", "\"comp\": "]) {
-        nested(after, s).into_iter().for_each(|(_, q)| _ = by.entry(q).or_default().insert(s.id))
+    // (of timelines that are not read, what their text says)
+    for (s, shows) in pn_model::comp::shown_by_each(after) {
+        shows.into_iter().for_each(|q| _ = by.entry(q).or_default().insert(s))
     }
     if by.is_empty() {
         return;
     }
-    let name = |q: Id| format!("timeline:{q} '{}'", after.seq(q).map_or(String::new(), |s| s.name.to_string()));
+    let name = |q: Id| format!("timeline:{q} '{}'", after.sequences.glance(&q).map_or(String::new(), |s| s.name));
     let told: Vec<(Value, Value)> = info["shown_in"].as_array().into_iter().flatten().map(|x| (x["timeline"].clone(), x["shows"].clone())).collect();
     let mut entries: Vec<Value> = vec![];
     let mut entry = |u: &[(Id, String, Vec<Id>)], q: Id, why: &str| {
@@ -208,7 +257,7 @@ fn tell_nested(info: &mut Value, before: &Project, after: &Project) {
         }
     };
     // what is inside was changed: told where more than one timeline shows it, itself or through others
-    for (id, s) in &after.sequences {
+    for (id, s) in after.sequences.changed_pairs(&before.sequences) {
         let Some(old) = before.seq(*id).filter(|o| !Arc::ptr_eq(o, s)) else { continue };
         let (mut reach, mut i) = (vec![*id], 0);
         while let Some(q) = reach.get(i).copied() {
@@ -275,7 +324,8 @@ impl App {
             return;
         }
         let could = |t: &Track| t.clips.iter().any(|c| c.is_nested() || c.comp != 0 || c.fx.iter().any(|f| f.comp != 0));
-        if self.nests.lock().of(after.sequences.having(&["\"sequence\": ", "\"comp\": "]).flat_map(|s| s.tracks()), could).contains(&true) {
+        let read = self.nests.lock().of(after.sequences.loaded().flat_map(|(_, s)| s.tracks()), could).contains(&true);
+        if read || after.sequences.unread_have(&["\"sequence\": ", "\"comp\": "]) {
             tell_nested(info, before, after)
         }
     }

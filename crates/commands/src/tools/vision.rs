@@ -4,11 +4,15 @@ use super::*;
 use pn_media::VideoSource;
 use pn_model::edit as ed;
 use pn_vision::frames::{Ctl, View};
+use pn_render::lies::{Lies, Shows};
 use pn_vision::geom::{self, P2, Region};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 mod attach;
 mod covering;
+mod letters;
+mod played;
 mod face;
 pub(super) mod film;
 mod lens;
@@ -22,6 +26,7 @@ pub(super) use mask::in_photos as masks_of_photos;
 mod mask;
 pub(super) mod mend;
 pub(super) mod privacy;
+pub use privacy::tile_at as review_tile;
 mod dolly;
 pub(super) mod front;
 mod screen;
@@ -39,11 +44,11 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "op=dolly(clips) makes a dolly zoom: while the camera comes or goes the picture is made larger, so that whoever is in it stays as large as they are and what is behind them seems to move. op=screen(clips, zoom=1.8): in a recording of a screen the picture comes closer to where somebody types, points or opens something, goes on to the next place, and away when nothing happens or a page changes. Takes camera shake out of clips. op=analyze(clips, mode=similarity|translation|perspective|gyro, smooth?, lock?, max_zoom?, zoom_mode?, rolling_shutter?, strength?, zoom?, handles?) measures the camera and switches it on; what was measured before is used again unless again=true ; set(clips, the same values) changes how without measuring ; get(clips) shake before and after (px of a 1080-line picture), zoom, uncovered frames ; remove(clips). mode=gyro takes the turns that the camera recorded (Sony, DJI, GoPro, Insta360, telephones, a .gcsv beside the file), with its lens and rolling shutter, compares them with the picture (agrees, sync_ms, focal_mm in the result) and refuses a file without them or whose picture moves otherwise; mode=perforations holds a scan of film still by the holes along its edges (the scan has to show them: overscan), shifts alone, locked unless lock=false says otherwise: what the camera did stays, what the scanner did goes; focal (mm, of a picture 36 mm wide; 0 = the file's) and sync (ms, or auto) say it where the file does not. smooth: 0 = a path of stills and even moves, seconds = keep everything slower ; lock = hold still as far as the crop allows ; max_zoom = largest crop ; strength 0..100 and zoom (0 = automatic) are the clip parameters stab_strength and stab_zoom and can be keyed. reframe(clips, subject=auto|face|person|salient or point:[x, y] with at: what is there is followed, margin?, max_zoom?, pan?, tilt?, step?, aspect?) keys position and zoom so that the subject stays in the timeline's frame and says how much of it is seen (subject_visible, subject_in_safe_area, subject_larger_than_frame: shares 0..1); aspect (9:16, 1:1, ...) is checked against the timeline, media_analyze(op=reframe) proposes frames of other shapes.",
             schema: || obj(json!({"clips": clips_s(), "mode": en(&["similarity", "translation", "perspective", "gyro", "perforations"], "Motion that is corrected (default similarity: shift, size, angle; of a camera on a gimbal, DJI Osmo Pocket and the drones, translation: the shift alone), the turns that the camera recorded, or the holes of scanned film."), "focal": num("gyro: mm of a picture 36 mm wide; 0 = as the file says."), "sync": st("gyro: how late the readings are in ms, or auto."), "smooth": num("0 = cinematic path, else seconds."), "lock": boolean("Tripod."), "max_zoom": num("1.01..3, default 1.2."), "zoom_mode": en(&["static", "adaptive"], "One zoom per shot, or as needed."), "rolling_shutter": st("auto (measured), off, or the readout time in ms."), "strength": num("0..100 %."), "zoom": num("0 = automatic. screen: how many times as close at most, 1.1 to 4 (default 1.8)."), "handles": dur_s("Measured before and after the used part (default 1 s)."), "again": boolean("Measure again."), "margin": num("reframe: space around the subject, 0..0.45 (default 0.08)."), "subject": en(&["auto", "face", "person", "salient"], "reframe: what it is about."), "point": nums("reframe: x, y from 0 to 1 of the frame."), "at": time_s(), "pan": boolean("reframe: may move sideways."), "tilt": boolean("reframe: may move up and down."), "step": int("reframe: look at every n-th frame."), "aspect": st("reframe: shape the timeline is expected to have, width:height."), "timeline": tl_s()})), run: stabilize::run }.into(),
         D { name: "lens", title: "Lens correction", zh: "镜头校正", core: false, ro: false, destr: false, idem: true, ops: &["analyze", "save", "apply", "list"],
-            desc: "What a lens does to a picture, taken back. op=analyze(clips, at?) looks for long edges in the picture (at a time, without one at three places of the clip) and sets distort and distort_edge (its second term, for a wave: barrel in the middle, less or pincushion at the corners; param_set of the clip) so that they are straight; it says how many edges agree and how far they bend before and after, as shares of the height, and refuses where nothing in the picture is long and straight ; save(clip, name?) keeps what the clip has (distort, distort_edge, and the fringes of its effect chromatic_correction) as a profile of the lens that its file names (camera, lens, focal length) ; apply(clips) gives every clip the profile of the lens its file names: the same lens, of the same camera where both name one, and the nearest focal length within a tenth ; list(text?) profiles ; library(op=remove, restore, export, import, keys) is for these too. Corrections that a raw file brings along are made when it is developed (lens_fix of the clip).",
+            desc: "What a lens does to a picture, taken back. op=analyze(clips, at?) looks for long edges in the picture (at a time, without one at three places of the clip) and sets distort and distort_edge (its second term, for a wave: barrel in the middle, less or pincushion at the corners; param_set of the clip) so that they are straight; it says how many edges agree and how far they bend before and after, as shares of the height, and refuses where nothing in the picture is long and straight ; save(clip, name?) keeps what the clip has (distort, distort_edge, and the fringes of its effect chromatic_correction) as a profile of the lens that its file names (camera, lens, focal length) ; apply(clips) gives every clip the profile of the lens its file names: the same lens, of the same camera where both name one, and the nearest focal length within a tenth, the last that was kept of several; note says where a file names a zoom and not its length. A profile keeps the size and the rate of its recording: where the camera takes another part of its sensor for those of the clip the profile is fitted to it (Nikon Z f), and where nobody knows note says so ; list(text?) profiles ; library(op=remove, restore, export, import, keys) is for these too. Corrections that a raw file brings along are made when it is developed (raw_lens of its media).",
             schema: || obj(json!({"clips": clips_s(), "clip": st("Clip."), "at": time_s(), "name": st("Name of the profile."), "text": st("Filter."), "timeline": tl_s()})), run: lens::run }.into(),
         D { name: "mask", title: "Outline windows", zh: "轮廓窗口", core: false, ro: false, destr: false, idem: true, ops: &["object", "cut_out", "wipe", "paint", "paint_clear", "make", "list", "remove", "add", "set", "delete", "place", "get"],
-            desc: "Finds people and things and follows their outline. op=cut_out(clip, above?, edge?, color?) shows nothing of a clip but who or what is in it, so that what lies below is seen around it; where nothing lies below (or above=true) a copy of the clip on the track above is cut out, and what is put between them is behind the subject ; object(clip, subject=people|each_person|objects|depth, at?, point?, from?, to?, handles?, target?, shape?) segments every frame and returns the subjects with a picture of the frame `at`; point picks the one that is there (without subject: a person, else a thing); text picks what is called so (person, dog, car: the words of the classifier of the system, and everyday Chinese words). subject=sky finds the sky (what the effect sky needs; with target a window of a node), by what every place and its surroundings look like. subject=depth makes the depth of the clip instead, a guess from its pictures (bright is near): what effects that go by it need (depth, focus, haze, lens_blur with focus=depth), and with target a window that is the nearer the more of a node (matte_clean, matte_clip say which distances). With target (node:<clip>/<node>) the node gets an outline window per subject: the node then works on that person or thing only (invert, softness, opacity, combine as for every window; at most 4 in a grade). A node of a group (node:<group>/<node> or group:<id>, no clip needed) gets one that follows the subjects of each of its clips. shape=circle|linear makes a plain window around it instead, with keyframes. wipe(target: transition:14.head, subject?, point?, at?) lets what passes the frame at the end of the clip before wipe it: the transition that is there becomes an image wipe (matte_wipe) whose picture says when the thing has left a place for the last time; the picture lies beside the project in Wipes and in the pool. The mask itself is a file in the cache, made from what the window says: paint(target: window:5, points [[x,y],...], radius? heights of the frame, soft? 0..1, erase?, at, from?, to?) mends the mask of an outline window with a brush, in the frame `at` or in every frame from..to, where the stroke goes along with the mask; paint_clear(target, at?) takes strokes away ; make(clip, or target of a group; subject=depth|sky|faces) makes the ones that are not on this Mac, and what effects of the clip go by (depth, sky, faces, people and things, surfaces) ; list(clip) windows with their state, and mask files ; remove(files). Outlines in which one effect works (target fx:88), or inside of which a clip is seen (target clip:12: the effect 'mask' of the clip), 0..1 of the picture of the clip: add(target, shape=ellipse|rectangle|path|face, points? [[x,y],...] or [{p, in, out, feather}], smooth?, op_with?, invert?, opacity?, feather? [inside, outside] px@1080, expand? px@1080 wider, below 0 narrower, enabled?, point?, at?); face is found in the pictures of the clip and followed (the largest, or the one at point at at) ; set(target, shape: id, points?, expand?, key? keyed at at, ...) ; delete(target, shape: id) ; place(target, values: track_pos, track_scale, track_rotation, opacity 0..1; key? at at) moves all of them ; get(target). motion_track op=node target=fx:88 makes them follow the picture.",
-            schema: || obj(json!({"clip": st("Clip."), "subject": en(&["people", "each_person", "objects", "depth", "sky", "faces"], "Everybody in one mask, one mask per person, one per thing, how near everything is (guessed), the sky, or (make) the points of faces (default people)."), "text": st("object: what is to be found, by its name."), "radius": num("paint: half the width of the brush, heights of the frame (default 0.02)."), "pressure": nums("paint: how hard its points were pressed, 0..1: how wide it is there."), "soft": num("paint: soft share of it, 0..1 (default 0.5)."), "flow": num("paint: how much of it one stroke makes, 0.01..1 (default 1)."), "erase": boolean("paint: takes away."), "to_edges": boolean("paint: the stroke stops at edges of the picture."), "at": time_s(), "point": nums("x, y from 0 to 1 of the frame."), "from": time_s(), "to": time_s(), "handles": dur_s("Analysed before and after (default 0)."), "edge": num("cut_out: how wide an edge is around it, with a shadow, as a sticker has (pixels of a 1080-line picture; 0: none)."), "color": st("cut_out: of the edge (default white)."), "above": boolean("cut_out: a copy on the track above is cut out, and the clip stays as it is (default: where nothing lies below it)."), "target": st("Node that gets the window."), "shape": st("Window of a node: outline (default), circle, linear; of an effect: ellipse, rectangle, path, face, or the id of an outline."), "points": json!({"type": "array", "items": {"type": ["array", "object"]}, "description": "Outline: [x, y], or {p, in, out, feather}."}), "smooth": boolean("Smooth handles through the points."), "op_with": en(&["add", "subtract", "intersect", "exclude"], "How an outline joins those before it."), "invert": boolean("Invert."), "opacity": num("0..1"), "feather": nums("Soft band inside, outside (px@1080)."), "expand": num("Wider, below 0 narrower (px@1080)."), "enabled": boolean("The outline has an effect."), "key": boolean("Keep the points as a keyed state at at."), "values": free("op=place."), "size": int("Longest side of the masks, default 960."), "files": strs("Mask files."), "timeline": tl_s()})), run: mask::run }.into(),
+            desc: "Finds people and things and follows their outline. op=cut_out(clip, above?, edge?, color?) shows nothing of a clip but who or what is in it, so that what lies below is seen around it; where nothing lies below (or above=true) a copy of the clip on the track above is cut out, and what is put between them is behind the subject ; object(clip, subject=people|each_person|objects|depth, at?, point?, from?, to?, handles?, target?, shape?) segments every frame and returns the subjects with a picture of the frame `at`; point picks the one that is there (without subject: a person, else a thing); text picks what is called so (person, dog, car: the words of the classifier of the system, and everyday Chinese words). subject=sky finds the sky (what the effect sky needs; with target a window of a node), by what every place and its surroundings look like. subject=depth makes the depth of the clip instead, a guess from its pictures (bright is near): what effects that go by it need (depth, focus, haze, lens_blur with focus=depth), and with target a window that is the nearer the more of a node (matte_clean, matte_clip say which distances). With target (node:<clip>/<node>) the node gets an outline window per subject: the node then works on that person or thing only (invert, softness, opacity, combine as for every window; at most 4 in a grade). A node of a group (node:<group>/<node> or group:<id>, no clip needed) gets one that follows the subjects of each of its clips. shape=circle|linear makes a plain window around it instead, with keyframes. wipe(target: transition:14.head, subject?, point?, at?) lets what passes the frame at the end of the clip before wipe it: the transition that is there becomes an image wipe (matte_wipe) whose picture says when the thing has left a place for the last time; the picture lies beside the project in Wipes and in the pool. The mask itself is a file in the cache, made from what the window says: paint(target: window:5, points [[x,y],...], radius? heights of the frame, soft? 0..1, erase?, at, from?, to?) mends the mask of an outline window with a brush, in the frame `at` or in every frame from..to, where the stroke goes along with the mask; paint_clear(target, at?) takes strokes away ; make(clip, or target of a group; subject=depth|sky|faces) makes the ones that are not on this Mac, and what effects of the clip go by (depth, sky, faces, people and things, surfaces); with again=true also those that are there and that an earlier version found, as this one finds them (of a clip, or of one node: target), and undo brings the old ones back ; list(clip) windows with their state (missing; earlier: an earlier version found it, make with again=true finds it as this one does), and mask files ; remove(files). Outlines in which one effect works (target fx:88), or inside of which a clip is seen (target clip:12: the effect 'mask' of the clip), 0..1 of the picture of the clip: add(target, shape=ellipse|rectangle|path|face, points? [[x,y],...] or [{p, in, out, feather}], smooth?, op_with?, invert?, opacity?, feather? [inside, outside] px@1080, expand? px@1080 wider, below 0 narrower, enabled?, point?, at?); face is found in the pictures of the clip and followed (the largest, or the one at point at at) ; set(target, shape: id, points?, expand?, key? keyed at at, ...) ; delete(target, shape: id) ; place(target, values: track_pos, track_scale, track_rotation, opacity 0..1; key? at at) moves all of them ; get(target). motion_track op=node target=fx:88 makes them follow the picture.",
+            schema: || obj(json!({"clip": st("Clip."), "subject": en(&["people", "each_person", "objects", "depth", "sky", "faces"], "Everybody in one mask, one mask per person, one per thing, how near everything is (guessed), the sky, or (make) the points of faces (default people)."), "text": st("object: what is to be found, by its name."), "radius": num("paint: half the width of the brush, heights of the frame (default 0.02)."), "pressure": nums("paint: how hard its points were pressed, 0..1: how wide it is there."), "soft": num("paint: soft share of it, 0..1 (default 0.5)."), "flow": num("paint: how much of it one stroke makes, 0.01..1 (default 1)."), "erase": boolean("paint: takes away."), "to_edges": boolean("paint: the stroke stops at edges of the picture."), "at": time_s(), "point": nums("x, y from 0 to 1 of the frame."), "from": time_s(), "to": time_s(), "handles": dur_s("Analysed before and after (default 0)."), "edge": num("cut_out: how wide an edge is around it, with a shadow, as a sticker has (pixels of a 1080-line picture; 0: none)."), "color": st("cut_out: of the edge (default white)."), "above": boolean("cut_out: a copy on the track above is cut out, and the clip stays as it is (default: where nothing lies below it)."), "target": st("Node that gets the window."), "shape": st("Window of a node: outline (default), circle, linear; of an effect: ellipse, rectangle, path, face, or the id of an outline."), "points": json!({"type": "array", "items": {"type": ["array", "object"]}, "description": "Outline: [x, y], or {p, in, out, feather}."}), "smooth": boolean("Smooth handles through the points."), "op_with": en(&["add", "subtract", "intersect", "exclude"], "How an outline joins those before it."), "invert": boolean("Invert."), "opacity": num("0..1"), "feather": nums("Soft band inside, outside (px@1080)."), "expand": num("Wider, below 0 narrower (px@1080)."), "enabled": boolean("The outline has an effect."), "key": boolean("Keep the points as a keyed state at at."), "values": free("op=place."), "size": int("Longest side of the masks, default 960."), "again": boolean("make: also where the masks are there: those of an earlier version are found as this one finds them, in one step that undo takes back."), "files": strs("Mask files."), "timeline": tl_s()})), run: mask::run }.into(),
     ]
 }
 /// The picture of a photo, upright, as it is seen without its grade.
@@ -162,6 +167,12 @@ struct Shot {
     f: Footage,
     /// What it shows, frame by frame: timeline time, key time, source frame.
     shows: Vec<(Time, Time, i64)>,
+    /// Frames of the source that are mixed with those (pictures between two): number of the shown frame, source frame.
+    mixed: Vec<(usize, i64)>,
+    /// The clip as the renderer draws it, and where its pictures lie, by the time on the timeline: what was asked is kept.
+    /// None: it is footage inside of something, and lies in the frame by itself.
+    drawn: Option<Arc<pn_render::lies::Alone>>,
+    lie: Arc<Mutex<HashMap<Time, Option<Arc<Lies>>>>>,
 }
 impl Shot {
     fn open(app: &App, seq: &SequenceRef, id: Id) -> Result<Shot> {
@@ -183,12 +194,79 @@ impl Shot {
             .map(|(key, frame)| (key - clip.key_origin + clip.start, key, frame))
             .collect();
         ensure!(!shows.is_empty(), "clip:{id} is empty");
-        Ok(Shot { seq: seq.clone(), clip, f, shows })
+        let drawn = pn_render::lies::Alone::of(&p, seq, id).with_context(|| format!("clip:{id} is not on a video track"))?;
+        Ok(Shot { seq: seq.clone(), clip, f, shows, mixed: vec![], drawn: Some(Arc::new(drawn)), lie: Default::default() })
+    }
+    /// Everything that comes to the screen of a clip, as the renderer draws it: also what the transitions at both of its ends show of it before it begins and behind its end, what is mixed with its
+    /// frames, what its echoes look back at; and the pictures of a compound clip, of an angle and of a composition as if they were recordings. Who has to know who is seen asks here, and nowhere else.
+    fn whole(app: &App, seq: &SequenceRef, id: Id) -> Result<Shot> {
+        let clip = seq.clip(id).cloned().with_context(|| format!("no clip:{id} in timeline '{}'", seq.name))?;
+        let p = app.begun();
+        let drawn = pn_render::lies::Alone::of(&p, seq, id).with_context(|| format!("clip:{id} is not on a video track"))?;
+        let f = match clip.kind {
+            ClipKind::Media => {
+                let m = p.read_by(&clip).with_context(|| format!("media:{} of clip:{id} is missing", clip.media))?;
+                Footage::seen(&m, clip.stream)?
+            }
+            ClipKind::Compound | ClipKind::Multicam | ClipKind::Comp => played::of(app, &p, seq, &clip)?,
+            k => bail!("clip:{id} {}", without_footage(k)),
+        };
+        let last = f.src.frame_count() - 1;
+        let inner = p.seq(clip.sequence).filter(|_| matches!(clip.kind, ClipKind::Compound | ClipKind::Multicam)).map(|s| s.frames());
+        let first = *drawn.frames.start();
+        let mut all: BTreeMap<Time, (Time, i64, Option<i64>, Option<Lies>)> = BTreeMap::new();
+        for n in drawn.frames.clone() {
+            for m in drawn.at(n) {
+                let at = |x: (Time, i32)| (f.src.frame_at(x.0) + x.1 as i64).clamp(0, last);
+                let (frame, other) = match (m.shows, &inner) {
+                    (Shows::Recording { .. }, Some(even)) => (p.shown(&clip, TrackKind::Video, m.t).frame(even), None),
+                    (Shows::Recording { at: a, other }, None) => (at(a), other.map(at).filter(|o| *o != at(a))),
+                    (Shows::Timeline(k), _) => (k, None),
+                    (Shows::Made, _) => (seq.rate.to_frame(m.t) - first, None),
+                };
+                let frame = frame.clamp(0, last);
+                all.entry(m.t).or_insert_with(|| (m.key, frame, other, m.lies(frame)));
+            }
+        }
+        ensure!(!all.is_empty(), "clip:{id} is empty");
+        let mixed = all.values().enumerate().filter_map(|(i, x)| Some((i, x.2?))).collect();
+        let lie = all.iter_mut().map(|(t, x)| (*t, x.3.take().map(Arc::new))).collect();
+        let shows = all.into_iter().map(|(t, x)| (t, x.0, x.1)).collect();
+        Ok(Shot { seq: seq.clone(), clip, f, shows, mixed, drawn: Some(Arc::new(drawn)), lie: Arc::new(Mutex::new(lie)) })
     }
     /// Source frames it uses.
     fn used(&self) -> (i64, i64) {
-        let v = self.shows.iter().map(|s| s.2);
+        let v = self.shows.iter().map(|s| s.2).chain(self.mixed.iter().map(|m| m.1));
         (v.clone().min().unwrap_or(0), v.max().unwrap_or(0))
+    }
+    /// The frames of the source that lie between the first and the last that it shows, whatever the rate of its timeline is.
+    fn within(&self, p: &Project) -> (i64, i64) {
+        let (mut first, mut last) = self.used();
+        let own = matches!(self.clip.kind, ClipKind::Media | ClipKind::Compound | ClipKind::Multicam);
+        if let Some(e) = own.then(|| pn_model::looked::edges(p, &self.seq, self.clip.id)).flatten() {
+            let at = e.map(|t| self.f.src.frame_at(t));
+            (first, last) = (first.min(at[0]), last.max(at[1]))
+        }
+        (first, last)
+    }
+    /// The times of every so manieth frame of the source from one to another, as `pn_model::looked` keeps them. Nobody comes and goes between two that are close to each other.
+    fn parts(&self, first: i64, last: i64, step: u32) -> Vec<[Time; 2]> {
+        let end = self.f.src.frame_count();
+        let at = |i: i64| match self.clip.kind {
+            ClipKind::Comp => self.seq.rate.from_frame(self.drawn.as_ref().map_or(0, |d| *d.frames.start()) + i) - self.clip.start + self.clip.key_origin,
+            _ if i <= 0 => Time::ZERO.min(self.f.src.frame_pts(0)),
+            _ if i >= end => Time::MAX,
+            _ => self.f.src.frame_pts(i),
+        };
+        if step <= 1 || step as f64 / self.f.fps() <= pn_model::looked::CLOSE.secs() + 1e-9 {
+            return vec![[at(first), at(last + 1)]];
+        }
+        (first..=last).step_by(step as usize).map(|i| [at(i), at(i + 1)]).collect()
+    }
+    /// The frames of the source that are seen in the shown frame of this number: it, and the one that is mixed with it.
+    fn frames_of(&self, i: usize) -> impl Iterator<Item = i64> + use<> {
+        let other = self.mixed.binary_search_by_key(&i, |m| m.0).ok().map(|k| self.mixed[k].1);
+        std::iter::once(self.shows[i].2).chain(other)
     }
     /// Number of the shown frame at a time argument. Without one: the playhead when it is in the clip, else the first frame.
     fn index(&self, app: &App, a: &Args, k: &str) -> Result<usize> {
@@ -216,9 +294,52 @@ impl Shot {
         ensure!(first <= end, "from and to leave no frame of clip:{}", self.clip.id);
         Ok((first, end))
     }
-    /// Point of the timeline's frame (0..1) -> point of the source frame shown as number `i`: transform, scaling and stabilisation of the clip.
+    /// Where its picture lies in the frame that is shown as number `i`, as the renderer has it. None: nothing of it is seen there.
+    fn lies(&self, i: usize) -> Option<Arc<Lies>> {
+        let (t, _, frame) = self.shows[i];
+        if let Some(x) = self.lie.lock().get(&t) {
+            return x.clone();
+        }
+        let x = self.drawn.as_ref().and_then(|d| d.at(self.seq.rate.to_frame(t)).into_iter().next()).and_then(|m| m.lies(frame)).map(Arc::new);
+        self.lie.lock().insert(t, x.clone());
+        x
+    }
+    /// The same where one matrix does not say it all: a lens that is straightened, the rows of a shutter, a view of everything around.
+    fn bent(&self, i: usize) -> Option<Arc<Lies>> {
+        self.lies(i).filter(|l| !l.plain())
+    }
+    /// The way from the timeline's frame into the source frame shown as number `i`, for many places.
+    fn way(&self, i: usize) -> Way {
+        Way { bent: self.bent(i), m: self.to_source(i) }
+    }
+    /// Point of the timeline's frame (0..1) -> point of the source frame shown as number `i`.
+    fn at_source(&self, i: usize, p: P2) -> P2 {
+        self.way(i).source(p)
+    }
+    /// And back.
+    fn at_frame(&self, i: usize, q: P2) -> P2 {
+        self.bent(i).and_then(|l| l.frame(q)).unwrap_or_else(|| geom::apply(&geom::inverse(&self.to_source(i)), q))
+    }
+    /// Where what lies about a box of the frame (left, top, right, bottom) at `at` lies at `i`, when it went so in the source: exact in its corners, also through a lens.
+    fn went(&self, at: usize, i: usize, m: &geom::Mat3, [l, t, r, b]: [f64; 4]) -> geom::Mat3 {
+        if self.bent(at).is_some() || self.bent(i).is_some() {
+            // (a place without width says nothing about how large something becomes)
+            let (x, y) = ((0.01 - (r - l)).max(0.0) * 0.5, (0.01 - (b - t)).max(0.0) * 0.5);
+            let from = [[l - x, t - y], [r + x, t - y], [r + x, b + y], [l - x, b + y]];
+            let to = from.map(|p| self.at_frame(i, geom::apply(m, self.at_source(at, p))));
+            if let Some(m) = pn_vision::stabilize::four(&from, &to).filter(geom::is_finite) {
+                return m;
+            }
+        }
+        geom::compose(&geom::inverse(&self.to_source(i)), &geom::compose(m, &self.to_source(at)))
+    }
+    /// Point of the timeline's frame (0..1) -> point of the source frame shown as number `i`: transform, scaling and stabilisation of the clip, in one matrix. A lens is no matrix: what has a place asks
+    /// `at_source`, `at_frame` and `went`.
     fn to_source(&self, i: usize) -> geom::Mat3 {
         let (_, key, frame) = self.shows[i];
+        if pn_model::links::linked(&self.clip) || self.clip.kind != ClipKind::Media {
+            return self.lies(i).map_or(geom::Mat3::ID, |l| l.matrix());
+        }
         let (sw, sh) = self.f.size();
         let (w, h) = (self.seq.width.max(1), self.seq.height.max(1));
         let g = pn_render::geometry(&self.clip, key, sw, sh, &self.seq, w, h);
@@ -232,14 +353,24 @@ impl Shot {
             return Region::Full;
         }
         let (w, h) = (self.seq.width.max(1) as f64, self.seq.height.max(1) as f64);
-        let m = self.to_source(i);
-        Region::Polygon(r.outline_px(w, h).iter().map(|p| geom::apply(&m, [p[0] / w, p[1] / h])).collect())
+        Region::Polygon(r.outline_px(w, h).iter().map(|p| self.at_source(i, [p[0] / w, p[1] / h])).collect())
     }
     fn aspect(&self) -> f64 {
         self.seq.width.max(1) as f64 / self.seq.height.max(1) as f64
     }
     fn time(&self, i: usize) -> Value {
         time_json(&self.seq, self.shows[i].0)
+    }
+}
+/// From places of the frame (0..1) to those of the picture that a clip shows there.
+#[derive(Clone)]
+struct Way {
+    bent: Option<Arc<Lies>>,
+    m: geom::Mat3,
+}
+impl Way {
+    fn source(&self, p: P2) -> P2 {
+        self.bent.as_ref().and_then(|l| l.source(p)).unwrap_or_else(|| geom::apply(&self.m, p))
     }
 }
 /// Progress and cancellation of one part of a command, by the share of the work it is.

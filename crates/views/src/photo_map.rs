@@ -8,6 +8,7 @@ use crate::session::Session;
 use pn_base::Id as Num;
 use pn_gpu::Tex;
 use pn_model::*;
+use pn_ui::core::grammar::{self, SelMode};
 use pn_ui::core::{MapAsk, MapPicture, OpenPanel, Ticket};
 use pn_ui::i18n::{Entry, tr, trf};
 use pn_ui::prelude::*;
@@ -19,6 +20,7 @@ pub const STRINGS: &[Entry] = &[
     ("map.badge", "Map", "地图"),
     ("map.here", "Put the chosen photos here", "把选中的照片放到这里"),
     ("map.forget", "Forget where the chosen photos are", "清除选中照片的位置"),
+    ("map.forget_this", "Forget this place", "清除此位置"),
     ("map.track", "Places from a track…", "按轨迹设定位置…"),
     ("map.all", "Show all of them", "显示全部"),
     ("map.placed", "{n} of {of} photos have a place", "{of} 张照片里 {n} 张有位置"),
@@ -107,6 +109,9 @@ pub struct Map {
     moved: f64,
     /// Where its menu was opened, in the world.
     menu_at: [f64; 2],
+    /// The photos of the mark that the menu was opened on, and what they are called, when none of them is chosen: what it does to a photo is for them, and those that
+    /// are chosen can be put there all the same.
+    menu_of: Option<(Vec<Num>, String)>,
     track: Option<(Ticket<Vec<PathBuf>>, Vec<String>)>,
     /// The zone of the camera's clock that tracks are read in, in hours ahead of UTC; None: as each photo says, else as this Mac.
     clock: Option<f64>,
@@ -179,6 +184,10 @@ impl Map {
         // ---- the pointer
         let o = ui.interact(area, id, Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::ZOOM);
         let before = (self.mid, self.width);
+        let mut at = before;
+        if ui.put_back(&o, &mut at) {
+            (self.mid, self.width) = at
+        }
         if o.dragging {
             self.mid = [self.mid[0] - o.delta.x as f64 / self.width, self.mid[1] - o.delta.y as f64 / self.width];
             self.hold(area)
@@ -251,7 +260,8 @@ impl Map {
             let r = radius(m.clips.len());
             // (light on any map, dark around it; the chosen ones in the accent)
             let fill = if m.chosen { t.accent } else { t.text_2 };
-            ui.draw.circle(m.at, r + 1.5, if over == Some(i) { t.text_1 } else { t.bg_app });
+            let asked = ui.popup_open(id.child("menu")) && self.menu_of.as_ref().is_some_and(|x| x.0 == m.clips);
+            ui.draw.circle(m.at, r + 1.5, if over == Some(i) || asked { t.text_1 } else { t.bg_app });
             ui.draw.circle(m.at, r, fill);
             if m.clips.len() > 1 {
                 ui.draw.text_in(rect(m.at.x - r, m.at.y - r, 2.0 * r, 2.0 * r), &m.clips.len().to_string(), N10, t.text_inv, Align::Center);
@@ -302,10 +312,12 @@ impl Map {
         } else if o.clicked && !o.dragging
             && let Some(i) = over
         {
-            choose(s, &marks[i].clips, ui.input.mods.shift());
+            choose(s, &marks[i].clips, grammar::select_mode(ui.input.mods));
             ui.relayout()
         }
         if o.right_clicked {
+            // (the menu is that of the mark under the pointer, G-24. What is chosen stays chosen: it may be what is put there)
+            self.menu_of = over.filter(|i| !marks[*i].chosen).map(|i| (marks[i].clips.clone(), name.clone().unwrap_or_default()));
             self.menu_at = self.in_world(area, ui.input.mouse);
             ui.open_context_menu(id.child("menu"))
         }
@@ -331,12 +343,11 @@ impl Map {
             for h in ZONES {
                 clock = clock.item(&format!("clock:{h}"), utc(*h)).checked(self.clock == Some(*h))
             }
-            Menu::new()
-                .item("here", tr("map.here").text)
-                .unavailable(no)
-                .item("forget", tr("map.forget").text)
-                .unavailable(no)
-                .sep()
+            let m = match &self.menu_of {
+                Some((_, name)) => Menu::new().section(name.as_str()).item("forget", tr("map.forget_this").text).sep().item("here", tr("map.here").text).unavailable(no),
+                None => Menu::new().item("here", tr("map.here").text).unavailable(no).item("forget", tr("map.forget").text).unavailable(no),
+            };
+            m.sep()
                 .item("track", tr("map.track").text)
                 .sub(tr("map.clock").text, clock)
                 .item("all", tr("map.all").text)
@@ -346,7 +357,13 @@ impl Map {
                 let at = earth(self.menu_at);
                 run(s, ui, &chosen, json!({"at": [round(at[0]), round(at[1])]}), tr("map.put").text)
             }
-            Some("forget") => run(s, ui, &chosen, json!({"off": true}), tr("map.forget").text),
+            Some("forget") => {
+                let (of, what) = match &self.menu_of {
+                    Some((v, _)) => (v.iter().filter_map(|c| q.clip(*c).cloned()).collect(), "map.forget_this"),
+                    None => (chosen, "map.forget"),
+                };
+                run(s, ui, &of, json!({"off": true}), tr(what).text)
+            }
             Some("track") => {
                 let ids = if chosen.len() > 1 { chosen.iter().map(|c| format!("clip:{}", c.id)).collect() } else { vec![] };
                 let p = OpenPanel::files().types(&["gpx"]).title(tr("map.track").text.trim_end_matches('…'));
@@ -484,13 +501,25 @@ fn marks(m: &Map, area: Rect, placed: &[(Num, [f64; 2], String)], s: &Session) -
         })
         .collect()
 }
-/// Its photos are chosen, the first of them looked at; with ⇧ they come to those that are.
-fn choose(s: &mut Session, clips: &[Num], add: bool) {
+/// Its photos are chosen, the first of them looked at; with ⇧ they come to those that are, with ⌘ they go when all of them are chosen (G-21, G-22).
+fn choose(s: &mut Session, clips: &[Num], mode: SelMode) {
     let Some(first) = clips.first() else { return };
-    let was: Vec<Obj> = if add { s.sel.to_vec() } else { vec![] };
+    let mut was: Vec<Obj> = if mode == SelMode::Replace { vec![] } else { s.sel.to_vec() };
+    let all = clips.iter().all(|c| was.contains(&Obj::Clip(*c)));
+    if mode == SelMode::Toggle && all && was.len() > clips.len() {
+        was.retain(|o| !matches!(o, Obj::Clip(c) if clips.contains(c)));
+        if let Some(Obj::Clip(c)) = was.first() {
+            s.reach(*c)
+        }
+        was.into_iter().for_each(|o| s.sel.add(o));
+        return s.hold();
+    }
     s.reach(*first);
     for o in was.into_iter().chain(clips.iter().map(|c| Obj::Clip(*c))) {
         s.sel.add(o)
+    }
+    if s.sel.len() > 1 {
+        s.hold()
     }
 }
 fn run(s: &mut Session, ui: &mut Ui, chosen: &[ClipRef], v: serde_json::Value, what: &str) {

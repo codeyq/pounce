@@ -186,6 +186,8 @@ struct Session {
     of: Option<PathBuf>,
     /// What the file holds is not what this was made from: an older state was opened in its place.
     apart: bool,
+    /// What was opened is work that was not saved: it goes on from what its file holds.
+    ahead: bool,
     /// The folder of states that it was read from.
     from: Option<PathBuf>,
     /// The step that brought a version back.
@@ -371,6 +373,8 @@ struct Drag {
     redo: Vec<Entry>,
     /// Where its numbers come from.
     numbers: Option<std::ops::Range<Id>>,
+    /// Who pulls.
+    by: std::thread::ThreadId,
 }
 /// Where the numbers of an edit began, and what the counter was.
 struct Start {
@@ -792,7 +796,20 @@ pub struct Document {
 /// (by their addresses, which no other item has for as long as they are held)
 type KnownItems = HashMap<usize, Arc<MediaItem>>;
 /// A look that somebody waits for: how, how long at most, and who is told.
-type Ask = (Looked, Duration, std::sync::mpsc::Sender<()>);
+type Ask = (Looked, Duration, std::sync::mpsc::Sender<()>, Vec<Id>);
+/// A look at all media that goes on beside an edit (`Document::refresh_beside`).
+pub struct Beside {
+    doc: Arc<Document>,
+    over: std::sync::mpsc::Receiver<()>,
+    how: Looked,
+    most: Duration,
+}
+impl Beside {
+    /// Waits until everything was looked at, no longer than such a look may hold up an agent.
+    pub fn over(self) {
+        self.doc.wait_for(self.over, self.how, self.most)
+    }
+}
 /// The thread that looks waits this long for the next one who asks: a thread is not made for every call of an agent.
 const ASKS: Duration = Duration::from_secs(2);
 /// The looks at the disk: the one that is under way, when the last one was over, and how long the last three took.
@@ -1201,6 +1218,15 @@ impl Document {
         }
         p
     }
+    /// Something is being pulled by another thread, the window's. An edit from elsewhere (a photo from the camera, what was made in the background) would end that, and nothing would follow the
+    /// hand any more: it waits until it is let go, as an agent's does (`PULL` at most).
+    fn after_the_pull(&self) {
+        const PULL: std::time::Duration = std::time::Duration::from_secs(60);
+        let (me, began) = (std::thread::current().id(), std::time::Instant::now());
+        while self.hist.lock().drag.as_ref().is_some_and(|d| d.by != me) && began.elapsed() < PULL {
+            std::thread::sleep(std::time::Duration::from_millis(10))
+        }
+    }
     /// `edit_if` of the project that was open at `opened` (`Document::opened`): refused (`Elsewhere`) when another one has taken its place,
     /// also the same file opened again or a copy of it with the same ids.
     pub fn edit_in<R>(
@@ -1211,6 +1237,7 @@ impl Document {
         coalesce: &str,
         f: impl FnOnce(&mut Project) -> Result<R>,
     ) -> Result<(R, u64)> {
+        self.after_the_pull();
         // (what was undone and is replaced now may be a lot: it is dropped when the step was told)
         let mut gone = vec![];
         let began = std::time::Instant::now();
@@ -1397,7 +1424,7 @@ impl Document {
     pub fn gesture_begin(&self, label: &str) {
         let mut h = self.hist.lock();
         let base = h.cur().clone();
-        h.drag = Some(Drag { base, label: label.into(), pushed: false, redo: vec![], numbers: None });
+        h.drag = Some(Drag { base, label: label.into(), pushed: false, redo: vec![], numbers: None, by: std::thread::current().id() });
     }
     /// The state before the open gesture.
     pub fn gesture_base(&self) -> Option<ProjectRef> {
@@ -1664,6 +1691,10 @@ impl Document {
         g.insert(h.giver);
         (g, states)
     }
+    /// What was opened is work that was not saved when its session ended, and goes on from what that had done before.
+    pub fn opened_ahead(&self) -> bool {
+        self.hist.lock().file.ahead
+    }
     /// Position in the history and the serial of the state there.
     pub fn position(&self) -> (usize, u64) {
         let h = self.hist.lock();
@@ -1864,6 +1895,7 @@ impl Document {
             (h.file.disk, h.theirs) = (disk, theirs);
             (h.file.taken, h.file.seen, h.file.of, h.file.apart, h.file.from, h.file.begun) = (taken, looked, of, apart, from, film_was);
             h.file.reading = reading;
+            h.file.ahead = h.file.taken.is_some() && !h.file.apart;
             self.takes_place(&p, self.openings.fetch_add(1, Ordering::AcqRel) + 1);
             (p, self.bump(), behind.map(Behind), before)
         };
@@ -2000,36 +2032,57 @@ impl Document {
     /// The same for whoever must not wait long: an agent that asks something. The look goes on when the time is over (a volume that does not
     /// answer), and what it finds is known then. Looks that took long are not made for every question.
     pub fn refresh_soon(self: &Arc<Self>, how: Looked, most: Duration) {
+        if self.looks_now(how, most) {
+            let over = self.ask(how, most, vec![]);
+            self.wait_for(over, how, most)
+        }
+    }
+    /// The same for an edit that names the media that it uses (`these`): those are looked at before it begins, all the others beside it, and its answer waits for
+    /// that (`Beside::over`): it is told of everything that a look before it would have found.
+    pub fn refresh_beside(self: &Arc<Self>, how: Looked, most: Duration, these: Vec<Id>) -> Option<Beside> {
+        if !self.looks_now(how, most) {
+            return None;
+        }
+        if !these.is_empty() {
+            let over = self.ask(how, most, these);
+            self.wait_for(over, how, most)
+        }
+        Some(Beside { over: self.ask(how, most, vec![]), doc: self.clone(), how, most })
+    }
+    /// A look makes sense now: there is something to look at, no volume keeps it waiting, and it is not all that is done.
+    fn looks_now(&self, how: Looked, most: Duration) -> bool {
         // (of what was never read nobody can tell what became of it: no thread is asked where there is nothing else)
         let known = |m: &Arc<MediaItem>| !m.path.is_empty() && { let i = m.imported(); (i.file_size, i.mtime_ns, i.fingerprint) != (0, 0, 0) };
         if !self.snapshot().media.values().any(known) {
-            return;
+            return false;
         }
         let g = *self.last_look.lock();
         // it waits for a volume that does not answer
         if g.began.is_some_and(|t| t.elapsed() > most) {
-            return;
+            return false;
         }
         // three in a row that took long: it is the disk, or how many there are, and not the moment. What was looked at a moment ago is not looked
         // at again: at most half of the time goes into looking, and less where a disk is slow
         let took = g.took.into_iter().min().unwrap_or_default();
         let pause = if took > Duration::from_millis(100) { took * 5 } else { took };
-        if how == Looked::Glance && took > Duration::from_millis(1) && g.over.is_some_and(|t| t.elapsed() < pause) {
-            return;
-        }
+        !(how == Looked::Glance && took > Duration::from_millis(1) && g.over.is_some_and(|t| t.elapsed() < pause))
+    }
+    fn wait_for(self: &Arc<Self>, mut over: std::sync::mpsc::Receiver<()>, how: Looked, most: Duration) {
         // (a thread that was just leaving has not heard it)
         for _ in 0..3 {
-            if self.ask(how, most).recv_timeout(most) != Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+            if over.recv_timeout(most) != Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
                 return;
             }
+            over = self.ask(how, most, vec![])
         }
     }
-    fn ask(self: &Arc<Self>, how: Looked, most: Duration) -> std::sync::mpsc::Receiver<()> {
+    /// `these`: only those.
+    fn ask(self: &Arc<Self>, how: Looked, most: Duration, these: Vec<Id>) -> std::sync::mpsc::Receiver<()> {
         let (done, over) = std::sync::mpsc::channel();
         let mut g = self.asks.lock();
         let Some(ask) = (match g.as_ref() {
-            Some(tx) => tx.send((how, most, done)).err().map(|e| e.0),
-            None => Some((how, most, done)),
+            Some(tx) => tx.send((how, most, done, these)).err().map(|e| e.0),
+            None => Some((how, most, done, these)),
         }) else {
             return over;
         };
@@ -2041,8 +2094,15 @@ impl Document {
         sys::spawn("pounce.media-look", sys::Qos::UserInitiated, move || {
             while let Ok(first) = rx.recv_timeout(ASKS) {
                 let Some(me) = me.upgrade() else { return };
-                // whoever asked before it begins is answered by one look
-                let all: Vec<Ask> = [first].into_iter().chain(rx.try_iter()).collect();
+                // whoever asked before it begins is answered by one look (who asks for a few alone waits for no other)
+                let (few, all): (Vec<Ask>, Vec<Ask>) = [first].into_iter().chain(rx.try_iter()).partition(|a| !a.3.is_empty());
+                few.into_iter().for_each(|a| {
+                    me.look_at_these(a.0, &a.3);
+                    drop(a.2.send(()))
+                });
+                if all.is_empty() {
+                    continue;
+                }
                 let how = if all.iter().any(|a| a.0 != Looked::Glance) { Looked::Closely } else { Looked::Glance };
                 let most = all.iter().map(|a| a.1).max().unwrap_or_default();
                 // whoever looks already has seen nothing that came later than its beginning
@@ -2053,6 +2113,26 @@ impl Document {
             }
         });
         over
+    }
+    /// A look at some items, as `look_at` without `marks`.
+    fn look_at_these(&self, how: Looked, these: &[Id]) {
+        let Some(l) = self.looker.get().cloned() else { return };
+        let (snap, opened) = (self.snapshot(), self.opened());
+        let is_known = |m: &Arc<MediaItem>| {
+            let k = self.known.lock();
+            k.0 == opened && k.1.contains_key(&(Arc::as_ptr(m) as usize))
+        };
+        let items = these.iter().filter_map(|i| snap.media.get(i)).filter(|m| !m.path.is_empty());
+        let found: Vec<Found> = items
+            .filter_map(|m| match l.look(m, how) {
+                Lies::Unknown => None,
+                Lies::Imported if is_known(m) => None,
+                what => Some(Found { key: Session::key(m), there: None, proxy: None, what, item: m.clone() }),
+            })
+            .collect();
+        if !found.is_empty() {
+            self.learn_found(found);
+        }
     }
     /// `marks`: also what came and went.
     fn look_at(&self, how: Looked, marks: bool) -> bool {

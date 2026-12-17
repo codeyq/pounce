@@ -120,14 +120,68 @@ fn states(k: Kind, n: &Node) -> Vec<&'static str> {
     // (a clip says its states itself)
     said.filter(|_| n.role != Role::GridItem || n.value.is_empty()).map(|w| tr(w.1).text).collect()
 }
+/// The panels on both sides of an edge between them, by their names.
+fn parted(n: &Node, shown: &[&Node]) -> String {
+    let r = n.rect;
+    let across = r.h > r.w;
+    // how far a panel is from the edge on one side of it, and how much of the edge is beside it
+    let beside = |p: &Rect, before: bool| -> Option<(f32, f32)> {
+        let (gap, along) = if across { (if before { r.x - p.r() } else { p.x - r.r() }, r.b().min(p.b()) - r.y.max(p.y)) } else { (if before { r.y - p.b() } else { p.y - r.b() }, r.r().min(p.r()) - r.x.max(p.x)) };
+        (gap.abs() < 8.0 && along > 8.0).then_some((gap, along))
+    };
+    let side = |before: bool| {
+        let panels = shown.iter().filter(|p| p.role == Role::Panel && !p.label.is_empty()).filter_map(|p| Some((beside(&p.rect, before)?.1, p)));
+        panels.max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1.label.clone())
+    };
+    [side(true), side(false)].into_iter().flatten().collect::<Vec<_>>().join(" – ")
+}
+/// The path of what something lies in.
+fn above(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |x| x.0)
+}
+/// For every node the head of the section that it stands in, where that is drawn beside it and not about it: the last head before it in the same place, of one that is open.
+fn sections(all: &[&Node]) -> Vec<Option<usize>> {
+    let mut open: std::collections::HashMap<&str, [Option<usize>; 2]> = Default::default();
+    let mut stands = vec![None; all.len()];
+    for (i, n) in all.iter().enumerate() {
+        // (a bar that scrolls and an edge are of the panel)
+        if matches!(n.role, Role::Scroll | Role::Splitter | Role::Panel) {
+            continue;
+        }
+        let head = n.flags.has(Flags::HEAD);
+        let inner = n.flags.has(Flags::INNER);
+        let mut p = above(root(n).unwrap_or(&n.path));
+        while !p.is_empty() {
+            if let Some(h) = open.get(p) {
+                stands[i] = if head && above(&n.path) == p { h[0].filter(|_| inner) } else { h[1].or(h[0]) };
+                break;
+            }
+            p = above(p);
+        }
+        if head {
+            let is = Some(i).filter(|_| n.flags.has(Flags::EXPANDED));
+            let here = open.entry(above(&n.path)).or_default();
+            *here = if inner { [here[0], is] } else { [is, None] };
+        }
+    }
+    stands
+}
 /// The elements of a window, in the order of the tree; what has neither a name nor a value and holds nothing is none.
 pub fn elements(t: &Tree, win: WindowId) -> Vec<Element> {
-    let shown: Vec<&Node> = t.nodes.iter().filter(|n| n.win == win && !n.visible.is_empty()).collect();
+    let all: Vec<&Node> = t.nodes.iter().filter(|n| n.win == win).collect();
+    let stands = sections(&all);
+    let order: Vec<usize> = (0..all.len()).filter(|i| !all[*i].visible.is_empty()).collect();
+    let shown: Vec<&Node> = order.iter().map(|i| all[*i]).collect();
     let mut roots: Vec<(&str, usize)> = shown.iter().enumerate().filter_map(|(i, n)| root(n).map(|r| (r, i))).collect();
     roots.sort_unstable();
+    let nodes: std::collections::HashMap<&str, usize> = shown.iter().enumerate().filter(|(_, n)| n.role == Role::Node).map(|(i, n)| (n.path.as_str(), i)).collect();
     // the innermost that holds it: the longest root that its path begins with
     let holder = |i: usize| -> Option<usize> {
         let n = shown[i];
+        // (a port of a node: "graph/node.1.in0" in "graph/node.1")
+        if let Some(k) = n.path.rsplit_once('.').filter(|_| n.role == Role::Link).and_then(|x| nodes.get(x.0)) {
+            return Some(*k);
+        }
         let mut p = root(n).unwrap_or(&n.path);
         while let Some(k) = p.rfind('/') {
             p = &p[..k];
@@ -146,7 +200,16 @@ pub fn elements(t: &Tree, win: WindowId) -> Vec<Element> {
         }
         panels.iter().filter(about).min_by(|a, b| (shown[**a].rect.w * shown[**a].rect.h).total_cmp(&(shown[**b].rect.w * shown[**b].rect.h))).copied()
     };
-    let holders: Vec<Option<usize>> = (0..shown.len()).map(holder).collect();
+    let at: std::collections::HashMap<usize, usize> = order.iter().enumerate().map(|(k, i)| (*i, k)).collect();
+    // (the section comes before a panel or a group about it, and after what lies in it)
+    let within = |h: Option<usize>, k: usize| {
+        let sec = stands[order[k]].and_then(|i| at.get(&i).copied());
+        match (h, sec) {
+            (Some(h), Some(sec)) if root(shown[h]).is_some_and(|r| r.len() > above(&shown[sec].path).len()) => Some(h),
+            (h, sec) => sec.or(h),
+        }
+    };
+    let holders: Vec<Option<usize>> = (0..shown.len()).map(|k| within(holder(k), k)).collect();
     let holds: std::collections::HashSet<usize> = holders.iter().flatten().copied().collect();
     let mut place = vec![None; shown.len()];
     let mut out: Vec<Element> = vec![];
@@ -165,11 +228,15 @@ pub fn elements(t: &Tree, win: WindowId) -> Vec<Element> {
                 let value = n.value_shown();
                 let mut v: Vec<&str> = vec![value.trim()];
                 v.extend(states(k, n));
+                let parts = if n.role == Role::Splitter { parted(n, &shown) } else { String::new() };
+                v.push(&parts);
                 v.retain(|x| !x.is_empty());
                 if v.is_empty() { Value::None } else { Value::Text(v.join(", ")) }
             }
         };
-        let help = [n.reason.as_str(), n.desc.as_str(), n.shortcut.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(". ");
+        // (the head of its section may be scrolled away: then that is said with it)
+        let away = stands[order[i]].map(|h| all[h]).filter(|h| h.visible.is_empty()).map_or("", |h| h.label.as_str());
+        let help = [n.reason.as_str(), n.desc.as_str(), n.shortcut.as_str(), away].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(". ");
         let object = matches!(k, Kind::Row | Kind::Item | Kind::Handle);
         out.push(Element {
             id: n.id,
@@ -199,6 +266,10 @@ pub fn elements(t: &Tree, win: WindowId) -> Vec<Element> {
         }
     }
     out
+}
+/// What has the keyboard: the innermost, a menu or what is lit in it before what lies under it.
+pub fn keyboard(t: &Tree) -> Id {
+    t.nodes.iter().rev().find(|n| n.flags.has(Flags::FOCUSED)).map_or(Id::NONE, |n| n.id)
 }
 /// What is said without being asked for: messages that have come since.
 pub fn announced(was: &[String], t: &Tree) -> Vec<String> {

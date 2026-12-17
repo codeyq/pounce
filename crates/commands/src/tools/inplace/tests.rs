@@ -128,7 +128,7 @@ fn id(v: &Value) -> Id {
 fn write(path: &Path, pictures: &[pn_media::Image], alpha: bool, w: u32, h: u32) {
     let (pix, profile) = if alpha { ("yuva444p10le", "4444") } else { ("yuv422p10le", "hq") };
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let part = path.with_extension("part.mov");
+    let part = path.with_extension(format!("{}-{:?}.part.mov", std::process::id(), std::thread::current().id()));
     let mut c = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", pix, "-s", &format!("{w}x{h}"), "-r", "25", "-i", "-", "-vf", "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"])
         .args(["-c:v", "prores_ks", "-profile:v", profile, "-qscale:v", "1", "-pix_fmt", pix, "-threads", "4"])
@@ -670,3 +670,30 @@ fn a_bake_that_ends_in_the_middle_leaves_nothing() {
     }
 }
 
+/// The file of a covered clip, in which nothing covers anybody any more, goes beyond its ends as far as somebody looked at it, and no further.
+#[test]
+fn a_covered_clip_has_handles_as_far_as_somebody_looked() {
+    let Some((k, m)) = Kit::film("covered") else { return };
+    let c = k.clip(&m, 40, 60);
+    let handles = |c: Id| {
+        let (_, s, (a, b), head) = alone(&k.a.project(), &k.seq(), c, 12).unwrap();
+        let head = s.rate.to_frame(head);
+        (head, b - a - head - s.rate.to_frame(k.seq().clip(c).unwrap().dur))
+    };
+    assert_eq!(handles(c), (12, 12));
+    k.a.engine.doc.edit("cover", "", |p| {
+        let s = p.active_sequence;
+        let n = ed::add_node(p, s, c, NodeType::Fx, 0, false, false)?;
+        ed::mutate_graph(p, s, c, n, |g| {
+            let n = g.node_mut(n).unwrap();
+            (n.label, n.hides, n.fx) = (format!("{}person:1", ed::COVER), "person:1".into(), "mosaic".into());
+            Ok(())
+        })?;
+        let now = pn_model::looked::Looked::now(p, p.seq(s).unwrap(), c);
+        p.clip_mut(s, c)?.looked = now.map(Arc::new);
+        Ok(())
+    }).unwrap();
+    assert_eq!(handles(c), (0, 0));
+    k.ok("trim", json!({"op": "ripple", "clip": format!("clip:{c}"), "edge": "head", "delta": 0.2}));
+    assert_eq!(handles(c), (5, 0), "as long as it was when it was covered");
+}

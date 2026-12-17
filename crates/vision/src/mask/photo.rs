@@ -40,7 +40,7 @@ pub(super) fn everybody(p: &Picture) -> Result<Vec<Mask>> {
 pub fn sky(p: &Picture, raw: bool) -> Result<Mask> {
     let light = if raw { crate::sky::photo::lit(p) } else { None };
     let p = light.as_ref().unwrap_or(p);
-    let mut m = sky_of(p)?.0;
+    let mut m = sky_of(p, false)?.0;
     flying(p, &mut m)?;
     if m.area() > 0.0 {
         without(&mut m, &people(p)?)
@@ -58,7 +58,7 @@ fn without<'a>(m: &mut Mask, them: impl IntoIterator<Item = &'a Mask>) {
     }
 }
 /// The sky of a photo as light as a camera makes it, with those who stand in front of it, and whether it was found only without the grain of the picture.
-fn sky_of(p: &Picture) -> Result<(Mask, bool)> {
+fn sky_of(p: &Picture, grain: bool) -> Result<(Mask, bool)> {
     let small = less(p);
     let failed = std::cell::RefCell::new(None);
     let ask = |a: [f32; 4]| {
@@ -66,7 +66,7 @@ fn sky_of(p: &Picture) -> Result<(Mask, bool)> {
         let said = apple::labels(&part, 0.0).unwrap_or_else(|e| { failed.borrow_mut().get_or_insert(e); vec![] });
         WORDS.map(|names| said.iter().find(|x| names.contains(&x.0.as_str())).map_or(0.0, |x| x.1))
     };
-    let m = crate::sky::photo::found(p, &ask);
+    let m = crate::sky::photo::found(p, &ask, grain);
     if let Some(e) = failed.into_inner() {
         return Err(e);
     }
@@ -74,17 +74,21 @@ fn sky_of(p: &Picture) -> Result<(Mask, bool)> {
 }
 /// The sky of a frame of film, which may have black bars.
 pub fn film_sky(p: &Picture, raw: bool) -> Result<Mask> {
-    let Some(b) = inside_bars(p) else { return of_film(p, raw) };
+    Ok(film_sky_of(p, raw, false)?.0)
+}
+/// The same, where another frame of the recording was found to have grain (or not), and whether this one is.
+pub(super) fn film_sky_of(p: &Picture, raw: bool, grain: bool) -> Result<(Mask, bool)> {
+    let Some(b) = inside_bars(p) else { return of_film(p, raw, grain) };
     let part = p.crop(&b);
-    let m = of_film(&part, raw)?;
-    Ok(into(p, &b, &part, &m))
+    let (m, grain) = of_film(&part, raw, grain)?;
+    Ok((into(p, &b, &part, &m), grain))
 }
 /// Of a frame of film: that of the photo without those who stand in front of it, with what footage has, and without them once more where a detector of faces or bodies
 /// sees them as well (footage gives them back; what sees people one by one takes a sun on the sea for somebody, which footage then gives back rightly).
-fn of_film(p: &Picture, raw: bool) -> Result<Mask> {
+fn of_film(p: &Picture, raw: bool, grain: bool) -> Result<(Mask, bool)> {
     let light = if raw { crate::sky::photo::lit(p) } else { None };
     let lit = light.as_ref().unwrap_or(p);
-    let (mut photo, grain) = sky_of(lit)?;
+    let (mut photo, grain) = sky_of(lit, grain)?;
     let them = if photo.area() > 0.0 { people(lit)? } else { vec![] };
     without(&mut photo, &them);
     // (with grain all over it, what was made for footage is no help: it took the breast of a bird and the branch under it for the blue sky behind them)
@@ -94,7 +98,7 @@ fn of_film(p: &Picture, raw: bool) -> Result<Mask> {
         let seen = super::segment::witnesses(lit)?;
         without(&mut m, them.iter().filter(|o| seen.iter().any(|b| super::segment::covered(o, b) > 0.3)))
     }
-    Ok(m)
+    Ok((m, grain))
 }
 /// Words of the system for what flies, and for where an aircraft stands or is shown: ground, houses, a hall, a toy.
 const FLIES: [&str; 4] = ["aircraft", "airplane", "helicopter", "airshow"];

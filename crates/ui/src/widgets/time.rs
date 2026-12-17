@@ -318,7 +318,7 @@ impl<'a> Ruler<'a> {
 fn nearest(t: &[i64], f: f64) -> Option<i64> {
     t.iter().copied().min_by(|a, b| (*a as f64 - f).abs().total_cmp(&(*b as f64 - f).abs()))
 }
-/// Press places, drag scrubs (GT-8): ⇧ a tenth, ⌘ lands on targets (whole seconds when there are none).
+/// Press places, drag scrubs (GT-8): ⇧ a tenth, ⌘ lands on targets (whole seconds when there are none). Esc: `Cancel`, the playhead goes back to where it was before the press.
 pub fn axis_drag(ui: &mut Ui, o: &Response, r: Rect, v: &View, targets: &[i64], base: TimeBase, len: Option<i64>) -> Option<Seek> {
     let id = o.id.child("axis");
     let mut st = *ui.state::<DragState>(id);
@@ -333,10 +333,15 @@ pub fn axis_drag(ui: &mut Ui, o: &Response, r: Rect, v: &View, targets: &[i64], 
     if !st.live {
         return None;
     }
-    if ui.input.take(Mods::NONE, Key::Escape) || !o.held {
+    let cancel = o.held && ui.input.take(Mods::NONE, Key::Escape);
+    if cancel {
+        ui.release()
+    }
+    if cancel || !o.held {
         st.live = false;
         *ui.state::<DragState>(id) = st;
-        return Some(Seek { frame: clamp(st.acc.floor()), phase: EditPhase::End });
+        // (taken back: whoever places the playhead puts it back where it was)
+        return Some(Seek { frame: clamp(st.acc.floor()), phase: if cancel || o.cancelled { EditPhase::Cancel } else { EditPhase::End } });
     }
     let d = ui.input.delta.x as f64 / v.zx;
     if d == 0.0 {
@@ -566,6 +571,7 @@ impl Overview<'_> {
                 if left { moved(ui, (a.max(0.0) + pulled).min(b - 8.0), b.min(len * 1.1)) } else { moved(ui, a, (b.min(len) + pulled).max(a + 8.0)) }
             }
             ui.node(hid, key, hr, Role::Splitter, tr("ui.visible_range").text, |n| {
+                n.value(tr(if left { "ui.at_start" } else { "ui.at_end" }).text);
                 n.hit(hr.inset2(-3.0, 0.0));
                 n.min_hit = 11.0;
             });

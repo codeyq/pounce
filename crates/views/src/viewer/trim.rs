@@ -429,8 +429,7 @@ impl Pull {
         let rest = |s: &mut Session| {
             let doc = s.app.engine.doc.clone();
             let _ = doc.gesture(|_| Ok(()));
-            let p = doc.snapshot();
-            (s.f.seq, s.f.p) = (p.active().cloned(), p);
+            s.renew();
         };
         let Some(a) = self.args(s, linked) else {
             if self.began {

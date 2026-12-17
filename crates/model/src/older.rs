@@ -376,11 +376,8 @@ pub(crate) fn kept_since(p: &mut Project, since: Option<Id>) -> Option<String> {
     if p.snapshots.is_empty() {
         return None;
     }
-    let states = crate::named::readable(&p.snapshots);
-    // (what lies behind a state that cannot be read cannot be either: they stay as they are)
-    if states.len() < p.snapshots.len() {
-        return None;
-    }
+    // (where one cannot be read they stay as they are)
+    let states: Vec<serde_json::Value> = crate::named::each(&p.snapshots).into_iter().collect::<Option<_>>()?;
     let mut changed = 0;
     let mut out = Vec::with_capacity(states.len());
     for (s, v) in p.snapshots.iter().zip(states) {
@@ -391,7 +388,7 @@ pub(crate) fn kept_since(p: &mut Project, since: Option<Id>) -> Option<String> {
             }
             None => v,
         };
-        out.push((crate::Snapshot { hash: crate::named::hash(&v), ..s.clone() }, v));
+        out.push((crate::Snapshot { hash: crate::named::hash(&v).into(), ..s.clone() }, v));
     }
     if changed == 0 {
         return None;

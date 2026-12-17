@@ -293,8 +293,9 @@ impl<'a> Section<'a> {
             ui.relayout();
         }
         out.open = open;
+        let note = self.note.to_string();
         ui.node(did, "open", dh, Role::Button, self.cap.text, |n| {
-            n.flag(Flags::EXPANDED, open);
+            n.value(note).flag(Flags::EXPANDED, open);
         });
         let mut x = r.x + 24.0 + indent;
         let off = self.enable == Some(false);
@@ -376,7 +377,7 @@ impl<'a> Section<'a> {
         }
         let addr = self.addr.to_string();
         ui.node(id, self.cap.key, r, Role::Group, self.cap.text, |n| {
-            n.flag(Flags::EXPANDED, open).flag(Flags::SELECTED, subject).flag(Flags::OFF, off);
+            n.flag(Flags::EXPANDED, open).flag(Flags::SELECTED, subject).flag(Flags::OFF, off).flag(Flags::HEAD, true).flag(Flags::INNER, self.depth > 0);
             n.addr = addr;
         });
         out

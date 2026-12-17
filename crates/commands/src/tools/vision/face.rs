@@ -62,7 +62,7 @@ struct Seen {
     shows: Vec<(Time, Time, i64)>,
     /// The one that is asked about, and the way from its place in the frame of the timeline to the picture.
     here: usize,
-    to_source: geom::Mat3,
+    to_source: Way,
     looked: usize,
 }
 fn of_a_still(app: &App, seq: &SequenceRef, clip: Id) -> Result<Seen> {
@@ -72,7 +72,7 @@ fn of_a_still(app: &App, seq: &SequenceRef, clip: Id) -> Result<Seen> {
     Ok(Seen {
         people: apple::faces(&p, false, false)?.into_iter().filter(|f| f.confidence >= 0.5).map(|f| vec![(0, f.bounds)]).collect(),
         here: 0,
-        to_source: s.to_source(0),
+        to_source: s.way(0),
         shows: s.shows.into_iter().take(1).collect(),
         looked: 1,
     })
@@ -82,7 +82,8 @@ fn of_a_movie(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clip: Id) -> Resu
     let here = s.index(app, a, "at")?;
     let (first, last) = s.used();
     let part = Part { c, what: format!("looking for faces in {}", s.f.media.name), from: 0.0, to: 0.9 };
-    let mut t = FaceTracker::new(s.f.media.pictured());
+    // (each track shows one person: an outline does not go on to who comes in front)
+    let mut t = FaceTracker::closely(s.f.media.pictured(), (0.5 * s.f.fps().min(30.0)).round() as usize);
     let mut looked = 0usize;
     part.run(|ctl| {
         let step = if s.f.fps() > 40.0 { 2 } else { 1 };
@@ -93,7 +94,7 @@ fn of_a_movie(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clip: Id) -> Resu
             Ok(true)
         })
     })?;
-    let tracks = t.finish();
+    let tracks = faces::by_person(&t.pieces());
     // the same person, before and after something in front
     let who = faces::group(&tracks, &Default::default());
     let all: std::collections::BTreeSet<usize> = who.iter().copied().collect();
@@ -117,7 +118,7 @@ fn of_a_movie(app: &App, c: &Ctx, a: &Args, seq: &SequenceRef, clip: Id) -> Resu
             people.push(at)
         }
     }
-    Ok(Seen { people, to_source: s.to_source(here), shows: s.shows, here, looked })
+    Ok(Seen { people, to_source: s.way(here), shows: s.shows, here, looked })
 }
 pub(super) fn add(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let seq = app.seq(a)?;
@@ -141,7 +142,7 @@ pub(super) fn add(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         Some(p) => {
             let p: Vec<f64> = p.iter().filter_map(Value::as_f64).collect();
             ensure!(p.len() == 2, "point: x, y from 0 to 1 of the frame");
-            let q = geom::apply(&to_source, [p[0], p[1]]);
+            let q = to_source.source([p[0], p[1]]);
             // the one that is there, or the nearest within its own size
             let far = |v: &[(usize, Box2)]| -> f64 {
                 v.iter().min_by_key(|x| x.0.abs_diff(here)).filter(|x| x.0.abs_diff(here) <= BRIDGE).map_or(f64::MAX, |x| {

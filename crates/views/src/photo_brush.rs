@@ -189,7 +189,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let photo = s.target_clip().filter(|_| s.page == crate::session::Page::Photo);
     let (Some(c), Some(q)) = (photo, s.seq().filter(|q| q.album).cloned()) else { return put_away(ui) };
     let Some(m) = s.f.p.media.get(&c.media).cloned() else { return };
-    if ui.input.take(Mods::NONE, Key::Escape) {
+    if ui.esc_of_tool() {
         return put_away(ui);
     }
     let area = pic.visible();
@@ -211,6 +211,10 @@ pub fn ui(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let mouse = ui.input.mouse;
     let place = pic.place(mouse);
     let mut st = std::mem::take(&mut ui.state::<State>(id()).stroke);
+    if o.cancelled {
+        // (the stroke is given up, and the tool stays)
+        st.clear()
+    }
     if o.pressed {
         st.clear();
         ui.state::<State>(id()).less = held

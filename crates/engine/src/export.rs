@@ -2242,6 +2242,10 @@ impl Exporter {
         let replace = agreed.0.is_some();
         let (a, b, pictures) = (seq.rate.from_frame(range.0), seq.rate.from_frame(range.1), set.kind != Kind::AudioOnly);
         rep.warn(&crate::needs::stand_ins(&project, &seq, a, b, pictures, set.color_space.is_empty()));
+        // (what is made of media is no film, and nobody is covered in it)
+        if !set.raw {
+            rep.warn(&crate::uncovered::findings(&project, &seq, &set, range).into_iter().map(|f| f.message).collect::<Vec<_>>())
+        }
         let lacks = if set.refuse_missing { crate::needs::whole(&project, &seq, a, b, pictures, set.color_space.is_empty()).err().map(|e| e.to_string()) } else { None };
         // a frame that came while the job waited: before anything is written
         let other = if set.kind == Kind::ImageSequence && set.mode == Mode::Single { agreed.other(&path, range) } else { None };

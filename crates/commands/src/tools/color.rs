@@ -17,7 +17,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             desc: "Node graph of a clip, of the timeline (clip: timeline:3) or of a group (clip: group:5). node may be an id or an address node:<clip>/<node> (then clip is not needed). A group has two graphs, before and after its clips: a node that is named (node, after, from, to) says which. op=add(clip, after? | before? node id, kind=corrector|parallel|layer|splitter|combiner|fx|transform, connect=serial|parallel|layer|outside|free (outside: behind the node, with what its key leaves out: its key connected and inverted), label?, fx? effect id, pos?) ; remove(clip, node) ; connect(clip, from, to, input?, key?) ; disconnect(clip, to, input?, key?) ; insert(clip, node, from?, to?, input?) moves a node onto a wire: what is read, by whom (0 = the output), at which input; nothing: the last one. The answer has the wire, and what is disconnected ; extract(clip, nodes) takes nodes off their wires and keeps them free in the graph ; swap(clip, nodes: two) they change places ; set(clip, node, values:{label, label_color, enabled, lut, lut_mix, pos, strokes: [] (of a key by volume)}) ; move(clip, positions:{node id: [x, y]}) ; copy(clip, nodes) then paste(clip, after?, still? | path? nodes of a still or a saved grade instead) ; duplicate(clip, nodes, positions?) ; copy_to(from: address or nothing for the copied node, targets: addresses, params?, keyframes?) copies settings of a node onto others ; swap_channels(node | targets, channels=rg|gb|rb) the RGB mixer gives two outputs each other's row (mix_r, mix_g, mix_b), keyframes included ; copy(windows) then paste(node) copies windows ; window_add(clip, node, shape=circle|linear|polygon|bezier|gradient, values:{center,size,rotation,softness,opacity}, points?, invert?, combine=add|subtract|intersect) ; window_set(window, values?, points? (with at: a key of the outline at that time, between keys it goes from one to the other), invert?, combine?, name?, enabled?, index? place in the list) ; window_duplicate(window, node?) ; window_convert(window, at?) makes a curve of a circle, rectangle or polygon: the outline it has at that time (the playhead), its track stays ; window_remove(window). Qualifiers are node parameters (qual_on, qual_hue, ...). Shared nodes are one node in several clips of any timeline: a change in one is a change in all, keyframes keep their distance from the head; place in the graph and on/off are each clip's own. share(node, clips?, name?) makes a node shared and puts it behind the last node of other clips ; share(shared: name, clips) puts one there that is shared already ; lock(node, on?) nobody changes it until on: false ; unlink(node) is its clip's own again and looks as it did ; rename(node, name) ; uses(node? | clip? | shared?) where each stands. Copies of clips, grades and nodes keep the link; stills, saved grades, groups and timelines do not. Presets of parts of a node, for every project: preset_save(node, name, params? as in copy_to, default windows, overwrite?), presets, preset_apply(node | targets, name) puts its part in place of theirs, preset_remove(name); some windows and HDR zones come with Pounce. An external matte is the picture of another medium as a key, frame by frame beside that of the clip and where its picture lies: add(clip, kind=matte, media) makes a node that hands it on (connect key=true: the key of another node) ; matte(node, media, channel? luma|alpha|red|green|blue, offset? frames, invert?) makes it a part of a node's own key, which is the product of qualifier, windows and matte (key_gain, key_offset, key_blur, key_invert of the node work on it; key_combine says how it meets a key) ; without media it is taken away. alpha_out(clip, node? the last one with a key, on=true) makes the key of a node the transparency of the clip: what lies below is seen where it is not; of several nodes what all have. node_space (param_set) says on what a node works: a colour space, so its gamma too, or lab; channel_1, channel_2, channel_3 which of its channels it changes (in lab: lightness, a, b). Lift, gamma, gain, offset, contrast, curves of channels, blur, sharpness and noise reduction work on the numbers of that space; what works in light (exposure, temperature, the HDR wheels) is the same in each, and the rest stays in the working space. Compound nodes: compound(clip, nodes, label?) makes nodes of one graph one node with a graph of its own (they read one picture from outside and give one; keys stay inside), in the place of the one of them that is read; decompose(clip, node) puts its nodes back in its place. Both leave the picture as it is. graph: a compound node or a layer, whose graph add, connect, disconnect, paste and duplicate mean where no node that is named tells it (0: the first graph). Layers: up to 8 graphs of a clip, the first one and layers over it, which work one after the other: each goes on from what is below it (set values.source=true: from the source) and lies over that as at a layer mixer (where its key is, by its blend and opacity: param_set node:<clip>/<layer>). layer(clip, index?) adds one with a corrector, on top or at index (2: right over the first graph); layer(clip, node: a layer, index) moves it; remove(node) takes it away with its graph; set(node, values: {enabled, label, source}).",
             schema: || obj(json!({"clip": st("Clip, timeline:<id> or group:<id>."), "graph": st("A compound node or a layer whose graph is meant (0: the first graph)."), "node": st("Node id or address."), "nodes": strs("Node ids."), "windows": strs("Window ids."), "targets": strs("Node addresses."), "after": st("Insert after this node (default: output)."), "before": st("op=add: in front of this node."), "kind": en(&["corrector", "parallel", "layer", "splitter", "combiner", "fx", "transform", "matte"], "Node type."), "connect": en(&["serial", "parallel", "layer", "outside", "free"], "How to connect (free: reads the node after, nothing reads it yet)."), "label": st("Label."), "fx": st("Effect id for fx nodes, or a preset of one."), "still": st("Paste the nodes of this still."), "path": st("Paste the nodes of this saved grade."), "from": st("Node id."), "to": st("Node id (0 = graph output)."), "input": int("Input index."), "key": boolean("Connect as key input."), "values": free("Values."), "pos": nums("Place in the graph: x, y."), "positions": free("Node id -> [x, y]."), "params": strs("copy_to, preset_save: parameters or groups of them, curves, lut, windows (default all; preset_save: windows)."), "keyframes": en(&["with", "only", "without"], "copy_to: with their keyframes (default), what is animated alone, or values at the head."), "channels": en(&["rg", "gb", "rb"], "swap_channels: the two outputs."), "shape": en(&["circle", "linear", "polygon", "bezier", "gradient"], "Window shape."), "points": json!({"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Polygon/bezier points 0..1."}), "window": st("Window id."), "at": time_s(), "invert": boolean("Invert window."), "combine": en(&["add", "subtract", "intersect"], "Mask operation."), "name": st("Name of a window, a shared node or a preset."), "enabled": boolean("Window has an effect."), "index": int("Place of the window in its list; of a layer, 2 to 8."), "clips": strs("share: clips it goes to."), "shared": st("Name of a shared node."), "on": boolean("lock: locked (default) or not."), "overwrite": boolean("preset_save: replace the preset of that name."), "media": st("matte: media:7."), "channel": en(pn_model::mattes::CHANNELS, "matte: what of its picture is the key (default luma)."), "offset": int("matte: frames of it that come later."), "timeline": tl_s()})), run: node }.into(),
         D { name: "grade_version", title: "Grade versions", zh: "调色版本", core: false, ro: false, destr: true, idem: false, ops: &["add", "list", "select", "remove", "rename", "move", "share", "unshare", "default"],
-            desc: "Alternative grades per clip, or of a group (clip: group:5), in order; one of them is in use. op=add(clips, name?) keeps the grade in use as it is and continues in a copy ; list(clip) ; select(clips, index | step: 1 or -1) puts another one in use ; remove(clip, index) not the last one ; rename(clip, index, name) ; move(clip, index, to). Shared versions belong to the source: every clip of it that uses one has the same grade, a change in one is a change in all, with keyframes at the same frames of the source (while it plays at its speed). share(clips, name?) makes the version in use one ; select(clips, shared: name) uses it, select(index) goes back to one of the clip's own ; unshare(clips) keeps the look as their own ; default(clip, shared?) clips that are made of that source from now on begin with it (without shared: with none) ; rename(clip, shared, name) and remove(clip, shared): those that use it keep their look. frame_sheet op=compare(clip, with=versions) shows them all, render settings grade_version renders those of a name.",
+            desc: "Alternative grades per clip, or of a group (clip: group:5), in order; one of them is in use. op=add(clips, name?) keeps the grade in use as it is and continues in a copy ; list(clip) ; select(clips, index | step: 1 or -1) puts another one in use ; remove(clip, index) not the last one ; rename(clip, index, name) ; move(clip, index, to). Shared versions belong to the source: every clip of it that uses one has the same grade, a change in one is a change in all, with keyframes at the same frames of the source (while it plays at its speed). Two things stay each clip's own: covers of faces, plates and screens (privacy), which no version, pasted grade or reset takes away; and what one call makes another one in each of several clips of a version (auto, match): they have it as a grade of their own then (parted), and the version is as it was. share(clips, name?) makes the version in use one ; select(clips, shared: name) uses it, select(index) goes back to one of the clip's own ; unshare(clips) keeps the look as their own ; default(clip, shared?) clips that are made of that source from now on begin with it (without shared: with none) ; rename(clip, shared, name) and remove(clip, shared): those that use it keep their look. frame_sheet op=compare(clip, with=versions) shows them all, render settings grade_version renders those of a name.",
             schema: || obj(json!({"clips": clips_s(), "clip": st("Clip."), "name": st("Name."), "index": int("Version index (0 based)."), "to": int("New place."), "step": int("Next (1) or previous (-1) version, going around."), "shared": st("A shared version of the source."), "timeline": tl_s()})), run: version }.into(),
         D { name: "grade_group", title: "Grade groups", zh: "调色分组", core: false, ro: false, destr: true, idem: false, ops: &["add", "remove", "list", "rename", "grade", "split", "collapse"],
             desc: "Clips that share a grade before and after their own, in any timeline: a copy of a timeline shares the groups of the first. op=add(clips, group? | name?) puts clips into a group (a new one without group) ; remove(clips) ; list (clips of the timeline, used_in for all timelines) ; rename(group, name) ; grade(group, side=before|after) makes the shared node graph if there is none and returns its nodes; edit them with addresses node:<group>/<node> ; split(clips?, group?, name?) gives clips (without: all of the timeline that are in a group) a copy of their group, so that a change of it is theirs alone ; collapse(clips | group) makes what the group does a part of the clips' own grades (of every version) and takes them out of it: they look as they did. A change of one clip goes to all of a group with grade op=ripple(group); grade_version(clip: group:5) has the versions of a group.",
@@ -810,7 +810,7 @@ pub(super) fn lut(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                     }
                     _ => {
                         let nid =
-                            node.unwrap_or_else(|| g.nodes.iter().rev().find(|n| n.kind == NodeType::Corrector).map(|n| n.id).unwrap_or(0));
+                            node.unwrap_or_else(|| g.nodes.iter().rev().find(|n| n.kind == NodeType::Corrector && !ed::is_cover(n)).map(|n| n.id).unwrap_or(0));
                         let n = crate::there::node(g, nid)?;
                         n.lut = id.clone();
                         n.lut_mix = mix
@@ -1166,7 +1166,7 @@ fn grade(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 }
                 "reset" => match node {
                     Some(n) => ed::mutate_grade(p, sid, *id, |g| reset_node(g, n, seq.album))?,
-                    None => p.clip_mut(sid, *id)?.grade = None,
+                    None => ed::reset_grade(p, sid, *id)?,
                 },
                 "disable" => ed::mutate_grade(p, sid, *id, |g| {
                     g.switch_off();
@@ -1879,11 +1879,11 @@ fn node(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
             "paste" => {
                 let v: Vec<Node> = if let Some(id) = a.opt_id("still")? {
                     let g = p.stills.iter().find(|s| s.id == id).with_context(|| format!("no still:{id}"))?.grade_for(frame_of(p, sid));
-                    in_order(&g)?
+                    in_order(&ed::without_covers(&g))?
                 } else if let Some(f) = a.str("path") {
                     let (_, g, spaces) = load_grade(&saved_path(f)?, p)?;
                     crate::spaces_came::with_grade(p, &g, &spaces);
-                    in_order(&g)?
+                    in_order(&ed::without_covers(&g))?
                 } else {
                     let c = app.clipboard();
                     ensure!(c["pounce"] == "nodes", "no nodes copied; use grade_node(op=copy) first");
@@ -2367,11 +2367,11 @@ fn version_slots(c: &mut Clip) -> usize {
     }
 }
 fn free_name(c: &Clip, want: &str) -> String {
-    let taken = |n: &str| c.versions.iter().any(|v| sys::same_name(&v.name, n));
-    if !want.is_empty() && !taken(want) {
-        return want.into();
-    }
-    (1..).map(|i| i.to_string()).find(|n| !taken(n)).unwrap_or_default()
+    ed::free_version(c, want)
+}
+/// One of its versions comes into use; what covers somebody in the clip stays.
+fn take_version(c: &mut Clip, i: usize) {
+    c.grade = Some(ed::with_covers_of(&c.versions[i], c))
 }
 /// A version of a clip: one of its own, or one that its source shares.
 #[derive(Clone, Debug, PartialEq)]
@@ -2403,7 +2403,7 @@ pub fn version_grade(p: &Project, c: &Clip, i: usize) -> Option<std::sync::Arc<G
         return c.grade.clone();
     }
     if !v.shared {
-        return c.versions.get(i).cloned();
+        return c.versions.get(i).map(|g| ed::with_covers_of(g, c));
     }
     let g = p.media.get(&c.media)?.grades.iter().find(|g| g.name == v.name)?.clone();
     let mut q = Project { next_id: p.next_id, ..Default::default() };
@@ -2574,7 +2574,7 @@ fn version(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     (_, Some(k)) => (if k > 0 { k - 1 } else { k }).rem_euclid(n as i64) as usize,
                     _ => a.i64("index").filter(|i| (0..n as i64).contains(i)).with_context(|| format!("no version {}: the clip has {n}", a.i64("index").unwrap_or(-1)))? as usize,
                 };
-                c.grade = Some(c.versions[i].clone());
+                take_version(c, i);
                 continue;
             }
             let n = c.versions.len();
@@ -2596,7 +2596,7 @@ fn version(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                         Some(k) => (cur as i64 + k).rem_euclid(n as i64) as usize,
                         None => index("index")?,
                     };
-                    c.grade = Some(c.versions[i].clone())
+                    take_version(c, i)
                 }
                 "rename" => {
                     let i = index("index")?;
@@ -2617,7 +2617,7 @@ fn version(app: &App, _c: &Ctx, a: &Args) -> Result<Out> {
                     ensure!(n > 1 || shared, "the last version stays");
                     c.versions.remove(i);
                     if i == cur {
-                        c.grade = Some(c.versions[i.min(n - 2)].clone())
+                        take_version(c, i.min(n - 2))
                     }
                 }
             }

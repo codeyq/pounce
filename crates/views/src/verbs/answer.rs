@@ -5,17 +5,19 @@ use crate::objects::Obj;
 use crate::session::{Page, Session};
 use crate::verbs::document::changed;
 use pn_base::Time;
-use pn_model::{Project, ProjectRef, Sequence};
+use pn_model::{Clip, Project, ProjectRef, Sequence};
 use pn_ui::i18n::{Entry, trf};
 use pn_ui::prelude::{Toast, ToastKind, Ui, tr};
 use std::sync::Arc;
 
-pub const STRINGS: &[Entry] = &[("answer.show", "Show", "显示")];
+pub const STRINGS: &[Entry] = &[("answer.show", "Show", "显示"), ("answer.hidden", "{what}. Not shown here: {photos}", "{what}。此处未显示：{photos}")];
 /// Where a result can be seen.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Place {
     Time(Time),
     Page(Page),
+    /// All photos: what is looked for hides some.
+    Photos,
 }
 /// The world before a command.
 pub struct Before {
@@ -202,6 +204,13 @@ fn announce(s: &mut Session, ui: &mut Ui, id: &str, before: &Before, b: &Project
     {
         return;
     }
+    let n = hidden(s, ui, a, b);
+    if n > 0 {
+        let what = s.app.engine.doc.undo_label().map(|l| crate::history::localise(&l)).unwrap_or_default();
+        s.win.result = Some(Place::Photos);
+        let text = trf("answer.hidden", &[("what", &what), ("photos", &crate::photo_grid::photos_of(n))]);
+        return s.toast(ui, Toast::new(ToastKind::Warn, text).action(tr("answer.show").text, "result.show"));
+    }
     let Some(p) = unseen(s, ui, id, a, b) else { return };
     let doc = &s.app.engine.doc;
     let Some(what) = (if doc.position().1 != before.serial { doc.undo_label().map(|l| crate::history::localise(&l)) } else { Some(ui.cmds.label(id)) }) else { return };
@@ -213,6 +222,20 @@ fn announce(s: &mut Session, ui: &mut Ui, id: &str, before: &Before, b: &Project
     }
     s.toast(ui, Toast::new(ToastKind::Ok, what).action(show, "result.show"));
 }
+/// Photos that were chosen, and that what is looked for hides: how many of them were changed or are gone. (The one in the viewer is seen.)
+fn hidden(s: &Session, ui: &mut Ui, a: &Project, b: &Project) -> usize {
+    use crate::photo_grid as grid;
+    let (Some(x), Some(y)) = (a.active(), b.active()) else { return 0 };
+    if x.id != y.id || !y.album || std::ptr::eq(&**x, &**y) || grid::view(ui).ask.text.trim().is_empty() {
+        return 0;
+    }
+    let v = grid::View { folded: Default::default(), ..grid::view(ui).clone() };
+    let shown: std::collections::HashSet<pn_base::Id> = grid::list(a, x, &v).0.iter().filter_map(|f| f.clip.as_ref().map(|c| c.id)).collect();
+    let looked = if grid::on(ui) { None } else { s.clip_under_playhead().map(|c| c.id) };
+    // (those behind one that went stand further in front)
+    let same = |c: &Clip, d: &Clip| { let mut c = c.clone(); c.start = d.start; c == *d };
+    x.video.iter().flat_map(|t| &t.clips).filter(|c| !shown.contains(&c.id) && looked != Some(c.id) && y.clip(c.id).is_none_or(|d| !Arc::ptr_eq(c, d) && !same(c, d))).count()
+}
 /// Something large is gone from where it cannot be seen that it is: what, and 撤销 (G-84).
 pub fn removed(s: &mut Session, ui: &mut Ui) {
     let what = s.app.engine.doc.undo_label().map(|l| crate::history::localise(&l)).unwrap_or_default();
@@ -223,6 +246,10 @@ pub fn removed(s: &mut Session, ui: &mut Ui) {
 pub fn show(s: &mut Session, ui: &mut Ui) {
     match s.win.result.take() {
         Some(Place::Page(p)) => super::view::go_page(s, ui, p),
+        Some(Place::Photos) => {
+            crate::photo_grid::view(ui).ask = Default::default();
+            ui.relayout()
+        }
         Some(Place::Time(t)) => {
             if !layout::shown(ui, s.page, PanelId::Timeline) {
                 super::view::go_page(s, ui, Page::Edit);

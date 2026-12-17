@@ -26,6 +26,10 @@ pub const STRINGS: &[Entry] = &[
     ("cutout.done", "Cut out. What lies below is seen around it", "已抠出，周围露出下面的画面"),
     ("privacy.nobody", "No faces and no number plates were found", "没有找到人脸或车牌"),
     ("privacy.covered", "{n} faces and plates are covered. Look at the photos before you share them", "已打码 {n} 处，分享前请看一遍照片"),
+    ("privacy.away", "Not looked at, as it cannot be read: {names}", "无法读取，未查看：{names}"),
+    ("privacy.still", "Still seen: {names}", "仍可见：{names}"),
+    ("privacy.no_face", "Somebody, and no face was found: {names}", "有人，但未找到面部：{names}"),
+    ("privacy.small", "Faces below {n} % of the height may be missed", "小于画面高度 {n}% 的人脸可能漏检"),
     ("sticker.done", "Made a sticker. Edge and shadow are in the Inspector", "贴纸做好了，白边和投影在检查器里调"),
     ("depth.none", "Select photos on the timeline first", "先在时间线上选中照片"),
     ("depth.done", "The photos have depth. Both layers can be changed", "照片有了立体感，两层都可以再调"),
@@ -54,8 +58,8 @@ pub const STRINGS: &[Entry] = &[
 #[derive(Default)]
 struct State {
     said: std::sync::Arc<parking_lot::Mutex<Vec<(ToastKind, String)>>>,
-    /// A clip that was made: it is chosen as soon as it is there.
-    made: std::sync::Arc<parking_lot::Mutex<Option<pn_base::Id>>>,
+    /// A clip that was made, and what was chosen when it was begun: it is chosen as soon as it is there, unless something else is by then.
+    made: std::sync::Arc<parking_lot::Mutex<Option<(pn_base::Id, Vec<crate::objects::Obj>)>>>,
     /// A photo that moves: where it goes is being said, and what it is of.
     live: Option<(Ticket<Option<std::path::PathBuf>>, serde_json::Value)>,
 }
@@ -65,9 +69,7 @@ fn state_id() -> Id {
 pub fn update(s: &mut Session, ui: &mut Ui) {
     let said: Vec<(ToastKind, String)> = std::mem::take(&mut *ui.state::<State>(state_id()).said.lock());
     for (k, t) in said {
-        let p = s.app.engine.doc.snapshot();
-        s.f.seq = p.active().cloned();
-        s.f.p = p;
+        s.renew();
         s.toast(ui, Toast::new(k, t));
         ui.repaint();
     }
@@ -92,10 +94,15 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     }
     // (it waits until its timeline is the one that is shown)
     let made = ui.state::<State>(state_id()).made.clone();
-    let made = made.lock().take_if(|c| s.f.seq.as_ref().is_some_and(|q| q.clip(*c).is_some()));
-    if let Some(c) = made {
-        s.click(crate::objects::Obj::Clip(c), None);
-        s.hold();
+    let made = made.lock().take_if(|c| s.f.seq.as_ref().is_some_and(|q| q.clip(c.0).is_some()));
+    if let Some((c, was)) = made {
+        s.when_free(ui, move |s, _| {
+            let same = s.sel.is_empty() || s.sel.to_vec() == was || s.clip_follows();
+            if same && s.clip_ref(c).is_some() {
+                s.click(crate::objects::Obj::Clip(c), None);
+                s.hold();
+            }
+        })
     }
     let timeline = if s.seq().is_some() { Ok(()) } else { Err(tr("story.no_timeline").text) };
     for c in ["frame.live", "variant.vertical", "variant.square", "variant.shorts", "variant.update", "assemble.judge", "cover.mark", "cover.best", "cover.here", "cover.upright", "accents.add", "spectrum.add", "chapter.bar", "punch.in", "talk.finish", "music.lofi", "music.piano", "music.upbeat", "music.travel", "music.cinematic", "music.ambient", "music.tech"] {
@@ -253,10 +260,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             if c.dur.secs() > 10.0 {
                 a["at"] = json!(format!("{}f", q.rate.to_frame(s.f.t)))
             }
-            let (made, done) = (ui.state::<State>(state_id()).made.clone(), tr("behind.made").text);
+            let (made, was, done) = (ui.state::<State>(state_id()).made.clone(), s.sel.to_vec(), tr("behind.made").text);
             spawn(s, ui, label, "title", move |call| {
                 let o = call("title", a)?;
-                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok()).map(|c| (c, was));
                 Ok((ToastKind::Ok, done.into()))
             });
         }
@@ -264,10 +271,10 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
             let (Some(q), Some(c)) = (s.seq().cloned(), shown(s)) else { return true };
             let text = format!("{}\n{}", tr("intro.name").text, tr("intro.what").text);
             let a = json!({"op": "introduce", "clip": format!("clip:{}", c.id), "at": format!("{}f", q.rate.to_frame(s.f.t)), "text": text, "label": label, "timeline": format!("timeline:{}", q.id)});
-            let (made, done) = (ui.state::<State>(state_id()).made.clone(), tr("intro.made").text);
+            let (made, was, done) = (ui.state::<State>(state_id()).made.clone(), s.sel.to_vec(), tr("intro.made").text);
             spawn(s, ui, label, "freeze_frame", move |call| {
                 let o = call("title", a)?;
-                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                *made.lock() = o["title"].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok()).map(|c| (c, was));
                 Ok((ToastKind::Ok, done.into()))
             });
         }
@@ -346,26 +353,49 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                 }
                 _ => {}
             }
-            let made = ui.state::<State>(state_id()).made.clone();
+            let (made, was) = (ui.state::<State>(state_id()).made.clone(), s.sel.to_vec());
             spawn(s, ui, label, "still_grab", move |call| {
                 let o = call("cover", a)?;
-                *made.lock() = o["covers"][0]["titles"][0].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok());
+                *made.lock() = o["covers"][0]["titles"][0].as_str().and_then(|c| c.strip_prefix("clip:")?.parse().ok()).map(|c| (c, was));
                 Ok((ToastKind::Ok, tr("cover.made").text.into()))
             });
         }
         // found, shown and decided upon in the panel: nothing is covered that nobody looked at
         "photo.privacy" => {
             let Some(q) = s.seq().cloned() else { return true };
-            let clips: Vec<String> = crate::photo_grid::meant(s).iter().map(|c| format!("clip:{}", c.id)).collect();
+            // (a photo by its own name, or that of its file)
+            let photo: Vec<(String, String)> = crate::photo_grid::meant(s).iter().map(|c| (format!("clip:{}", c.id), if c.name.is_empty() { s.f.p.media.get(&c.media).map_or(String::new(), |m| m.name.clone()) } else { c.name.clone() })).collect();
+            let clips: Vec<String> = photo.iter().map(|p| p.0.clone()).collect();
             let of = format!("timeline:{}", q.id);
             spawn(s, ui, label.clone(), "blur", move |call| {
-                let o = call("privacy", json!({"op": "find", "clips": clips, "kinds": ["faces", "plates"], "timeline": of}))?;
+                let o = call("privacy", json!({"op": "find", "clips": clips, "kinds": ["faces", "plates"], "images": false, "timeline": of}))?;
                 let n = o["covers"].as_array().map_or(0, Vec::len);
-                if n == 0 {
-                    return Ok((ToastKind::Info, tr("privacy.nobody").text.into()));
-                }
-                call("privacy", json!({"op": "apply", "review": o["review"], "timeline": of, "label": label}))?;
-                Ok((ToastKind::Ok, trf("privacy.covered", &[("n", &n.to_string())])))
+                let of_clip = |x: &serde_json::Value| photo.iter().find(|p| x["clip"] == p.0.as_str()).map(|p| p.1.clone());
+                // photos by name, each once, and no more than a message holds
+                let named = |v: Vec<String>| -> Option<String> {
+                    const MOST: usize = 6;
+                    let mut l: Vec<String> = vec![];
+                    v.into_iter().for_each(|n| if !l.contains(&n) { l.push(n) });
+                    let more = l.len().saturating_sub(MOST);
+                    l.truncate(MOST);
+                    (!l.is_empty()).then(|| l.join(", ") + &if more > 0 { format!(" {}", trf("assemble.more_lines", &[("n", &more.to_string())])) } else { String::new() })
+                };
+                let names = |o: &serde_json::Value, keys: &[&str]| named(keys.iter().flat_map(|k| o[*k].as_array().into_iter().flatten()).filter_map(of_clip).collect());
+                let mut said = vec![if n == 0 { tr("privacy.nobody").text.to_string() } else { trf("privacy.covered", &[("n", &n.to_string())]) }];
+                // the finished photos are looked at as films are
+                let still = if n > 0 {
+                    call("privacy", json!({"op": "apply", "review": o["review"], "timeline": of, "label": label}))?;
+                    let c = call("privacy", json!({"op": "check", "clips": clips, "kinds": ["faces", "plates"], "images": false, "timeline": of}))?;
+                    names(&c, &["visible", "faces", "plates"])
+                } else {
+                    None
+                };
+                let say = |key: &'static str, v: Option<String>| v.map(|n| trf(key, &[("names", &n)]));
+                let open: Vec<String> = [say("privacy.still", still), say("privacy.no_face", names(&o, &["no_face_found"])), say("privacy.away", names(&o, &["not_looked_at"]))].into_iter().flatten().collect();
+                let warn = !open.is_empty();
+                said.extend(open);
+                said.extend(o["faces_from"]["share_of_the_height"].as_f64().map(|x| trf("privacy.small", &[("n", &format!("{:.0}", x * 100.0))])));
+                Ok((if warn { ToastKind::Warn } else if n == 0 { ToastKind::Info } else { ToastKind::Ok }, said.join(" · ")))
             });
         }
         "clip.privacy" => {

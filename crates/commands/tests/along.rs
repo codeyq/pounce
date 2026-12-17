@@ -186,14 +186,14 @@ fn every_way_that_writes_a_film_is_decided_about() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
     fn under(d: &Path, out: &mut Vec<PathBuf>) {
-        std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).for_each(|p| if p.is_dir() { under(&p, out) } else if p.extension().is_some_and(|e| e == "rs") { out.push(p) })
+        std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.ends_with("tests")).for_each(|p| if p.is_dir() { under(&p, out) } else if p.extension().is_some_and(|e| e == "rs") { out.push(p) })
     }
     for c in ["commands", "engine", "views", "mcp", "pounce", "ui"] {
         let mut files = vec![];
         under(&root.join(c).join("src"), &mut files);
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
-            // (tests of the sources, at their end, write what they like; a list of calls names them)
+            // (tests of the sources, at their end or in folders of their own, write what they like; a list of calls names them)
             let text = text.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();
             let name = format!("{c}/src/{}", f.strip_prefix(root.join(c).join("src")).unwrap().display());
             for call in ["project_bytes(", "project_value(", "serialize::prepare(", "save_project(", "plain_bytes(", "tree_bytes("] {

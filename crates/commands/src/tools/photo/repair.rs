@@ -86,19 +86,6 @@ fn sky(p: &Arc<Picture>) -> Result<Arc<Mask>> {
     let small = (w.max(h) >= 1024).then(|| Picture { w, h, bgra: (0..w * h).flat_map(|i| mean(i % w, i / w)).collect() });
     Ok(keep(&SKY, p, pn_vision::mask::sky_of_photo(small.as_ref().unwrap_or(p), false)?))
 }
-/// The same, or nothing if nothing near a stroke looks like it: to look closely takes a while.
-fn sky_at(p: &Arc<Picture>, s: &Spot) -> Result<Option<Arc<Mask>>> {
-    static QUICK: Found = Mutex::new(vec![]);
-    if let Some(m) = known(&SKY, p) {
-        return Ok(Some(m));
-    }
-    let quick = known(&QUICK, p).unwrap_or_else(|| keep(&QUICK, p, pn_vision::sky::mask(p)));
-    let end = |k: usize, f: fn(f32, f32) -> f32| s.points.iter().map(|q| q[k]).reduce(f).unwrap_or(0.5);
-    let wide = (s.radius * 3.0).max(0.1);
-    let near = |k: usize, n: i32| { let (a, b) = (end(k, f32::min) - wide, end(k, f32::max) + wide); a + (b - a) * n as f32 / 23.0 };
-    let some = (0..24 * 24).map(|n| [near(0, n % 24), near(1, n / 24)]).any(|q| q.iter().all(|v| (0.0..=1.0).contains(v)) && quick.at(q) > 0.3);
-    if some { sky(p).map(Some) } else { Ok(None) }
-}
 /// A photo is looked at soon: a brush was taken up.
 pub fn soon(m: &Arc<MediaItem>) {
     let m = m.clone();
@@ -122,7 +109,8 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
         // a small place is like one beside it; what is larger is put together
         How::Remove => {
             // (a speck is no thing)
-            let (people, sky) = std::thread::scope(|t| { let s = t.spawn(|| sky_at(p, s)); (people(p), s.join().unwrap_or_else(|e| std::panic::resume_unwind(e))) });
+            // (the sky as it was looked for when the brush was taken up, `soon`, or is now: what is made hangs on the photo and the stroke alone)
+            let (people, sky) = std::thread::scope(|t| { let s = t.spawn(|| sky(p)); (people(p), s.join().unwrap_or_else(|e| std::panic::resume_unwind(e))) });
             let (people, sky) = (people?, sky?);
             let thing = if s.whole || s.radius > 0.008 { heal::thing(p, s, Some(&people))? } else { None };
             ensure!(whole != Some(true) || thing.is_some(), "nothing that the stroke is over stands out as one thing: a stroke over all of it takes it");
@@ -132,7 +120,7 @@ fn made(how: How, s: &mut Spot, p: &Arc<Picture>, others: &[Spot], seed: u64, wa
             let left = if whole != Some(false) && s.radius > 0.008 { heal::rest(p, s, Some(&*people).filter(|m| all.is_some() && heal::over(m, s))) } else { None };
             s.whole = all.is_some() || left.is_some();
             s.more = !s.whole && part;
-            let around = heal::Around { not: others, people: Some(&people), sky: sky.as_deref(), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
+            let around = heal::Around { not: others, people: Some(&people), sky: Some(&sky), thing: all.as_ref(), left: left.as_ref(), was: was.and_then(|s| s.patches.as_ref()) };
             let (mut patches, off, left) = heal::of_stroke(p, s, &around, seed).context("there is nothing around it to make it from: a smaller radius leaves more")?;
             patches.left = left;
             (s.large, s.patches) = (heal::too_much(patches.share(), off), Some(patches))
@@ -446,8 +434,7 @@ mod tests {
         };
         let p = Arc::new(Picture::from_rgb(w, h, &(0..w * h).flat_map(px).collect::<Vec<_>>()));
         assert!(pn_vision::sky::mask(&p).area() > 0.3, "it does not look like a sky at all");
-        let s = Spot { points: vec![[0.5, 0.5]], radius: 0.03, ..Default::default() };
-        let m = sky_at(&p, &s).unwrap().expect("looked at closely");
+        let m = sky(&p).unwrap();
         assert!(m.area() < 0.01, "{} of it is sky", m.area())
     }
 }

@@ -117,7 +117,10 @@ fn alone(p: &Project, seq: &Sequence, id: Id, want: i64) -> Result<(Project, Seq
     let need = overhang(seq, track, i);
     let room = |t: Time| if t == Time::MAX { i64::MAX } else { rate.to_frame(t) };
     let mut h = need.0.max(want).min(room(ed::handle_head(p, c))).max(0);
-    let t = need.1.max(want).min(room(ed::handle_tail(p, c))).max(0);
+    let mut t = need.1.max(want).min(room(ed::handle_tail(p, c))).max(0);
+    // (who is covered in a clip is covered as far as somebody looked at it: no further goes its file, in which nothing covers anybody any more)
+    let known = pn_model::looked::beyond(p, c, rate, (h, t));
+    (h, t) = (known.0.max(need.0.min(h)), known.1.max(need.1.min(t)));
     // what shows the time, or asks others at it, is where it is
     let placed = !c.has_source() || pn_model::links::linked(c) || c.fx.iter().any(|f| f.comp != 0);
     if placed {
@@ -193,7 +196,7 @@ fn run(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let p = app.project();
     match a.op() {
         "start" => start(app, c, a, &p),
-        "revert" => revert(app, a, &p),
+        "revert" => revert(app, a),
         _ => status(app, a, &p, &|j| app.engine.exporter.status(j)),
     }
 }
@@ -501,12 +504,17 @@ fn left_over(p: &Project, id: Id) -> bool {
         || p.story.variants.values().any(|v| v.made.values().any(|c| c.media == id));
     !written && !marked && !used
 }
-fn revert(app: &App, a: &Args, p: &ProjectRef) -> Result<Out> {
+fn revert(app: &App, a: &Args) -> Result<Out> {
+    app.of_what_is(|| reverted(app, a, &app.project()))
+}
+fn reverted(app: &App, a: &Args, p: &ProjectRef) -> Result<Out> {
     let seq = app.seq(a)?;
     let ids = a.need_clips("clips", app, &seq)?;
     let now: Vec<ClipRef> = ids.iter().map(|i| seq.clip(*i).cloned().with_context(|| format!("no clip:{i}"))).collect::<Result<_>>()?;
     let back: Vec<Clip> = now.iter().map(|c| original(p, &seq, c)).collect::<Result<_>>()?;
+    pn_base::fault::step("read");
     let (gone, info) = app.mutate(a, "Revert to original", |p| {
+        crate::as_read(now.iter().all(|c| p.seq(seq.id).and_then(|q| q.clip(c.id)).is_some_and(|x| *x == *c)))?;
         for mut c in back {
             if !p.groups.iter().any(|g| g.id == c.group) {
                 c.group = 0

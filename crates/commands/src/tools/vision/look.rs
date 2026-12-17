@@ -6,7 +6,7 @@ use pn_model::seen::{Place, Seen, Sight, What};
 use pn_vision::camera::{CameraOptions, CameraPath};
 use pn_vision::quality::{self, QualityOptions};
 use pn_vision::reframe::ReframePath;
-use pn_vision::frames::Pixels;
+use pn_vision::frames::{Order, Pixels, Want, read as read_frames};
 use pn_vision::{faces, palette, search, shot, text};
 use std::collections::BTreeMap;
 
@@ -299,6 +299,26 @@ fn kinds(x: &Stretch, a: &Args, part: &Part) -> Result<Value> {
     Ok(json!({"shots": list}))
 }
 /// Everybody in all the footage at once: the same person has the same number everywhere.
+/// Everybody in a recording: those whom the picture shows as a whole, and those who are so small in it that only a part of it does, whose faces say too little about who they are to be put together.
+fn tracks_of(f: &Footage, media: u64, (first, last): (i64, i64), step: u32, ctl: &Ctl) -> Result<(Vec<faces::FaceTrack>, Vec<faces::FaceTrack>)> {
+    let (mut large, mut small) = (faces::FaceTracker::closely(media, faces::HALF_A_SECOND), faces::FaceTracker::new(media));
+    let mut look = pn_vision::small::Looker::new(f.fps() / step.max(1) as f64);
+    read_frames(&f.src, Order::new(first, last).every(step), &Want::picture(1920, f.view()), ctl, |x| {
+        let p = x.picture.context("no picture")?;
+        let l = look.look(&p, true)?;
+        let (a, b): (Vec<_>, Vec<_>) = l.faces.into_iter().zip(l.small).partition(|x| !x.1);
+        let face = |v: Vec<(pn_vision::apple::Face, bool)>| v.into_iter().map(|x| x.0).collect::<Vec<_>>();
+        large.add(x.index, &p, &face(a))?;
+        small.add(x.index, &p, &face(b))?;
+        Ok(true)
+    })?;
+    let large = faces::by_person(&large.pieces());
+    // (somebody who comes nearer is one of both for a while)
+    let near = 3 * step.max(1) as i64;
+    let known = |t: &faces::FaceTrack| t.samples.iter().any(|s| large.iter().flat_map(|l| &l.samples).any(|l| (l.frame - s.frame).abs() <= near && l.bounds.iou(&s.bounds) > 0.2));
+    let small = small.finish().into_iter().filter(|t| !known(t)).collect();
+    Ok((large, small))
+}
 fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
     let names: BTreeMap<usize, String> = match a.get("names") {
         None => BTreeMap::new(),
@@ -310,11 +330,14 @@ fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
             .collect::<Result<_>>()?,
     };
     let mut tracks: Vec<(usize, faces::FaceTrack)> = vec![];
+    let mut small: Vec<Value> = vec![];
     let share = shares(list.iter().map(|s| (s.last - s.first + 1) as f64 / s.f.fps()));
     for ((i, Stretch { f, first, last, .. }), (from, to)) in list.iter().enumerate().zip(share) {
         let part = Part { c, what: format!("faces in {}", f.media.name), from, to };
-        let t = part.run(|ctl| faces::analyze(&f.src, f.media.pictured(), *first, *last, f.step(a, 6.0), f.view(), &[], ctl))?;
+        // (by its number: whoever is in two copies of a file, or in two clips of it, is one person)
+        let (t, s) = part.run(|ctl| tracks_of(f, i as u64, (*first, *last), f.step(a, 6.0), ctl))?;
         tracks.extend(t.into_iter().map(|t| (i, t)));
+        small.extend(s.into_iter().filter(|t| t.samples.len() > 1 || f.src.frame_count() == 1).map(|t| with(f.span(t.first(), t.last()), json!({"media": mid(f.media.id), "samples": t.samples.len(), "best": t.best().map(|b| with(f.at(b.frame), json!({"bounds": b.bounds})))}))));
     }
     let who = faces::group(&tracks.iter().map(|t| t.1.clone()).collect::<Vec<_>>(), &Default::default());
     let mut by: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
@@ -322,18 +345,21 @@ fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
     if let Some(n) = names.keys().find(|n| **n == 0 || **n > count) {
         bail!("names: there is no person {n}; {}", if count == 0 { "nobody was found".to_string() } else { format!("there are 1 to {count}") })
     }
-    // who is in which recording, by name
-    let mut seen: BTreeMap<Id, std::collections::BTreeSet<String>> = BTreeMap::new();
-    for ((i, _), p) in tracks.iter().zip(&who) {
-        if let Some(n) = names.get(&(p + 1)).filter(|n| !n.is_empty()) {
-            seen.entry(list[*i].f.media.id).or_default().insert(n.clone());
+    // whose face each track is, by the name it had, and by the one that is given now; names of a recording that no track of this call has stay with it
+    let before: Vec<Option<String>> = had(list, &tracks, &who);
+    let now: Vec<Option<String>> = before.iter().zip(&who).map(|(had, p)| names.get(&(p + 1)).map_or_else(|| had.clone(), |n| Some(n.clone()).filter(|n| !n.is_empty()))).collect();
+    let mut called: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for (n, p) in now.iter().zip(&who) {
+        let l = called.entry(p + 1).or_default();
+        if let Some(n) = n.as_deref().filter(|n| !l.contains(n)) {
+            l.push(n)
         }
     }
-    for ((i, t), p) in tracks.iter().zip(who) {
+    for ((i, t), p) in tracks.iter().zip(&who) {
         let f = &list[*i].f;
         let eyes: Vec<f32> = t.samples.iter().filter_map(|s| s.eyes).collect();
         let best = t.best().map(|b| with(f.at(b.frame), json!({"bounds": b.bounds, "quality": r3(b.quality)})));
-        by.entry(p).or_default().push(with(
+        by.entry(*p).or_default().push(with(
             f.span(t.first(), t.last()),
             json!({
                 "media": mid(f.media.id), "samples": t.samples.len(), "best": best,
@@ -345,27 +371,43 @@ fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
         .into_iter()
         .map(|(p, t)| {
             let mut o = json!({"person": p + 1, "tracks": t});
-            if let Some(n) = names.get(&(p + 1)) {
-                o["name"] = json!(n)
+            if let Some(n) = called.get(&(p + 1)).filter(|n| !n.is_empty()) {
+                o["name"] = json!(n.join(", "))
             }
             o
         })
         .collect();
-    let o = json!({"people": people, "note": "grouping by person is a suggestion: look at the best frames before relying on it"});
+    let mut o = json!({"people": people, "note": "grouping by person is a suggestion: look at the best frames before relying on it"});
+    if !small.is_empty() {
+        o["small"] = json!({"tracks": small, "what": "somebody whose face is small in the picture: it says too little about who it is to be put together with others, and has no number"})
+    }
+    let o = o;
     if a.get("names").is_none() {
         return Ok(o.into());
     }
-    // names are of the recordings: searches and smart bins find them (person:Anna). Who has no name any more is not found under the old one
+    // names are of the recordings: searches and smart bins find them (person:Anna). Who is not in this call keeps theirs
     let media: std::collections::BTreeSet<Id> = list.iter().map(|s| s.f.media.id).collect();
     let mut left = bound::Left::default();
+    let mut changed: Vec<Value> = vec![];
     let r = app.mutate(a, "Name people", |p| {
         let mut n = 0;
         for id in &media {
             let name = list.iter().find(|s| s.f.media.id == *id).map_or("", |s| s.f.media.name.as_str());
             let Some(m) = left.media(p, *id, name) else { continue };
-            match seen.get(id) {
-                Some(v) => drop(m.info.meta.insert("faces.people".into(), v.iter().cloned().collect::<Vec<_>>().join(", "))),
-                None => drop(m.info.meta.remove("faces.people")),
+            let was = Named::of(&m.info.meta);
+            let placed = |k: usize| was.faces.iter().any(|x| before[k].as_deref() == Some(&x.name) && x.is(&list[tracks[k].0].f, &tracks[k].1));
+            let own = || tracks.iter().enumerate().filter(|t| list[t.1.0].f.media.id == *id && (before[t.0] != now[t.0] || before[t.0].is_some() && !placed(t.0)));
+            // what is written of the tracks whose name is another one now (or whose place was not known) is written anew
+            let mut is = was.clone();
+            let told: Vec<(&str, usize)> = own().filter_map(|(k, _)| Some((before[k].as_deref()?, k))).collect();
+            is.faces.retain(|x| !told.iter().any(|(n, k)| *n == x.name && x.is(&list[tracks[*k].0].f, &tracks[*k].1)));
+            is.unplaced.retain(|x| !told.iter().any(|(n, _)| n == x));
+            is.faces.extend(own().filter_map(|(k, (i, t))| Face::at(now[k].as_deref()?, &list[*i].f, t)));
+            if is.names() != was.names() {
+                changed.push(json!({"media": mid(*id), "people": is.names(), "was": was.names()}))
+            }
+            if is != was {
+                is.write(&mut m.info.meta)
             }
             n += 1
         }
@@ -373,8 +415,86 @@ fn people(app: &App, c: &Ctx, a: &Args, list: &[Stretch]) -> Result<Out> {
     });
     let (_, info) = bound::kept(r, || format!("The names are not kept with the media; what was found is: {o}"))?;
     let mut o = with(info, o);
+    o["named"] = json!(changed);
     left.say(&mut o);
     Ok(o.into())
+}
+/// A face that has a name: where in its recording it is seen best.
+#[derive(Clone, Debug, PartialEq)]
+struct Face {
+    name: String,
+    /// Seconds, and the middle of the face as shares of the picture.
+    s: f64,
+    at: [f32; 2],
+}
+impl Face {
+    fn at(name: &str, f: &Footage, t: &faces::FaceTrack) -> Option<Face> {
+        t.best().map(|b| Face { name: name.into(), s: f.secs(b.frame), at: b.bounds.center().map(|v| (v * 1e3).round() / 1e3) })
+    }
+    /// How long before or after the nearest moment at which this track was looked at it was seen.
+    fn off(&self, f: &Footage, t: &faces::FaceTrack) -> f64 {
+        t.samples.iter().map(|s| (f.secs(s.frame) - self.s).abs()).fold(f64::MAX, f64::min)
+    }
+    /// It is the one that this track follows.
+    fn is(&self, f: &Footage, t: &faces::FaceTrack) -> bool {
+        let off = |s: &faces::FaceSample| (f.secs(s.frame) - self.s).abs();
+        t.samples.iter().min_by(|a, b| off(a).total_cmp(&off(b))).is_some_and(|s| off(s) < 0.6 && s.bounds.scaled(1.4).contains(self.at))
+    }
+}
+/// The names of people in a recording: `faces.people` ("Anna, Berta"), which is searched, and `faces.places` ("Anna@2.48 0.31 0.42; ..."), which says whose face each is.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Named {
+    faces: Vec<Face>,
+    /// Names of which no place is known: earlier versions wrote none.
+    unplaced: Vec<String>,
+}
+const PEOPLE: &str = "faces.people";
+const PLACES: &str = "faces.places";
+impl Named {
+    fn of(meta: &BTreeMap<String, String>) -> Named {
+        let face = |x: &str| {
+            let (name, at) = x.rsplit_once('@')?;
+            let v: Vec<f64> = at.split(' ').filter_map(|v| v.parse().ok()).collect();
+            let [s, x, y] = v[..] else { return None };
+            Some(Face { name: name.into(), s, at: [x as f32, y as f32] })
+        };
+        let faces: Vec<Face> = meta.get(PLACES).into_iter().flat_map(|v| v.split("; ")).filter_map(face).collect();
+        let unplaced = meta.get(PEOPLE).into_iter().flat_map(|v| v.split(", ")).filter(|n| !n.is_empty() && !faces.iter().any(|f| f.name == *n)).map(String::from).collect();
+        Named { faces, unplaced }
+    }
+    fn names(&self) -> Vec<&str> {
+        let v: std::collections::BTreeSet<&str> = self.faces.iter().map(|f| f.name.as_str()).chain(self.unplaced.iter().map(String::as_str)).collect();
+        v.into_iter().collect()
+    }
+    fn write(&self, meta: &mut BTreeMap<String, String>) {
+        let mut put = |k: &str, v: String| if v.is_empty() { meta.remove(k) } else { meta.insert(k.into(), v) };
+        put(PEOPLE, self.names().join(", "));
+        put(PLACES, self.faces.iter().map(|f| format!("{}@{} {} {}", f.name, f.s, f.at[0], f.at[1])).collect::<Vec<_>>().join("; "));
+    }
+}
+/// The name that each track has already: by the place that was written down with it; of a name without one it is the person who is in all the recordings of that name and in no other, where
+/// that is one person.
+fn had(list: &[Stretch], tracks: &[(usize, faces::FaceTrack)], who: &[usize]) -> Vec<Option<String>> {
+    let named: BTreeMap<Id, Named> = list.iter().map(|s| (s.f.media.id, Named::of(&s.f.media.info.meta))).collect();
+    let of = |i: usize| list[i].f.media.id;
+    // (of two who are in one place one after the other, as a cut makes them, it is the one who is there then)
+    let mine = |f: &Face, i: usize, t: &faces::FaceTrack| f.is(&list[i].f, t) && !tracks.iter().any(|(j, o)| *j == i && f.is(&list[i].f, o) && f.off(&list[i].f, o) < f.off(&list[i].f, t));
+    let mut out: Vec<Option<String>> = tracks.iter().map(|(i, t)| named[&of(*i)].faces.iter().find(|f| mine(f, *i, t)).map(|f| f.name.clone())).collect();
+    let mut in_which: BTreeMap<usize, std::collections::BTreeSet<Id>> = BTreeMap::new();
+    for ((i, _), p) in tracks.iter().zip(who) {
+        in_which.entry(*p).or_default().insert(of(*i));
+    }
+    let mut unplaced: BTreeMap<&str, std::collections::BTreeSet<Id>> = BTreeMap::new();
+    for (id, n) in named.iter().flat_map(|(id, n)| n.unplaced.iter().map(move |n| (id, n))) {
+        unplaced.entry(n).or_default().insert(*id);
+    }
+    for (n, own) in &unplaced {
+        let mut p = in_which.iter().filter(|x| x.1 == own && who.iter().zip(&out).all(|(p, o)| p != x.0 || o.is_none()));
+        if let (Some((p, _)), None, true) = (p.next(), p.next(), unplaced.values().filter(|o| *o == own).count() == 1) {
+            out.iter_mut().zip(who).filter(|x| x.1 == p).for_each(|(o, _)| *o = Some(n.to_string()))
+        }
+    }
+    out
 }
 fn languages(a: &Args) -> Vec<String> {
     let v = a.strings("languages");

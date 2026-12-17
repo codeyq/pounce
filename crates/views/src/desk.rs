@@ -728,7 +728,7 @@ impl Desk {
         }
         w.let_go |= now == Some(EditPhase::End);
         // (another node, a picture that does not come, or the person does not want it any more)
-        let no = now == Some(EditPhase::Cancel) || !ready || w.nodes != nodes || w.since.elapsed().as_secs() >= 10 || w.let_go && ui.input.take(Mods::NONE, Key::Escape);
+        let no = now == Some(EditPhase::Cancel) || !ready || w.nodes != nodes || w.since.elapsed().as_secs() >= 10 || w.let_go && ui.esc_of_tool();
         if no {
             self.waits = None;
             return None;

@@ -138,8 +138,7 @@ impl Pop {
         let doc = s.app.engine.doc.clone();
         if self.serial.take().is_some_and(|x| x == doc.position().1) {
             doc.undo();
-            let p = doc.snapshot();
-            (s.f.seq, s.f.p) = (p.active().cloned(), p);
+            s.renew();
         }
         (self.got, self.err) = (None, None);
         let out = Arc::new(Mutex::new(None));

@@ -117,6 +117,13 @@ pub struct Ctx<'a> {
     /// The playhead: what is automated is shown as it is there.
     pub at: Time,
 }
+/// The strip as a group with its name: what lies in it is told as of this track or bus (`core::speak`).
+fn holds(ui: &mut Ui, label: &str, r: Rect, name: &str) {
+    if ui.recording() {
+        let said = if name.is_empty() || name == label { label.to_string() } else { format!("{label} {name}") };
+        ui.node(pn_ui::prelude::Id::NONE, ("strip", label), r, Role::Group, &said, |_| {});
+    }
+}
 /// A press anywhere on a strip, or by key on a control in it, is for its track.
 fn touch(ui: &Ui, r: Rect, o: &Obj, keys: bool, cx: &mut Ctx) {
     if keys || ui.input.pressed.is_some() && ui.over(r) {
@@ -130,6 +137,7 @@ pub fn track(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, t: &TrackRef, 
     let label = format!("A{}", index + 1);
     let addr = format!("track:{label}");
     let cells = Cells::of(r, &cx.rows);
+    holds(ui, &label, r, if crate::timeline::automatic_name(&t.name) { "" } else { &t.name });
     ui.push_scope(("strip", label.as_str()));
     let gid = ui.id_of("group");
     ui.group_begin(gid);
@@ -297,7 +305,10 @@ pub fn inserts(ui: &mut Ui, cx: &mut Ctx, r: Rect, o: &Obj, addr: &str, fx: &[Ef
             ui.draw.icon(b, "plus", 10.0, t.text_2);
         }
         let key = format!("insert.{}", i + 1);
-        ui.node(id, &key, b, Role::Button, if more { &text } else { tr("audio.add_insert").text }, |n| n.min_hit = 16.0);
+        ui.node(id, &key, b, Role::Button, if more { &text } else { tr("audio.add_insert").text }, |n| {
+            // (which of the places)
+            n.value((i + 1).to_string()).min_hit = 16.0
+        });
         ui.tooltip(&resp, tr("audio.add_insert").text, None, None);
         let list = if more { fx[shown..].to_vec() } else { vec![] };
         if let Some(x) = ui.menu_button(&resp, || insert_menu(&list)) {
@@ -679,6 +690,7 @@ pub fn bus(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, b: &BusRef, inde
     let label = format!("B{}", index + 1);
     let addr = format!("bus:{}", b.id);
     let cells = Cells::of(r, &cx.rows);
+    holds(ui, &label, r, &b.name);
     ui.push_scope(("strip", label.as_str()));
     let gid = ui.id_of("group");
     ui.group_begin(gid);
@@ -729,6 +741,9 @@ pub fn main(ui: &mut Ui, s: &mut Session, cx: &mut Ctx, r: Rect, lit: bool) {
     let q = cx.seq.clone();
     let o = MAIN;
     let c = Cells::of(r, &cx.rows);
+    if ui.recording() {
+        ui.node(pn_ui::prelude::Id::NONE, ("strip", "main"), r, Role::Group, tr("audio.main").text, |_| {});
+    }
     ui.push_scope(("strip", "main"));
     let gid = ui.id_of("group");
     ui.group_begin(gid);

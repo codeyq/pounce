@@ -163,6 +163,8 @@ pub const STRINGS: &[Entry] = &[
     ("tl.behind", "Reaches {s} s behind the end of its media", "超出素材结尾 {s} 秒"),
     ("tl.damaged", "Damaged in {n} places", "{n} 处数据损坏"),
     ("edit.of_04", "Copied in Pounce 0.4: it has nothing of what 0.4 does not know; what was copied there keeps it", "复制自 Pounce 0.4：其中不含 0.4 不认识的内容；被复制的原件仍保留这些内容"),
+    ("edit.parted", "{n} clips have grades of their own now: this step gave each another one. The shared version “{name}” is as it was", "{n} 个片段现在各有自己的调色：此步骤给它们的调色各不相同。共享版本“{name}”保持不变"),
+    ("edit.parted_node", "“{name}” is now a node of each of these {n} clips by itself: this step made it another one in each", "“{name}”现在是这 {n} 个片段各自的节点：此步骤使它们各不相同"),
     ("edit.left_black", "“{name}” shows this timeline: {n} of {all} frames are black there now", "“{name}”用到了这个时间线：现在那里有 {n} / {all} 帧是黑场"),
     ("edit.left_silent", "“{name}” uses this timeline: it is silent there now", "“{name}”用到了这个时间线：现在那里没有声音"),
     ("tl.split_before", "Begins {n} frames before its {what}", "比{what}早 {n} 帧开始"),
@@ -1040,12 +1042,7 @@ impl Timeline {
         let out = o.show(ui, "overview", g.overview);
         crate::overview::drops(ui, s, seq, g.overview, len);
         if let Some(k) = out.seek {
-            if k.phase == EditPhase::Begin {
-                s.push_back();
-            }
-            if k.phase != EditPhase::End {
-                s.place_playhead(rate.from_frame(k.frame.floor().max(0.0) as i64), true);
-            }
+            s.scrub(rate.from_frame(k.frame.floor().max(0.0) as i64), k.phase);
         }
         if let Some((x, ppf)) = out.view {
             s.tl.origin = Time((x * g.ax.fd) as i64);

@@ -33,13 +33,13 @@ pub(in crate::tools) fn stamp(app: &App, a: &Args) -> Result<Out> {
     ensure!(!pts.is_empty(), "points: places of marks, [[x, y], ...] in fractions of the frame");
     let radius = a.f64("radius").unwrap_or(0.012);
     ensure!((0.001..=0.25).contains(&radius), "radius: 0.001 to 0.25 of the height of the frame, not {radius}");
-    let to = s.to_source(i);
+    let to = s.way(i);
     let mut v = rows(e.params.text("stamps"));
     let had = v.len();
     let aspect = s.aspect();
     for p in &pts {
         // the place and the size of it on the picture of the clip
-        let (q, r) = (geom::apply(&to, *p), geom::apply(&to, [p[0], p[1] + radius]));
+        let (q, r) = (to.source(*p), to.source([p[0], p[1] + radius]));
         let size = ((r[0] - q[0]) * aspect).hypot(r[1] - q[1]);
         match a.bool("erase") == Some(true) {
             true => v.retain(|x| x.len() < 4 || x[0] as i64 != frame || ((x[1] - q[0]) * aspect).hypot(x[2] - q[1]) > x[3] + size),
@@ -231,8 +231,8 @@ pub(in crate::tools) fn surface(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
     let i = s.index(app, a, "at")?;
     let pts = points(a, "points")?;
     ensure!(pts.len() == 4, "points: the four corners of the surface, [[x, y], ...]: top left, top right, bottom right, bottom left of what is to lie on it");
-    let to = s.to_source(i);
-    let quad = [0, 1, 2, 3].map(|k| geom::apply(&to, pts[k]).map(|v| round(v, 5) as f32));
+    let to = s.way(i);
+    let quad = [0, 1, 2, 3].map(|k| to.source(pts[k]).map(|v| round(v, 5) as f32));
     let turn = (0..4).map(|k| { let (p, q) = (quad[k], quad[(k + 1) % 4]); p[0] * q[1] - q[0] * p[1] }).sum::<f32>();
     ensure!(turn.abs() > 2e-3, "points: the four corners enclose nothing");
     // all that the clip shows, or the part that is asked for

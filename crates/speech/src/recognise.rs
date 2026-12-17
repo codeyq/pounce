@@ -215,16 +215,23 @@ fn refine(heard: &mut [Heard], x: &[f32], rate: u32, start: f64) {
     let (lv, hop) = activity::level_curve(x, rate);
     let thr = activity::auto_threshold(&lv);
     let step = hop as f64 / rate as f64;
+    // (a soft consonant is below the threshold at times, in a room that is not quiet: nothing at all is nearer to the quietest tenth)
+    let mut quiet: Vec<f32> = lv.iter().copied().filter(|l| *l > -100.0).collect();
+    quiet.sort_by(f32::total_cmp);
+    let still = quiet.get(quiet.len() / 10).map_or(thr, |q| (q + thr) / 2.0);
+    // (what is left of a word at least: 60 ms)
+    let word = (0.06 / step).round() as usize;
     let at = |t: f64| (((t - start) / step).round().max(0.0) as usize).min(lv.len());
     for h in heard {
         let (a, b) = (at(h.start), at(h.end));
         if a >= b || lv[a..b].iter().all(|l| *l < thr) {
             continue;
         }
-        // half of a word is never taken away
+        // half of a word is never taken away for being soft. Where a half has no speech in it, it is what is silent that goes, be it all of that half (a short word that begins or ends far
+        // in a pause), as long as enough is left to be a word
         let half = a + (b - a) / 2;
-        let on = (a..half).find(|i| lv[*i] >= thr).unwrap_or(a);
-        let off = (half.max(a + 1)..b).rev().find(|i| lv[*i] >= thr).map_or(b, |i| (i + 2).min(b));
+        let on = (a..half).find(|i| lv[*i] >= thr).or_else(|| (a..b).find(|i| lv[*i] >= still).filter(|i| b - i >= word)).unwrap_or(a);
+        let off = (half.max(a + 1)..b).rev().find(|i| lv[*i] >= thr).or_else(|| (a..b).rev().find(|i| lv[*i] >= still).filter(|i| i + 1 - a.max(on) >= word)).map_or(b, |i| (i + 2).min(b));
         if on > a {
             h.start = start + on as f64 * step - 0.01
         }

@@ -1,5 +1,7 @@
 //! Which control does what: profiles of bindings, kept in the library of this Mac (never in a project), and what the name of a parameter means at this moment.
-use crate::tools::params::{self, Target};
+use crate::tools::params;
+use super::aim::plain;
+pub use super::aim::{Aim, Chosen, Kind, Spot, looked_at, spot};
 use crate::*;
 use pn_base::fader;
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,12 @@ pub struct File {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hid: BTreeMap<String, bool>,
     pub profiles: Vec<Profile>,
+    /// 1: what a person taught is for what is looked at, and a control that stands somewhere takes hold of a value where it passes it (`aim`). None: taught by 0.19 or earlier.
+    #[serde(skip_serializing_if = "is_none")]
+    pub taught: u32,
+}
+fn is_none(n: &u32) -> bool {
+    *n == 0
 }
 const FORMAT: &str = "pounce-controls";
 /// 2: the ends of contrast and saturation of a grade node are said as everywhere (G-52a); those of before are marked `factors`. Written only where a
@@ -81,7 +89,8 @@ impl Mode {
 pub struct Binding {
     /// "midi:X-Touch/cc/1/16", "hid:ShuttleXpress/dial", "osc:/master/volume"; "midi:*/cc/1/16": of every device.
     pub control: String,
-    /// The address of a parameter: that of an object, or of what is chosen ("selected.opacity", "node.gain[0]", "strip:3.volume").
+    /// The address of a parameter: that of an object, or of what is looked at when a movement of the control begins ("selected.opacity", "node.gain[0]",
+    /// "fx:gaussian_blur.radius": `aim`), of the mixer ("track:A1.volume", "track:A1.fx:compressor.threshold"), or of the bank ("strip:3.volume").
     #[serde(skip_serializing_if = "String::is_empty")]
     pub param: String,
     /// A command (with its arguments), a command of the interface (cut.split), or a word of the transport (play).
@@ -170,18 +179,6 @@ impl Binding {
 fn of_04(b: &mut [Binding]) {
     b.iter_mut().filter(|b| b.min.is_some() || b.max.is_some()).for_each(|b| b.factors = true)
 }
-/// `selected.x` and the like as an address that the commands could read, for a look at its form.
-fn plain(a: &str) -> String {
-    for (w, b) in [("selected.", "clip:1."), ("node.", "node:1/1.")] {
-        if let Some(r) = a.strip_prefix(w) {
-            return format!("{b}{r}");
-        }
-    }
-    if let Some((_, p)) = a.strip_prefix("strip:").and_then(|r| r.split_once('.')) {
-        return format!("track:A1.{p}");
-    }
-    a.into()
-}
 pub fn path() -> PathBuf {
     support_dir().join("Controls.json")
 }
@@ -199,6 +196,16 @@ impl File {
         if x.version < VERSION {
             x.profiles.iter_mut().for_each(|p| of_04(&mut p.bindings))
         }
+        // (up to 0.19 what a person taught in the window was kept as the one object that was chosen then, and where a fader stood was the value)
+        let old = x.taught == 0;
+        for b in x.profiles.iter_mut().flat_map(|p| &mut p.bindings).filter(|b| b.by_hand() && !b.param.is_empty()) {
+            b.param = looked_at(None, &b.param);
+            // (ends and steps are said by command alone, where the place is the value)
+            let window = b.min.is_none() && b.max.is_none() && b.step.is_none();
+            if old && window && b.mode == Mode::Absolute && !b.control.starts_with("osc:") {
+                b.mode = Mode::Pickup
+            }
+        }
         Ok(x)
     }
     fn sound(&self) -> Result<()> {
@@ -209,7 +216,7 @@ impl File {
     }
     /// As it is written.
     fn written(&self) -> File {
-        File { format: FORMAT.into(), version: version_of(self.profiles.iter().flat_map(|p| &p.bindings)), ..self.clone() }
+        File { format: FORMAT.into(), taught: 1, version: version_of(self.profiles.iter().flat_map(|p| &p.bindings)), ..self.clone() }
     }
     pub fn store(&self) -> Result<()> {
         let x = self.written();
@@ -231,6 +238,8 @@ impl File {
         ensure!(!p.name.trim().is_empty() && p.bindings.len() <= MOST, "it is no profile of controls");
         for (i, x) in p.bindings.iter_mut().enumerate() {
             x.control = super::keys::plain(&x.control);
+            // (the numbers of objects are those of the project that it was made in)
+            x.param = looked_at(None, &x.param);
             x.check().with_context(|| format!("bindings[{i}]"))?;
         }
         // whoever stands for it is this file
@@ -298,81 +307,7 @@ pub fn strips(seq: &Sequence) -> Vec<(String, String)> {
     });
     tracks.chain(buses).collect()
 }
-// ------------------------------------------------------------------ parameters
-/// What is chosen, for addresses that say so.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Chosen {
-    pub clip: Option<Id>,
-    pub node: Option<(Id, Id)>,
-    /// First strip of the bank.
-    pub bank: usize,
-}
-/// The address that a name means now.
-pub fn address(seq: &Sequence, c: &Chosen, name: &str) -> Result<String> {
-    if let Some(p) = name.strip_prefix("selected.") {
-        let id = c.clip.context("no clip is chosen, and none lies under the playhead")?;
-        return Ok(format!("clip:{id}.{p}"));
-    }
-    if let Some(p) = name.strip_prefix("node.") {
-        let (clip, node) = c.node.context("no node is chosen, and no clip with a grade lies under the playhead")?;
-        return Ok(format!("node:{clip}/{node}.{p}"));
-    }
-    if let Some((n, p)) = name.strip_prefix("strip:").and_then(|r| r.split_once('.')) {
-        let n: usize = n.parse().ok().filter(|n| *n >= 1).context("strips count from 1")?;
-        let all = strips(seq);
-        let (a, _) = all.get(c.bank + n - 1).with_context(|| format!("there is no strip {} here ({} strips)", c.bank + n, all.len()))?;
-        return Ok(format!("{a}.{p}"));
-    }
-    Ok(name.into())
-}
-/// A parameter as it is now.
-#[derive(Clone, Debug)]
-pub struct Spot {
-    pub target: String,
-    pub id: String,
-    pub comp: Option<usize>,
-    /// As commands and the window say it (G-52a).
-    pub def: ParamDef,
-    pub value: f64,
-    /// How that is said of what the file keeps.
-    pub said: pn_model::spoken::Spoken,
-}
-pub fn spot(app: &App, seq: &SequenceRef, address: &str, at: Time) -> Result<Spot> {
-    let (target, id, comp) = params::split_param(address);
-    let id = id.with_context(|| format!("'{address}' is no parameter"))?;
-    let t = params::resolve(app, seq, &target)?;
-    let p = app.project();
-    let kt = params::key_time(&p, seq, &t, Some(at)).unwrap_or(at);
-    let mut found = None;
-    // (strips are looked at thirty times a second while a desk shows them: without a copy)
-    let strip = match &t {
-        Target::Track(i) => seq.audio.iter().find(|t| t.id == *i).map(|t| &t.audio),
-        Target::Bus(i) => seq.buses.iter().find(|b| b.id == *i).map(|b| &b.audio),
-        Target::Master => Some(&seq.master),
-        _ => None,
-    };
-    let table = schemas::track_audio();
-    match (strip, table.find(&id)) {
-        (Some(ps), Some(i)) => found = Some((table.defs[i].clone(), params::current(&p, seq, &t, ps, table, i, kt), table.id)),
-        _ => {
-            let mut draft = params::to_read(&p, seq.id, &t);
-            params::with_sets(&mut draft, seq.id, &t, |ps, s| {
-                if found.is_none() && let Some(i) = s.find(&id) {
-                    found = Some((s.defs[i].clone(), params::current(&p, seq, &t, ps, s, i, kt), s.id))
-                }
-                Ok(())
-            })?;
-        }
-    }
-    let (def, v, schema) = found.with_context(|| format!("{target} has no parameter '{id}'"))?;
-    // the number that param_set takes, along the slider of the window
-    let said = pn_model::spoken::of(schema, &id);
-    let (def, v) = (pn_model::spoken::def(schema, &def), v.map(|x| said.show32(x)));
-    ensure!(def.ty != ParamType::Str, "{address} is a text: a control cannot set it");
-    let comp = comp.filter(|c| *c < def.ty.comps());
-    ensure!(comp.is_some() || def.ty.comps() == 1, "{address} has {} numbers: {address}[0] is the first", def.ty.comps());
-    Ok(Spot { target, id, comp, def, value: v[comp.unwrap_or(0)] as f64, said })
-}
+// ------------------------------------------------------------------ the way along a control
 /// The law along a control.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Law {
@@ -382,28 +317,22 @@ pub enum Law {
 }
 impl Spot {
     pub fn law(&self, b: &Binding) -> Law {
-        match self.def.unit {
+        match self.unit {
             "dB" if matches!(self.id.as_str(), "volume" | "level") && b.min.is_none() && b.max.is_none() => Law::Fader,
             "Hz" if self.ends(b).0 > 0.0 => Law::Log,
             _ => Law::Linear,
         }
     }
     pub fn ends(&self, b: &Binding) -> (f64, f64) {
-        let d = &self.def;
-        let (lo, hi) = match d.ty {
-            ParamType::Bool => (0.0, 1.0),
-            ParamType::Choice => (0.0, d.choices.len().saturating_sub(1) as f64),
-            _ => (d.smin as f64, d.smax as f64),
-        };
         let end = |x: f64| if b.factors { self.said.show(x) } else { x };
-        (b.min.map(end).unwrap_or(lo), b.max.map(end).unwrap_or(hi))
+        (b.min.map(end).unwrap_or(self.lo), b.max.map(end).unwrap_or(self.hi))
     }
     pub fn at(&self, b: &Binding, v: f64) -> f64 {
         let (lo, hi) = self.ends(b);
         let u = match self.law(b) {
             Law::Fader => fader::fader_pos(v as f32) as f64,
             Law::Log => (v.max(1e-6) / lo).ln() / (hi / lo).ln(),
-            Law::Linear => (v - lo) / (hi - lo),
+            Law::Linear => if hi == lo { 0.0 } else { (v - lo) / (hi - lo) },
         };
         u.clamp(0.0, 1.0)
     }
@@ -412,37 +341,36 @@ impl Spot {
         let u = u.clamp(0.0, 1.0);
         let v = match self.law(b) {
             // the lowest place is silence
-            Law::Fader if u <= 0.0 => self.def.min as f64,
+            Law::Fader if u <= 0.0 => self.min,
             Law::Fader => fader::fader_db(u as f32) as f64,
             Law::Log => lo * (hi / lo).powf(u),
             Law::Linear => lo + (hi - lo) * u,
         };
         self.fits(v)
     }
-    pub fn fits(&self, v: f64) -> f64 {
-        let d = &self.def;
-        let v = match d.ty {
-            ParamType::Int | ParamType::Choice | ParamType::Bool => v.round(),
-            _ => (v * 1e4).round() / 1e4,
-        };
-        let top = if d.ty == ParamType::Choice { d.choices.len().saturating_sub(1) as f64 } else { d.max as f64 };
-        let (lo, hi) = if d.ty == ParamType::Bool { (0.0, 1.0) } else if d.ty == ParamType::Choice { (0.0, top) } else { (d.min as f64, d.max as f64) };
-        v.clamp(lo, hi)
-    }
-    /// As `param_set` reads it.
-    pub fn json(&self, v: f64) -> Value {
-        let x = match self.def.ty {
-            ParamType::Bool => json!(v > 0.5),
-            ParamType::Choice => json!(self.def.choices.get(v as usize).copied().unwrap_or("")),
-            ParamType::Int => json!(v as i64),
-            _ => json!(v),
-        };
-        match self.comp {
-            None => x,
-            Some(c) => Value::Array((0..self.def.ty.comps()).map(|i| if i == c { x.clone() } else { Value::Null }).collect()),
+    /// So many steps from `now`: each is a part of the whole way; of a list, a switch and whole numbers at least one, of a number with so many decimals at least one of the last. It ends at
+    /// their ends.
+    pub fn stepped(&self, b: &Binding, now: f64, n: f64) -> f64 {
+        let step = b.step.unwrap_or(1.0 / 128.0);
+        let (lo, hi) = self.ends(b);
+        let way = n * step * (hi - lo);
+        if self.kind == Kind::Number {
+            // (a number that was typed lies beyond the slider: it comes back from there, and goes no further)
+            let beyond = self.law(b) == Law::Linear && (now - lo) * (now - hi) > 0.0;
+            // (a click that is less than the number shows would be none, however often it comes)
+            let unit = self.digits.map_or(0.0, |d| 10f64.powi(-(d as i32)));
+            return match beyond {
+                false if way != 0.0 && way.abs() < unit => self.fits((now + unit.copysign(way)).clamp(lo.min(hi), lo.max(hi))),
+                false => self.value_at(b, self.at(b, now) + n * step),
+                true if (now > lo.max(hi)) == (way > 0.0) => now,
+                true => self.fits(now + way),
+            };
         }
-    }
-    pub fn name(&self) -> String {
-        if self.def.en.is_empty() { self.id.clone() } else { self.def.en.into() }
+        let least = match (&self.kind, b.step) {
+            (Kind::Switch | Kind::List(_), None) => n.abs().max(1.0),
+            _ => 1.0,
+        };
+        let by = if way.abs() < least { least.copysign(n * (hi - lo)) } else { way };
+        if n == 0.0 { now } else { self.fits((now + by).clamp(lo.min(hi), lo.max(hi))) }
     }
 }

@@ -9,6 +9,7 @@ use crate::viewer::picture::{Painter, shot_of};
 use crate::viewer::renders::{Renders, Want};
 use crate::viewer::state::Tiles;
 use pn_base::Id as Num;
+use pn_ui::core::grammar::{self, SelMode};
 use pn_engine::playback::ViewerFrame;
 use pn_model::{ClipRef, MediaItem, ProjectRef, Sequence, SequenceRef};
 use pn_render::viewer::ViewerParams;
@@ -282,7 +283,9 @@ impl Survey {
             if !c.enabled {
                 ui.plate(seen.x + 6.0, seen.b() - 24.0, tr("grid.rejected").text, T10);
             }
+            let says = if ui.recording() { photo_grid::says(s, &c, true) } else { String::new() };
             ui.node(tile, ("photo", *id), *cell, Role::GridItem, &c.name, |n| {
+                n.value(says);
                 n.addr = format!("clip:{id}");
                 n.flag(Flags::SELECTED, lit);
             });
@@ -315,6 +318,14 @@ impl Survey {
                 ui.relayout()
             } else if o.clicked && o.dragging {
                 // (all of them were moved)
+            } else if o.clicked && grammar::select_mode(ui.input.mods) != SelMode::Replace {
+                // (one more, one less, or all up to it, as in the strip: G-21, G-22)
+                let order: Vec<Num> = lay.iter().map(|x| x.0).collect();
+                let at = |x: &Obj| order.iter().position(|i| *x == Obj::Clip(*i)).unwrap_or(0);
+                let range = |a: &Obj, b: &Obj| order[at(a).min(at(b))..=at(a).max(at(b))].iter().map(|i| Obj::Clip(*i)).collect();
+                s.sel.click(Obj::Clip(*id), grammar::select_mode(ui.input.mods), &range);
+                s.hold();
+                ui.relayout()
             } else if o.clicked && *id == one && alone {
                 self.zoom = true;
                 ui.relayout()

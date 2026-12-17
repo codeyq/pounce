@@ -2,10 +2,10 @@
 use crate::desk::cap;
 use crate::params::Params;
 use crate::objects::Obj;
-use crate::photo_desk::{Has, alone, choice, choice_beside, has, head, number, row, said, try_out};
+use crate::photo_desk::{Has, alone, choice, choice_beside, has, head, row, said, try_out};
 use crate::session::Session;
 use pn_commands::tools::photo_values as values;
-use pn_commands::tools::photo_white::{self as white, Gave, LIGHTS};
+use pn_commands::tools::photo_white::{Gave, LIGHTS};
 use pn_ui::i18n::{Entry, tr};
 use pn_ui::prelude::*;
 
@@ -82,7 +82,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
             white(ui, s, c, raw.as_deref(), &p);
         }
         match &raw {
-            Some(m) => kelvin(ui, s, c, m),
+            Some(_) => ["photo.raw_temperature", "photo.raw_tint"].iter().for_each(|k| crate::photo_desk::effect(ui, s, c, k)),
             None => ["temp", "tint"].iter().for_each(|id| row(ui, &mut p, id)),
         }
         ["color_boost", "saturation"].iter().for_each(|id| row(ui, &mut p, id));
@@ -103,7 +103,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
 /// How the colours of a camera begin: as it showed them, neutral, by the profile of the file or of one that a person has.
 fn profile(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, m: &pn_model::MediaItem) {
     use pn_commands::tools::photo_profile::{self as pp, Profile};
-    let (now, amount) = pp::now(c);
+    let now = pp::now(c).0;
     let file = |p: &str| pp::name(p).unwrap_or_else(|| p.rsplit('/').next().unwrap_or(p).to_string());
     // those of the file, of the library and the one that it has
     let mut files: Vec<(String, String)> = pp::name(&m.path).map(|n| (m.path.clone(), n)).into_iter().collect();
@@ -144,10 +144,7 @@ fn profile(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, m: &pn_model::Media
             }
         }
     }
-    if now != Profile::Neutral {
-        let d = ParamDesc::float("profile_amount", tr("photo.profile_amount").text).range(0.0, 200.0).def(100.0).decimals(0).unit("%");
-        number(ui, s, c, &d, has(s, c, |x| if pp::now(x).0 == Profile::Neutral { amount } else { pp::now(x).1 } * 100.0), alone(s), "")
-    }
+    crate::photo_desk::effect(ui, s, c, "photo.profile_amount")
 }
 /// A file that a person chooses.
 #[derive(Default)]
@@ -156,7 +153,7 @@ fn asked() -> Id {
     Id::new("photo.profile.asked")
 }
 fn look(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
-    let (now, mix) = pn_commands::tools::photo_looks::now(c);
+    let now = pn_commands::tools::photo_looks::now(c).0;
     let zh = pn_ui::i18n::lang() == pn_ui::prelude::Lang::Zh;
     let all = pn_color::looks::LOOKS;
     let mut items = vec![Choice::new("", tr("photo.no_look").text)];
@@ -177,10 +174,7 @@ fn look(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip) {
         let k = if items[i].key == "file" { now.as_str() } else { items[i].key };
         try_out(ui, s, c, tr("photo.look").text, items[i].text, phase, Some(serde_json::json!({"look": k})))
     }
-    if !now.is_empty() {
-        let d = ParamDesc::float("look_amount", tr("photo.look_amount").text).range(0.0, 200.0).def(100.0).decimals(0).unit("%");
-        number(ui, s, c, &d, has(s, c, |x| if has_look(x).0.is_empty() { mix } else { has_look(x).1 } * 100.0), alone(s), "")
-    }
+    crate::photo_desk::effect(ui, s, c, "photo.look_amount")
 }
 fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model::MediaItem>, p: &Params) {
     const NAMES: [&str; 9] = ["photo.white.as_shot", "photo.white.auto", "photo.white.daylight", "photo.white.cloudy", "photo.white.shade", "photo.white.tungsten", "photo.white.fluorescent", "photo.white.flash", "photo.white.own"];
@@ -240,26 +234,6 @@ fn white(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, raw: Option<&pn_model
         // as it is: what is chosen by itself is looked for in the background, when it is chosen
         k => try_out(ui, s, c, name, items[i].text, phase, (!matches!(k, "auto" | "own")).then(|| serde_json::json!({"white_balance": k}))),
     }
-}
-/// Light for which camera RAW is developed.
-fn kelvin(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, m: &pn_model::MediaItem) {
-    let says = |k: &str| m.info.meta.get(k).and_then(|t| t.parse::<f32>().ok());
-    let r = &m.decode.raw;
-    let (k, t) = (says("raw.kelvin").unwrap_or(5500.0), says("raw.tint").unwrap_or(0.0));
-    let names = pn_commands::tools::RAW_WHITE.map(crate::params::param_name);
-    let alone = crate::photo_desk::alone(s);
-    // what import evened in a set is where it begins
-    let (k, t) = if pn_commands::tools::photo_white::as_shot(&s.f.p, c) && r.kelvin != 0 { (r.kelvin as f32, (r.tint as f32 / 10.0).round()) } else { (k.round(), t.round()) };
-    let d = ParamDesc::float("raw_temperature", names[0]).soft(2000.0, 12_000.0).hard(2000.0, 50_000.0).def(k).decimals(0).unit("K");
-    let now = |i: usize| {
-        // (what a camera developed has none: it says nothing of the others)
-        let of = |x: &pn_model::Clip| s.f.p.media.get(&x.media).filter(|m| m.is_raw_photo()).map_or_else(|| white::now(m)[i], |m| white::now(m)[i]);
-        has(s, c, |x| of(x).round() as f32)
-    };
-    let (k_now, t_now) = (now(0), now(1));
-    number(ui, s, c, &d, k_now, alone, "");
-    let d = ParamDesc::float("raw_tint", names[1]).soft(-50.0, 50.0).hard(-150.0, 150.0).def(t).decimals(0);
-    number(ui, s, c, &d, t_now, alone, "")
 }
 /// The colour of the mixer that is lit.
 fn lit_colour(ui: &mut Ui) -> &mut usize {
@@ -362,6 +336,10 @@ fn part(ui: &mut Ui, p: &mut Params, param: &str, name: &str, place: usize, way:
 fn lit_wheel(ui: &mut Ui) -> &mut usize {
     ui.state::<usize>(Id::new("photo.grading.lit"))
 }
+/// The parameter of the wheel that is seen, whose luminance is the number below it.
+pub(crate) fn wheel_seen(ui: &mut Ui) -> &'static str {
+    WHEELS[(*lit_wheel(ui)).min(WHEELS.len() - 1)].1
+}
 /// A value of the photo that one of the wheels sets.
 pub(crate) fn wheel(k: &str) -> Option<&'static str> {
     WHEELS.iter().map(|w| w.1).find(|w| *w == k)
@@ -401,7 +379,7 @@ fn grading(ui: &mut Ui, p: &mut Params) {
 }
 /// What the edge of a wheel is in its channels; what 100 of luminance is.
 const RING: f32 = 0.25;
-const LUMINANCE: f32 = 0.1;
+pub(crate) const LUMINANCE: f32 = 0.1;
 /// What differs of two colours of a wheel, as its numbers have it: the name of each, what it was and what it is.
 pub(crate) fn tints(a: [f32; 4], b: [f32; 4]) -> Vec<(String, String, String)> {
     let of = |v: [f32; 4]| { let (hue, len) = hue_of([v[0], v[1], v[2]], RING); (if len < 5e-4 { 0.0 } else { hue }, len * 100.0, v[3] / LUMINANCE * 100.0) };

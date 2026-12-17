@@ -278,7 +278,7 @@ fn files_of_this_version_are_read_once() {
     c.label = LabelColor::Pink;
     c.grade = Some(Arc::new(Grade { pipeline: ColorPipeline { lut: "/m/x/a.cube".into(), ..Default::default() }, ..Grade::clone(c.grade.as_ref().unwrap()) }));
     p.ui = json!({"anything": [null, 1e300, {"kind": "hyperbolic"}]});
-    p.snapshots.push(Snapshot { uid: "s".into(), state: Arc::new(json!({"nebula": null, "clips": [{"id": v, "kind": "hyperbolic"}]})), ..Default::default() });
+    p.snapshots.push(Snapshot { uid: "s".into(), state: json!({"nebula": null, "clips": [{"id": v, "kind": "hyperbolic"}]}).into(), ..Default::default() });
     let text = project_bytes(&p, Some(std::path::Path::new("/m/x"))).unwrap();
     assert!(text.contains("\"rel\"") && text.contains("\"places\""), "where files lie next to this one is no unknown field");
     let fast = foreign::open_known(&text).expect("read directly");
@@ -334,7 +334,7 @@ fn unknown_fields_follow_objects_with_a_word_for_an_id() {
     let (mut g, _, _, _) = rig();
     let note = |uid: &str| Comment { uid: uid.into(), text: uid.into(), replies: ["x", "y"].map(|r| Reply { uid: format!("{uid}{r}"), text: "r".into(), ..Default::default() }).to_vec(), ..Default::default() };
     g.p.seq_mut(g.s).unwrap().comments = vec![note("a"), note("b")];
-    g.p.snapshots = ["s", "t"].map(|u| Snapshot { uid: u.into(), name: u.into(), state: Arc::new(json!({"name": "n"})), ..Default::default() }).to_vec();
+    g.p.snapshots = ["s", "t"].map(|u| Snapshot { uid: u.into(), name: u.into(), state: json!({"name": "n"}).into(), ..Default::default() }).to_vec();
     let mut f = written(&g.p);
     let seq = find(&f, g.s, String::new()).unwrap();
     at(&mut f, &format!("{seq}/comments/1"))["mood"] = json!("good");

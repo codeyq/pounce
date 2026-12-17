@@ -361,8 +361,8 @@ fn moved(a: &Clip, b: &Clip) -> bool {
         }};
     }
     same!(by_ai id dur src_in link role kind media sequence comp runs stream conform_lock input burn others angle connected angle_grade grade_off takes take name enabled off_with label flags note speed reverse
-        freeze preserve_pitch retime flow remap key_origin video fx shared group by_frame trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
-        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words hdrs_beside)
+        freeze preserve_pitch retime flow remap key_origin video fx shared group by_frame way trims gen_params generator stabilization audio afx channel_mode channel_order fade_in
+        fade_out fade_in_part fade_out_part life head tail keys_go keys_from markers data words hdrs_beside looked shares_beside)
 }
 fn stand_by(l: &mut VecDeque<Near>, n: Near) {
     l.push_back(n);
@@ -701,10 +701,10 @@ impl Store {
             stills.push(at)
         }
         let mut snaps = vec![];
-        let nothing = Arc::new(serde_json::Value::Null);
+        let nothing = crate::states::NamedState::default();
         for s in &p.snapshots {
             let light = |s: &Snapshot| Snapshot { state: nothing.clone(), ..s.clone() };
-            let known = near.iter().find_map(|x| x.p.snapshots.iter().zip(&x.snaps).find(|(o, _)| Arc::ptr_eq(&o.state, &s.state) && light(o) == light(s)).map(|o| *o.1));
+            let known = near.iter().find_map(|x| x.p.snapshots.iter().zip(&x.snaps).find(|(o, _)| o.state.same(&s.state) && light(o) == light(s)).map(|o| *o.1));
             let at = known.map_or_else(|| self.keep(&mut n, shared, s.clone()), Ok)?;
             self.needs(&mut n, at)?;
             snaps.push(at)

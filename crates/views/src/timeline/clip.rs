@@ -589,13 +589,16 @@ fn badges(ui: &mut Ui, cx: &Cx, v: &Vis, l: &Lane, name_x: f32, right: f32, held
     if off != 0 {
         list.push(B::Text(format!("{}{}", if off > 0 { "+" } else { "−" }, off.abs()), true));
     }
+    if cx.s.win.covers.marks.contains_key(&c.id) {
+        list.push(B::Icon("warning", if held { t.text_inv } else { t.warn }));
+    }
     if cx.soloed.has(c.id) {
         list.push(B::Icon("solo", if held { t.text_inv } else { t.accent }));
     }
     if cx.busy == Some(c.id) {
         list.push(B::Icon("agent", t.info));
     }
-    let nodes_off = c.grade.as_ref().is_some_and(|g| !g.nodes.is_empty() && g.nodes.iter().all(|n| !n.enabled));
+    let nodes_off = c.grade.as_ref().is_some_and(|g| g.is_off());
     let fx_off = !c.fx.is_empty() && c.fx.iter().chain(&c.afx).all(|e| !e.enabled);
     if nodes_off || fx_off {
         list.push(B::Icon("bypass", ink));
@@ -893,7 +896,7 @@ pub fn nodes(ui: &mut Ui, cx: &Cx, vis: &[Vis], id: pn_ui::prelude::Id) {
         let base = cx.g.ax.base(cx.seq);
         let f = |t: Time| base.timecode(cx.seq.rate.to_frame_round(t));
         let mut states: Vec<&str> = vec![];
-        for (on, s) in [(!v.c.enabled, "tl.is_disabled"), (offline(cx.p, &v.c), "tl.is_offline"), (replaced(cx.p, &v.c), "tl.is_replaced"), (v.health.as_ref().is_some_and(|h| h.state != pn_engine::damage::ClipState::Behind), "tl.is_damaged"), (v.health.as_ref().is_some_and(|h| h.state == pn_engine::damage::ClipState::Behind), "tl.is_behind"), (l.track.locked, "tl.is_locked"), (l.dim || cx.soloed.silences(l.kind, v.c.id), "tl.is_silenced"), (cx.soloed.has(v.c.id), "tl.is_soloed"), (v.selected && cx.s.held, "tl.is_held"), (v.selected && cx.s.clip_follows(), "tl.is_following")] {
+        for (on, s) in [(!v.c.enabled, "tl.is_disabled"), (offline(cx.p, &v.c), "tl.is_offline"), (replaced(cx.p, &v.c), "tl.is_replaced"), (cx.s.win.covers.marks.contains_key(&v.c.id), "tl.is_still_seen"), (v.health.as_ref().is_some_and(|h| h.state != pn_engine::damage::ClipState::Behind), "tl.is_damaged"), (v.health.as_ref().is_some_and(|h| h.state == pn_engine::damage::ClipState::Behind), "tl.is_behind"), (l.track.locked, "tl.is_locked"), (l.dim || cx.soloed.silences(l.kind, v.c.id), "tl.is_silenced"), (cx.soloed.has(v.c.id), "tl.is_soloed"), (v.selected && cx.s.held, "tl.is_held"), (v.selected && cx.s.clip_follows(), "tl.is_following")] {
             if on {
                 states.push(tr(s).text)
             }

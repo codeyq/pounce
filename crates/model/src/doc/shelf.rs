@@ -100,6 +100,7 @@ impl Document {
             let (mut begun, p) = Hist::begin(p, saved, older, label, h.past.limits());
             (begun.file.disk, begun.theirs, begun.file.reading) = (disk, theirs, reading);
             (begun.file.taken, begun.file.seen, begun.file.of, begun.file.apart, begun.file.from, begun.file.begun) = (taken, looked, of, apart, from, film_was);
+            begun.file.ahead = begun.file.taken.is_some() && !begun.file.apart;
             let before = self.aside(&mut h, begun);
             shelf.push(before);
             self.takes_place(&p, self.openings.fetch_add(1, Ordering::AcqRel) + 1);

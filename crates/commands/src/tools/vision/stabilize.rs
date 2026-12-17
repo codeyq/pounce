@@ -331,7 +331,7 @@ fn chosen(app: &App, a: &Args, s: &Shot, seen: Vec<pn_vision::reframe::Sighting>
         let v: Vec<f64> = a.list("point").iter().filter_map(Value::as_f64).collect();
         ensure!(v.len() == 2 && v.iter().all(|x| (0.0..=1.0).contains(x)), "point: [x, y] in fractions of the timeline's frame");
         let i = s.index(app, a, "at")?;
-        let q = geom::apply(&s.to_source(i), [v[0], v[1]]).map(|x| x as f32);
+        let q = s.at_source(i, [v[0], v[1]]).map(|x| x as f32);
         let frame = s.shows[i].2;
         // what was seen there gives the size, else a tenth of the picture around the point
         let near = seen.iter().min_by_key(|x| (x.frame - frame).abs()).and_then(|x| x.interests.iter().filter(|k| k.bounds.contains(q)).min_by(|a, b| a.bounds.area().total_cmp(&b.bounds.area())).copied());

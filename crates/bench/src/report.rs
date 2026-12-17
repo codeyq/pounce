@@ -13,6 +13,7 @@ pub fn headline(r: &Record) -> Vec<(&str, &Metric)> {
         "realtime",
         "gpu",
         "late",
+        "offset",
         "fps",
         "p_frame",
         "latency.wall",

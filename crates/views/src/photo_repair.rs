@@ -31,6 +31,8 @@ pub const STRINGS: &[Entry] = &[
     ("repair.large", "{n}% of the photo is replaced: so much mostly leaves traces", "替换了照片的 {n}%：范围这么大，通常会留下痕迹"),
     ("repair.left", "Part of it goes on beyond the stroke and is cut off: paint over the rest too", "有一部分在笔迹之外，被截断了：把剩下的也涂上"),
     ("repair.delete", "Delete", "删除"),
+    ("repair.on", "Enable", "启用"),
+    ("repair.off", "Disable", "停用"),
     ("repair.none", "Nothing was repaired yet", "还没有修复"),
     ("repair.no_dust", "No dust was found", "没有找到灰尘"),
     ("repair.n", "{n} repaired", "已修复 {n} 处"),
@@ -46,6 +48,8 @@ struct State {
     /// The tab is open: what was repaired is drawn in the photo.
     open: f64,
     drag: Option<(u32, bool, Vec2)>,
+    /// The frame in which the places were drawn last: what was pulled then and is not there any more is not pulled.
+    drawn: u64,
     /// Lines around what is replaced, by photo and spot, with what they were made of.
     lines: std::collections::HashMap<(u64, u32), (u64, Lines)>,
 }
@@ -186,15 +190,20 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &Clip, r: Rect) {
             let eye = row.cut_r(24.0);
             let key = format!("spot.{}", p.id);
             let text = format!("{}  {}", p.id, word(p));
-            if crate::photo_desk::line(ui, &key, &text, on, row).clicked {
+            let o = crate::photo_desk::line(ui, &key, &text, on, row);
+            if o.clicked || o.right_clicked {
                 s.set_sub(Obj::Spot(c.id, p.id));
                 ui.relayout()
             }
-            if Button::new(Caption::keyed(&format!("{key}.on"), "")).icon(if p.off { "eye_off" } else { "eye" }).small().ghost().at(eye).show(ui).clicked {
+            // (its menu has what the keys do to it, G-24)
+            if let Some(x) = ui.context_menu(&o, || Menu::new().cmd("object.enable").cmd("object.remove")) {
+                ui.run(&x)
+            }
+            if Button::new(Caption::keyed(&format!("{key}.on"), tr(if p.off { "repair.on" } else { "repair.off" }).text)).icon(if p.off { "eye_off" } else { "eye" }).small().ghost().at(eye).show(ui).clicked {
                 let a = call(s, c, json!({"spot": p.id, "off": !p.off, "label": word(p)}));
                 s.run(ui, "photo", a);
             }
-            if Button::new(Caption::keyed(&format!("{key}.delete"), "")).icon("trash").small().ghost().at(del).show(ui).clicked {
+            if Button::new(Caption::keyed(&format!("{key}.delete"), tr("repair.delete").text)).icon("trash").small().ghost().at(del).show(ui).clicked {
                 let a = call(s, c, json!({"spot": p.id, "remove_it": true, "label": tr("repair.delete").text}));
                 s.run(ui, "photo", a);
             }
@@ -238,6 +247,10 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
     let (Some(c), Some(q)) = (s.target_clip(), s.seq().filter(|q| q.album).cloned()) else { return };
     let Some(m) = s.f.p.media.get(&c.media).cloned() else { return };
     let list = photo_repair::of(&c);
+    let now_in = ui.frame_no();
+    let st = ui.state::<State>(id());
+    let gone = std::mem::replace(&mut st.drawn, now_in) + 1 < now_in;
+    st.drag = st.drag.filter(|d| !gone && list.iter().any(|p| p.id == d.0));
     if list.is_empty() {
         return;
     }
@@ -307,7 +320,10 @@ pub fn in_photo(ui: &mut Ui, s: &mut Session, pic: &Pic) {
                 s.set_sub(Obj::Spot(c.id, p.id));
                 ui.relayout()
             }
-            if o.held && o.delta != vec2(0.0, 0.0) {
+            if o.cancelled {
+                ui.state::<State>(id()).drag = None;
+                ui.relayout()
+            } else if o.held && o.delta != vec2(0.0, 0.0) {
                 let st = ui.state::<State>(id());
                 let was = st.drag.filter(|d| (d.0, d.1) == (p.id, source)).map_or(vec2(0.0, 0.0), |d| d.2);
                 st.drag = Some((p.id, source, was + o.delta));

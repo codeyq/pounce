@@ -118,7 +118,7 @@ fn edit(d: &Document, r: &mut Rng, s: Id, k: usize) -> bool {
             1 => d.edit("Remove timeline", "", |p| { let l = p.sequences.keys().copied().filter(|x| *x != s).next().context("none")?; p.sequences.remove(&l); if p.active_sequence == l { p.active_sequence = s } Ok(()) }),
             2 => d.edit("Still", "", |p| { let id = p.new_id(); p.stills.push(Still { id, name: format!("s{k}"), time: c.start, ..Default::default() }); Ok(()) }),
             3 => d.edit("Comp", "", |p| { p.add_comp(Comp { name: format!("comp {k}"), nodes: vec![], ..Default::default() }); Ok(()) }),
-            4 => d.edit("Snapshot", "", |p| { p.snapshots.push(Snapshot { uid: format!("{k:032x}"), name: format!("v{k}"), state: Arc::new(serde_json::json!({"k": k, "l": [1.5, "x"]})), ..Default::default() }); Ok(()) }),
+            4 => d.edit("Snapshot", "", |p| { p.snapshots.push(Snapshot { uid: format!("{k:032x}"), name: format!("v{k}"), state: serde_json::json!({"k": k, "l": [1.5, "x"]}).into(), ..Default::default() }); Ok(()) }),
             5 => d.edit("Vars", "", |p| { p.vars.insert("client".into(), format!("{k}")); p.notes = "n".repeat(x); Ok(()) }),
             6 => d.edit("Panel", "", |p| { p.ui = serde_json::json!({"open": k, "at": 0.1 + x as f64}); Ok(()) }),
             _ => d.edit("Media", "", |p| { footage(p, R24, 100 + x as i64, 1); Ok(()) }),

@@ -110,11 +110,11 @@ pub(crate) fn lock(p: &Project, key: &str) -> (usize, Vec<PathBuf>) {
         logw!("versions", "notices: {e:#}");
         left.push(home(p).join("notices"))
     }
+    left.extend(crate::steps::forget(&home(p)));
     // (the history of its photos is written anew, locked)
-    for f in ["steps", "photos"].map(|f| home(p).join(f)) {
-        if std::fs::remove_file(&f).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
-            left.push(f)
-        }
+    let f = home(p).join("photos");
+    if std::fs::remove_file(&f).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+        left.push(f)
     }
     (n, left)
 }

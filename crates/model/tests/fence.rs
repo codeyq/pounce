@@ -27,6 +27,8 @@ const NAMES: &[&str] = &[
     "when", "voice", "written_by",
     // trees of their own, in which every text is looked at by how it looks
     "recipes", "made", "def",
+    // whom a cover is for, as the list of faces names them ("person:1, plate:2"): it is compared and parted, never opened
+    "hides",
     // functions, and what is never in a file of a project
     "marked", "definition",
     "used", "other", "actor", "now", "opening", "host", "left_out", "kept", "new", "unknown", "from", "to", "session", "volume", "who", "was", "film", "maybe", "file", "base",

@@ -78,7 +78,7 @@ pub struct Viewer {
     /// Since when an HDR picture is on a display without headroom.
     dim_since: Option<f64>,
     /// The same picture in other windows.
-    clean: std::collections::HashMap<WindowId, Painter>,
+    clean: std::collections::HashMap<WindowId, Clean>,
     /// A colour in its place, while a display is calibrated.
     patches: patch::Patches,
     /// What a camera on a cable sees.
@@ -199,6 +199,12 @@ fn wanted(pb: &pn_engine::playback::Playback) -> Time {
 fn fits(f: &ViewerFrame, r: Rect) -> bool {
     let shape = |w: f32, h: f32| w / h.max(1.0);
     r.w < 64.0 || r.h < 64.0 || (shape(f.tex.width() as f32, f.tex.height() as f32) / shape(r.w, r.h) - 1.0).abs() < 0.04
+}
+/// The picture alone in a window, and the film beside the refreshes of its display.
+#[derive(Clone, Default)]
+struct Clean {
+    painter: Painter,
+    pace: Arc<parking_lot::Mutex<pn_engine::playback::Pace>>,
 }
 fn is_hdr(f: &ViewerFrame) -> bool {
     matches!(pn_color::space(&f.out_space).tf, Transfer::Pq | Transfer::Hlg)
@@ -373,12 +379,33 @@ impl Viewer {
             self.sides[i].update(ui, s, &pb, r, px, None, None, job);
         }
         if let Some(x) = self.sides[i].frame().filter(|x| fits(x, r)) {
-            let p = self.clean.entry(ui.window_id()).or_default().clone();
+            let Clean { painter: p, pace } = self.clean.entry(ui.window_id()).or_default().clone();
+            let pb = player(s, axis);
+            // a film goes by the refreshes of this window's display
+            let film = pb.is_playing().then(|| {
+                // (what is drawn last holds no playback of a film that was closed)
+                let (pb, c) = (Arc::downgrade(&pb), s.f.p.color.clone());
+                let now = move || {
+                    let pb = pb.upgrade()?;
+                    let f = pb.also_for(picture::refresh(), &pace).filter(|f| fits(f, r))?;
+                    Some((pb, f))
+                };
+                let next = now.clone();
+                pn_ui::presented::follows(ui.window_id(), move || next().map(|x| x.1.serial));
+                Box::new(move || {
+                    let (pb, f) = now()?;
+                    pn_ui::presented::draws(f.serial);
+                    if pn_ui::presented::watched() {
+                        pb.draws(&f)
+                    }
+                    Some(shot_of(&f, &c))
+                }) as Box<dyn Fn() -> Option<pn_render::scopes::Source>>
+            });
             let mut plain = ViewerParams::new([0.0; 4], [0.0; 4]);
             plain.split_line = false;
             plain.video = video;
             plain.lut = monitor_lut(ui, s, "feed");
-            p.draw(ui, &shot_of(&x, &s.f.p.color), None, &plain, r, area);
+            p.draw_film(ui, &shot_of(&x, &s.f.p.color), film, None, &plain, r, area);
             // only while the picture needs it
             ui.plat.set_edr(light && is_hdr(&x));
         }

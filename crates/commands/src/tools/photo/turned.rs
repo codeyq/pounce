@@ -127,7 +127,7 @@ fn strokes(w: &mut Window, t: &Turn, media: Id) {
     }
     for s in w.paint.iter_mut().filter(|s| s.media == media) {
         let s = Arc::make_mut(s);
-        s.points.iter_mut().for_each(|q| *q = heal::turned(*q, t.quarters));
+        s.points.iter_mut().chain(&mut s.pressed_at).for_each(|q| *q = heal::turned(*q, t.quarters));
         if t.side() {
             s.radius /= t.shape
         }

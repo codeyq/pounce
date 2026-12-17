@@ -1,6 +1,6 @@
 //! How a photo lies in its frame: crop, straightening, perspective; and what its lens did. The first three are of one photo, whoever is lit.
 use crate::desk::cap;
-use crate::photo_desk::{act, choice, effect, head, head_own, number, try_out};
+use crate::photo_desk::{act, choice, effect, head, head_own, try_out};
 use crate::session::Session;
 use pn_model::schemas::{self, cv};
 use pn_ui::i18n::{Entry, tr};
@@ -35,17 +35,8 @@ pub const STRINGS: &[Entry] = &[
 pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
     ScrollArea::vertical("photo").gap(0.0).show(ui, r, |ui| {
         let v = |k: usize| c.video.f(schemas::clip_video(), k, c.key_origin);
-        let of = |s: &Session, k: usize, by: f32| crate::photo_desk::has(s, c, |x| x.video.f(schemas::clip_video(), k, x.key_origin) * by);
-        // (a photo that is turned keeps its crop inside)
-        let own = |ui: &mut Ui, s: &mut Session, k: &str, name: &'static str, most: f32, unit: &str, (at, by): (usize, f32), param: &str| {
-            let d = ParamDesc::float(k, tr(name).text).range(-most, most).def(0.0).unit(unit).decimals(if most == 100.0 { 0 } else { 1 });
-            let has = of(s, at, by);
-            // (the photos of a set were taken with one lens)
-            let alone = !matches!(k, "distortion" | "edge_distortion") || crate::photo_desk::alone(s);
-            number(ui, s, c, &d, has, alone, &format!("clip:{}.{param}", c.id))
-        };
         if crate::photo_crop::head(ui, s, c) {
-            own(ui, s, "straighten", "photo.straighten", 15.0, "°", (cv::ROTATION, 1.0), "rotation");
+            effect(ui, s, c, "photo.straighten");
             crop(ui, s, c);
             crate::photo_crop::quarters(ui, s, c)
         }
@@ -62,8 +53,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
                 act(ui, s, c, serde_json::json!({"upright": items[at].key}), tr("photo.upright").text)
             }
             crate::photo_guides::button(ui, s);
-            own(ui, s, "vertical", "photo.vertical", 30.0, "°", (cv::PITCH, 1.0), "pitch");
-            own(ui, s, "horizontal", "photo.horizontal", 30.0, "°", (cv::YAW, 1.0), "yaw")
+            ["photo.vertical", "photo.horizontal"].iter().for_each(|k| effect(ui, s, c, k))
         }
         if head(ui, "photo.lens") {
             if let Some(m) = s.f.p.media.get(&c.media).filter(|m| m.is_raw_photo() && m.info.meta.get("raw.lens").is_none_or(|l| l != "no")).cloned() {
@@ -73,18 +63,8 @@ pub fn ui(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, r: Rect) {
                     try_out(ui, s, c, tr("photo.raw_lens").text, items[i.min(1)].text, phase, Some(serde_json::json!({"raw_lens": if i == 0 { "auto" } else { "off" }})))
                 }
             }
-            own(ui, s, "distortion", "photo.distortion", 100.0, "", (cv::DISTORT, 100.0), "distort");
-            // (the second term: the corners more than the middle; against the first, a wave)
-            own(ui, s, "edge_distortion", "photo.edge_distortion", 100.0, "", (cv::DISTORT_EDGE, 100.0), "distort_edge");
-            // (what import found in a photo is where they begin)
-            let found = pn_engine::photos::likeness(c) && crate::photo_desk::set(s, c).is_none();
-            for k in ["aberration_red", "aberration_blue"] {
-                let has = crate::photo_desk::has(s, c, |x| crate::photo_desk::now(s, x, k));
-                let name = if k == "aberration_red" { "photo.aberration_red" } else { "photo.aberration_blue" };
-                let d = ParamDesc::float(k, tr(name).text).range(-100.0, 100.0).def(if found { has.now } else { 0.0 }).decimals(0);
-                number(ui, s, c, &d, has, crate::photo_desk::alone(s), "")
-            }
-            ["photo.purple_fringe", "photo.green_fringe"].iter().for_each(|k| effect(ui, s, c, k))
+            // (the second term of the lens: the corners more than the middle; against the first, a wave)
+            ["photo.distortion", "photo.edge_distortion", "photo.aberration_red", "photo.aberration_blue", "photo.purple_fringe", "photo.green_fringe"].iter().for_each(|k| effect(ui, s, c, k))
         }
     });
 }

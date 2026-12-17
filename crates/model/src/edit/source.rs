@@ -137,9 +137,7 @@ pub(crate) fn nests(p: &Project, from: Id, to: Id) -> bool {
             return true;
         }
         if seen.insert(id) {
-            todo.extend(
-                p.seq(id).into_iter().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(p, c)),
-            );
+            todo.extend(nested_in(p, id));
         }
     }
     false
@@ -157,22 +155,26 @@ pub(crate) fn nested_below(p: &Project, id: Id) -> usize {
         }
         // a cycle is reported elsewhere; here it only has to end
         known.insert(id, 0);
-        let inner: HashSet<Id> = nested_in(p, id).collect();
+        let inner: HashSet<Id> = nested_in(p, id).into_iter().collect();
         let n = inner.into_iter().map(|x| go(p, x, known, at + 1) + 1).max().unwrap_or(0);
         known.insert(id, n);
         n
     }
     go(p, id, &mut HashMap::new(), 0)
 }
-fn nested_in(p: &Project, id: Id) -> impl Iterator<Item = Id> {
-    p.seq(id).into_iter().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(p, c))
+/// The timelines that one shows; of one that is not read by what its text says.
+fn nested_in(p: &Project, id: Id) -> Vec<Id> {
+    if !p.sequences.is_read(&id) {
+        return p.sequences.clip_uses(&id).iter().flat_map(|u| crate::comp::timelines_of_use(p, u)).collect();
+    }
+    p.seq(id).into_iter().flat_map(|s| s.tracks()).flat_map(|t| &t.clips).flat_map(|c| crate::comp::timelines_of(p, c)).collect()
 }
 /// Refuses a nested clip that has `below` timelines inside its own when that is deeper than anything can be shown (seen from any timeline).
 pub(crate) fn check_nesting(p: &Project, into: Id, below: usize, name: &str) -> Result<()> {
     let mut users: HashMap<Id, HashSet<Id>> = HashMap::new();
-    for id in p.sequences.keys() {
-        for x in nested_in(p, *id) {
-            users.entry(x).or_default().insert(*id);
+    for (id, shows) in crate::comp::shown_by_each(p) {
+        for x in shows {
+            users.entry(x).or_default().insert(id);
         }
     }
     // longest way up: levels are few, timelines do not contain themselves

@@ -113,6 +113,31 @@ impl Picture {
         }
         Picture { w, h, bgra }
     }
+    /// The same no larger than this along its longer side: each point is the mean of those that it stands for.
+    pub fn shrunk(self, max: u32) -> Picture {
+        let (w, h) = fit_size(self.w, self.h, max);
+        if (w, h) == (self.w, self.h) {
+            return self;
+        }
+        let part = |i: u32, n: u32, of: u32| { let a = (i as u64 * of as u64 / n as u64) as usize; (a, ((i as u64 + 1) * of as u64 / n as u64) as usize) };
+        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let (y0, y1) = part(y, h, self.h);
+            for x in 0..w {
+                let (x0, x1) = part(x, w, self.w);
+                let mut sum = [0u32; 4];
+                for r in y0..y1.max(y0 + 1) {
+                    let o = (r * self.w as usize + x0) * 4;
+                    for c in self.bgra[o..o + (x1 - x0).max(1) * 4].as_chunks::<4>().0 {
+                        (0..4).for_each(|k| sum[k] += c[k] as u32)
+                    }
+                }
+                let n = ((y1 - y0).max(1) * (x1 - x0).max(1)) as u32;
+                bgra.extend(sum.map(|v| ((v + n / 2) / n) as u8))
+            }
+        }
+        Picture { w, h, bgra }
+    }
     /// Shared buffer for the system frameworks.
     pub(crate) fn buffer(&self) -> Result<PixelBuffer> {
         ensure!(self.w > 0 && self.h > 0 && self.bgra.len() == (self.w * self.h * 4) as usize, "picture size mismatch");
@@ -586,6 +611,47 @@ fn ranged(f: FrameRef, full: Option<bool>) -> FrameRef {
         planes: f.planes.clone(),
         concealed: f.concealed,
     })
+}
+/// A picture that is there already (a photo that was read and lightened), as a recording of one frame: for what looks at recordings.
+struct Still {
+    info: pn_model::VideoStream,
+    p: Picture,
+}
+pub fn still(p: Picture) -> Arc<dyn VideoSource> {
+    let rate = FrameRate::new(1, 1);
+    let info = pn_model::VideoStream { codec: "still".into(), width: p.w, height: p.h, coded_w: p.w, coded_h: p.h, par: 1.0, rate, frames: 1, duration: rate.from_frame(1), bit_depth: 8, ..Default::default() };
+    Arc::new(Still { info, p })
+}
+impl VideoSource for Still {
+    fn info(&self) -> &pn_model::VideoStream {
+        &self.info
+    }
+    fn frame_count(&self) -> i64 {
+        1
+    }
+    fn frame_at(&self, _: Time) -> i64 {
+        0
+    }
+    fn frame_pts(&self, _: i64) -> Time {
+        Time::ZERO
+    }
+    fn try_get(&self, _: i64) -> Option<FrameRef> {
+        None
+    }
+    fn get(&self, i: i64) -> Result<FrameRef> {
+        ensure!(i == 0, "no picture");
+        let pb = self.p.buffer()?;
+        let planes = vec![pb.texture(0, PixelBuffer::plane_format(fourcc(b"BGRA"), 0).context("no picture")?)?];
+        let dur = self.info.rate.frame_dur();
+        Ok(Arc::new(VideoFrame { pb, index: 0, pts: Time::ZERO, dur, crop: [0.0, 0.0, self.p.w as f32, self.p.h as f32], layout: Layout::Rgba, color: FrameColor::default(), planes, concealed: false }))
+    }
+    fn request(&self, i: i64, _: Priority, done: Box<dyn FnOnce(Result<FrameRef>) + Send>) {
+        done(self.get(i))
+    }
+    fn hint(&self, _: u64, _: i64, _: i32, _: u32, _: u32) {}
+    fn is_hardware(&self) -> bool {
+        false
+    }
 }
 impl VideoSource for Dressed {
     fn info(&self) -> &pn_model::VideoStream {

@@ -382,7 +382,11 @@ impl Timeline {
                 // beside the thumb it pages
                 self.nav.grab = if (off..=off + len).contains(&m) { Some(m - off) } else { None };
             }
-            let want = if o.pressed && self.nav.grab.is_none() {
+            // (Esc in the middle: where the tracks stood before the press)
+            let mut was = pos;
+            let want = if ui.put_back(&o, &mut was) {
+                Some(was)
+            } else if o.pressed && self.nav.grab.is_none() {
                 Some(pos + if m < off { -0.9 * part.h } else { 0.9 * part.h })
             } else if o.dragging {
                 self.nav.grab.map(|k| (m - k) / (track.h - len).max(1.0) * max)

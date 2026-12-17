@@ -77,6 +77,7 @@ pub mod tether;
 pub mod variables;
 pub mod video_out;
 pub mod versions;
+pub mod uncovered;
 pub mod watched;
 pub mod spaces;
 pub mod walk;
@@ -415,6 +416,10 @@ impl Engine {
             t.map_or(Ok(()), |t| read_rows(q, &t, part, &mut give))?;
             Ok((info, lacks))
         })
+    }
+    /// The same where it was drawn, for who looks at it there: the picture, and what it lacks.
+    pub fn drawn(&self, plan: &Plan) -> Result<(pn_gpu::Tex, Vec<frames::FrameFault>)> {
+        anew(|| self.texture(plan, pn_gpu::fmt::RGBA16F)).map(|(t, _, lacks)| (t, lacks))
     }
     fn texture(&self, plan: &Plan, format: pn_gpu::Fmt) -> Result<(pn_gpu::Tex, RenderInfo, Vec<frames::FrameFault>)> {
         let ((t, info), lacks) = self.collected(plan, format, &mut |frames, once| render_texture(&gpu().background, plan, frames, format, once))?;

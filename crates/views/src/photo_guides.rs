@@ -22,6 +22,8 @@ struct State {
     chosen: Option<(pn_base::Id, usize)>,
     /// What is pulled: the line, its end (2: all of it), how it is now, and where the pointer took it.
     pull: Option<(usize, usize, Line, Vec2)>,
+    /// The frame in which they were drawn last: a pull ends with the tool.
+    drawn: u64,
 }
 fn id() -> Id {
     Id::new("photo.guides")
@@ -32,6 +34,10 @@ pub fn on(s: &Session) -> Option<pn_base::Id> {
         return None;
     }
     s.clip_under_playhead().map(|c| c.id)
+}
+/// A line is being pulled: Esc is for that first, and for the tool when it is pressed again (G-26).
+pub fn pulls(ui: &Ui) -> bool {
+    ui.active() == id() && ui.state_ref::<State>(id()).is_some_and(|s| s.pull.is_some())
 }
 /// The button of the section Perspective.
 pub fn button(ui: &mut Ui, s: &mut Session) {
@@ -57,6 +63,11 @@ pub fn in_viewer(ui: &mut Ui, s: &mut Session, r: Rect, pic: &Pic) -> bool {
     let screen = |x: f64, y: f64| { let a = apply(&frame, [x, y]); map.to_screen(vec2(a[0] as f32 * pic.size.x, a[1] as f32 * pic.size.y)) };
     let back = |v: Vec2| { let p = pic.place(v); apply(&photo, [p.x as f64, p.y as f64]).map(|v| v.clamp(0.0, 1.0)) };
     let o = ui.interact(r, id(), Sense::CLICK | Sense::DRAG).cursor(ui, Cursor::Crosshair);
+    let here = ui.frame_no();
+    let st = ui.state::<State>(id());
+    if std::mem::replace(&mut st.drawn, here) + 1 < here || o.cancelled {
+        st.pull = None
+    }
     let mouse = ui.input.mouse;
     let chosen = ui.state::<State>(id()).chosen.filter(|x| x.0 == c.id && x.1 < now.len()).map(|x| x.1);
     if o.pressed {

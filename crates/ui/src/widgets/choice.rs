@@ -191,20 +191,30 @@ impl<'a> Tabs<'a> {
         // then the last ones stand behind "…", but never the one that is shown; icons when too few words are left
         const MORE: f32 = 28.0;
         let mut vis: Vec<usize> = (0..w.len()).collect();
-        let mut icons = w.iter().sum::<f32>() > r.w && self.items.iter().all(|c| !c.icon.is_empty());
-        if icons && !self.closable && !self.movable {
-            let close: Vec<f32> = w.iter().map(|x| x - 8.0).collect();
-            while vis.len() > 2 && vis.iter().map(|i| close[*i]).sum::<f32>() > r.w - MORE {
-                let k = vis.iter().rposition(|i| i != index).unwrap_or(vis.len() - 1);
+        // (none is cut or out of sight, whatever the language: what has no icons goes behind "…" down to the one that is shown, and icons go there as well)
+        let wide = w.iter().sum::<f32>() > r.w;
+        let (iconic, fixed) = (self.items.iter().all(|c| !c.icon.is_empty()), self.closable || self.movable);
+        let mut icons = wide && iconic;
+        let shown = *index;
+        let fold = |vis: &mut Vec<usize>, w: &[f32], least: usize| {
+            while vis.len() > least && vis.iter().map(|i| w[*i]).sum::<f32>() > r.w - MORE {
+                let k = vis.iter().rposition(|i| *i != shown).unwrap_or(vis.len() - 1);
                 vis.remove(k);
             }
-            if vis.len() > 2 {
+        };
+        if wide && !fixed {
+            let close: Vec<f32> = w.iter().map(|x| x - 8.0).collect();
+            fold(&mut vis, &close, if iconic { 2 } else { 1 });
+            if vis.len() > 2 || !iconic {
                 (w, slit, icons) = (close, 5.0, false);
             }
         }
         if icons {
             vis = (0..w.len()).collect();
             w = vec![36.0; self.items.len()];
+            if !fixed && w.iter().sum::<f32>() > r.w {
+                fold(&mut vis, &w, 1)
+            }
         }
         let hair = ui.draw.hair();
         ui.push_scope(self.cap.key);

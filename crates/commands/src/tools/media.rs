@@ -1084,7 +1084,7 @@ impl Held {
         let mut h = Held::default();
         p.bins.iter().for_each(|b| h.bins.entry(b.parent).or_default().push(b.id));
         p.media.values().for_each(|m| h.media.entry(m.bin).or_default().push(m.id));
-        p.sequences.values().for_each(|s| h.timelines.entry(s.bin).or_default().push(s.id));
+        p.sequences.glances().for_each(|s| h.timelines.entry(s.bin).or_default().push(s.id));
         h
     }
 }

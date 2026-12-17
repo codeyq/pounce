@@ -36,7 +36,8 @@ pub const STRINGS: &[Entry] = &[
     ("vision.one_clip", "A place belongs to the picture of one clip", "点选只适用于单个片段的画面"),
     ("vision.not_shown", "The playhead is not in this clip", "播放头不在此片段中"),
     ("vision.typing", "A title is being typed", "正在输入字幕"),
-    ("vision.outline_here", "The mask is on this Mac", "遮罩已在本机"),
+    ("vision.found_again", "Found again as this version finds it. Undo brings back what was there.", "已按当前版本重新识别，撤销可恢复原来的结果"),
+    ("vision.as_today", "It is as this version finds it already", "已是当前版本识别的结果"),
     ("vision.outlines_made", "The outlines were made again. Where an earlier version had made them they may lie otherwise: look at them.", "轮廓已重新制作。若原先由旧版本制作，位置可能与之前不同，请查看。"),
     ("vision.no_outline", "No outline window here", "此处没有轮廓窗口"),
     ("vision.missing_mask", "The mask is not on this Mac", "遮罩不在本机"),
@@ -47,6 +48,9 @@ pub const STRINGS: &[Entry] = &[
     ("vision.straight", "Edges bend {a} % of the height → {b} %", "线条弯曲 {a} % → {b} %（画面高度）"),
     ("vision.profile", "Lens profile: {name}", "镜头配置：{name}"),
     ("vision.profile_kept", "Kept for {name}", "已保存，用于 {name}"),
+    ("vision.sensor_fitted", "The profile is of another part of the sensor, and was fitted to the one that this recording uses", "配置来自传感器的另一范围，已按此素材所用的范围换算"),
+    ("vision.sensor_unknown", "The profile may be of another part of the sensor: look whether lines are straight", "配置可能来自传感器的另一范围：请查看直线是否笔直"),
+    ("vision.zoom_unknown", "The file names a zoom and not its focal length: look whether lines are straight", "文件写了变焦镜头，但没有写焦距：请查看直线是否笔直"),
     ("vision.no_picture", "No picture under the playhead", "播放头下没有画面"),
     ("vision.judged", "{name}: {n} of 100", "{name}:{n} 分(满分 100)"),
     ("vision.judged_n", "{n} items judged", "已评估 {n} 项"),
@@ -142,12 +146,12 @@ pub fn mask_there(s: &Session, owner: Id, w: &Window) -> bool {
 fn footage(s: &Session) -> Vec<ClipRef> {
     s.target_video().into_iter().filter(|c| c.kind == ClipKind::Media && no_footage(s, c).is_none()).collect()
 }
-/// Outline windows of the target's grade whose masks are missing.
+/// Outline windows of the target's grade whose masks are missing, and whether its node has any that can be found again.
 fn lost(s: &Session) -> (bool, bool) {
     let Some((owner, node)) = s.target_node() else { return (false, false) };
     let Some(g) = s.grade_with(owner, node) else { return (false, false) };
-    let v: Vec<&Window> = g.nodes.iter().flat_map(|n| &n.windows).filter(|w| w.kind == WindowType::Matte).collect();
-    (!v.is_empty(), v.iter().any(|w| !mask_there(s, owner, w)))
+    let missing = g.nodes.iter().flat_map(|n| &n.windows).filter(|w| w.kind == WindowType::Matte).any(|w| !mask_there(s, owner, w));
+    (missing || g.node(node).is_some_and(|n| n.windows.iter().any(|w| w.outline.is_some())), missing)
 }
 pub fn update(s: &mut Session, ui: &mut Ui) {
     crate::desk::tracker::live(ui, s);
@@ -156,12 +160,16 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     let said: Vec<(Here, Said)> = std::mem::take(&mut *st.said.lock());
     for (here, x) in said {
         // what it wrote is shown at once
-        let p = s.app.engine.doc.snapshot();
-        s.f.seq = p.active().cloned();
-        s.f.p = p;
+        s.renew();
         // ids of what it made mean something else in another project
-        if let Some((k, n, w)) = x.window.filter(|(k, n, w)| here.is(&s.app.engine.doc) && s.node(*k, *n).is_some_and(|x| x.windows.iter().any(|y| y.id == *w))) {
-            s.set_sub(Obj::Window(k, n, w));
+        // (who went on to another clip stays with it)
+        if let Some((k, n, w)) = x.window {
+            s.when_let_go(ui, move |s, _| {
+                let there = here.is(&s.app.engine.doc) && s.node(k, n).is_some_and(|x| x.windows.iter().any(|y| y.id == w));
+                if there && (s.clip_ref(k).is_none() || s.target_clip().is_some_and(|c| c.id == k)) {
+                    s.set_sub(Obj::Window(k, n, w))
+                }
+            })
         }
         if let Some(t) = x.toast {
             s.toast(ui, t);
@@ -253,8 +261,7 @@ pub fn update(s: &mut Session, ui: &mut Ui) {
     paint(ui, s);
     let again = match lost(s) {
         (false, _) => Err(tr("vision.no_outline").text),
-        (true, false) => Err(tr("vision.outline_here").text),
-        (true, true) if target.is_some_and(|t| segmenting(ui, t.0).is_some()) => Err(tr("vision.busy").text),
+        (true, _) if target.is_some_and(|t| segmenting(ui, t.0).is_some()) => Err(tr("vision.busy").text),
         _ => Ok(()),
     };
     ui.cmds.enable("window.remake", again);
@@ -500,6 +507,13 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
                     "lens.profile" => trf("vision.profile", &[("name", o["applied"][0]["name"].as_str().unwrap_or(""))]),
                     _ => trf("vision.profile_kept", &[("name", o["name"].as_str().unwrap_or(""))]),
                 };
+                let any = |k: &str, v: &str| o["applied"].as_array().is_some_and(|a| a.iter().any(|a| a[k] == v));
+                let mut text = text;
+                for (on, key) in [(any("sensor", "fitted"), "vision.sensor_fitted"), (any("sensor", "unknown"), "vision.sensor_unknown"), (o["note"].is_string() || any("zoom", "unknown"), "vision.zoom_unknown")] {
+                    if on {
+                        text = format!("{text} · {}", tr(key).text)
+                    }
+                }
                 s.say(ui, text);
             }
         }
@@ -549,11 +563,17 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
         "window.remake" => {
             let Some((owner, node)) = s.target_node() else { return true };
-            let a = match s.clip_ref(owner) {
+            let mut a = match s.clip_ref(owner) {
                 Some(_) => json!({"op": "make", "clip": format!("clip:{owner}")}),
-                None => json!({"op": "make", "target": target_address(s, owner, node)}),
+                None => json!({"op": "make", "target": format!("group:{owner}")}),
             };
-            work(s, ui, &name, "refresh", About::Outline(owner), "mask", a, |o| Said { toast: o["made"].as_array().is_some_and(|m| !m.is_empty()).then(|| Toast::new(ToastKind::Info, tr("vision.outlines_made").text)), window: None });
+            // (what is not on this Mac is made as it was; what is there as this version finds it, in a step that can be undone)
+            let again = !lost(s).1;
+            if again {
+                a["target"] = json!(target_address(s, owner, node));
+                (a["again"], a["label"]) = (json!(true), json!(format!("{name} · {}", super::grade::subject_name(s))))
+            }
+            work(s, ui, &name, "refresh", About::Outline(owner), "mask", a, move |o| Said { toast: made_again(o, again).map(|t| Toast::new(ToastKind::Info, t)), window: None });
         }
         _ => {
             let ids: Vec<Id> = s
@@ -594,6 +614,22 @@ pub fn run(s: &mut Session, ui: &mut Ui, id: &str, phase: CmdPhase) -> bool {
         }
     }
     true
+}
+/// What is said when masks were made again: of those that were there (`again`) that undo has the old ones, or that they are of this version already.
+pub fn made_again(o: &Value, again: bool) -> Option<&'static str> {
+    let any = o["made"].as_array().is_some_and(|m| !m.is_empty());
+    match (any, again) {
+        (true, true) => Some(tr("vision.found_again").text),
+        (true, false) => Some(tr("vision.outlines_made").text),
+        (false, true) => Some(tr("vision.as_today").text),
+        (false, false) => None,
+    }
+}
+/// Everything that the effects of a clip go by is on this Mac.
+pub fn found_there(s: &Session, clip: Id) -> bool {
+    let Some((c, m)) = s.clip_ref(clip).and_then(|c| Some((c, s.f.p.media.get(&c.media)?))) else { return false };
+    let all = pn_render::mattes::wanted(&s.f.p, c);
+    !all.is_empty() && all.iter().all(|o| pn_render::mattes::place(o, m, c.stream).is_file())
 }
 fn addresses(v: &[Id]) -> Vec<String> {
     v.iter().map(|i| format!("clip:{i}")).collect()

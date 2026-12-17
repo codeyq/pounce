@@ -143,17 +143,19 @@ impl Shared {
         self.live.load(Acquire) == self.epoch.load(Acquire)
     }
     fn position(&self, host: u64) -> f64 {
-        self.place(host).0
+        self.place(host, false).0
     }
-    /// The position, and whether it goes on by itself: it stands until what was begun last is heard, and while there is nothing to hear.
-    fn place(&self, host: u64) -> (f64, bool) {
+    /// The position, and whether it goes on by itself: it stands until what was begun last is heard, and while there is nothing to hear. `on`: what is not mixed yet will be, as long as
+    /// it plays.
+    fn place(&self, host: u64, on: bool) -> (f64, bool) {
         if self.settled() && self.playing.load(Acquire) {
             let [h, f, ok] = self.anchor.get();
             let first = self.discard.load(Acquire);
             // until a callback has played something of it, the new position has not sounded; an older anchor says nothing about it
             let frame = if ok == 0 || f < first { first as f64 } else { f as f64 + (host as f64 - h as f64) * 1e-9 * self.rate as f64 };
             let end = self.ring.written() as f64;
-            let heard = frame.max(first as f64).min(end) - self.shift.load(Acquire) as f64;
+            let last = if on && self.expect.load(Acquire) { f64::MAX } else { end };
+            let heard = frame.max(first as f64).min(last) - self.shift.load(Acquire) as f64;
             if let Some(t) = self.timeline(heard.max(first as f64)) {
                 return (t, heard > first as f64 && frame < end);
             }
@@ -1066,7 +1068,7 @@ impl Player {
     }
     /// Whether that position goes on by itself (it stands until what was begun last is heard).
     pub fn runs(&self) -> bool {
-        self.sh.place(host_time_ns()).1
+        self.sh.place(host_time_ns(), false).1
     }
     /// How often it was told to begin, to stop or to go elsewhere, also by itself (another device, another offset): what its clock said before the last time is
     /// nothing to go on from.
@@ -1076,6 +1078,11 @@ impl Player {
     /// Timeline position that will be audible at a host time, e.g. the next display refresh.
     pub fn position_at(&self, host_ns: u64) -> Time {
         self.time(self.sh.position(host_ns))
+    }
+    /// The same of a moment that is to come, for which not everything is mixed yet: it goes on by its speed, as it is known by now (where what was begun is heard first, where another speed
+    /// begins, where a loop ends).
+    pub fn position_then(&self, host_ns: u64) -> Time {
+        self.time(self.sh.place(host_ns, true).0)
     }
 
     // ---- settings and read-outs

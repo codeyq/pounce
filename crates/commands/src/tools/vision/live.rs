@@ -61,16 +61,13 @@ impl<'a> Report<'a> {
     }
     pub fn region(&self, x: &PlaneSample, points: &[TrackPoint]) {
         let Some(i) = self.due(x.frame) else { return };
-        let back = geom::inverse(&self.s.to_source(i));
-        let m = geom::compose(&back, &geom::compose(&geom::Mat3(x.matrix), &self.s.to_source(self.at)));
-        let place = |m: &geom::Mat3, p: P2| geom::apply(m, p).map(|v| v as f32);
-        let dots = points.iter().map(|p| (place(&back, p.p), p.state == PointState::Inlier)).collect();
-        self.put(i, self.outline.iter().map(|p| place(&m, *p)).collect(), dots)
+        let m = self.s.went(self.at, i, &geom::Mat3(x.matrix), geom::bounds(&self.outline));
+        let dots = points.iter().map(|p| (self.s.at_frame(i, p.p).map(|v| v as f32), p.state == PointState::Inlier)).collect();
+        self.put(i, self.outline.iter().map(|p| geom::apply(&m, *p).map(|v| v as f32)).collect(), dots)
     }
     pub fn points(&self, frame: i64, now: &[PointSample]) {
         let Some(i) = self.due(frame) else { return };
-        let back = geom::inverse(&self.s.to_source(i));
-        let dots: Vec<_> = now.iter().map(|x| (geom::apply(&back, x.p).map(|v| v as f32), x.status != Status::Lost)).collect();
+        let dots: Vec<_> = now.iter().map(|x| (self.s.at_frame(i, x.p).map(|v| v as f32), x.status != Status::Lost)).collect();
         self.put(i, vec![], dots)
     }
 }

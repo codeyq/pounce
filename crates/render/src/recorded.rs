@@ -171,6 +171,7 @@ fn neutral_clip(c: &Clip) -> bool {
         grade: _, // Layer::grade
         versions: _,
         group: _,
+        way: _,      // of what effects go by, which it has not
         by_frame: _, // of what is turned in space and of effects, which it has not
         gen_params: _,
         generator: _,
@@ -190,6 +191,8 @@ fn neutral_clip(c: &Clip) -> bool {
         words: _,
         others: _,
         hdrs_beside: _, // always empty: the grades have it
+        looked: _, // what somebody looked at, never seen
+        shares_beside: _, // always empty: `shared` has it
         angle_grade: _,
         input,
         burn: _, // what a render writes over it: whoever writes a movie asks which of its frames have something (`Framing::bare`)

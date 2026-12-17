@@ -811,8 +811,7 @@ impl KeyDrag {
         if self.began {
             let doc = s.app.engine.doc.clone();
             let _ = doc.gesture(|_| Ok(()));
-            let p = doc.snapshot();
-            (s.f.seq, s.f.p) = (p.active().cloned(), p);
+            s.renew();
             (self.sent, self.err) = (None, None);
         }
     }

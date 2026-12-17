@@ -442,7 +442,7 @@ impl Scopes {
     /// The frame that the viewer shows.
     fn frame(s: &Session) -> Option<Arc<ViewerFrame>> {
         let pb = if s.viewer_axis() == Axis::Source { &s.app.engine.source } else { s.playback() };
-        pb.current()
+        pb.current_for(crate::viewer::picture::refresh())
     }
     fn body(&mut self, ui: &mut Ui, s: &mut Session, set: &mut Setup, body: Rect, n: usize) {
         let frame = Self::frame(s);
@@ -750,6 +750,7 @@ impl Scopes {
             let id = ui.make_id(("line", k));
             let hit = if across { rect(plot.x, p - 5.0, plot.w, 10.0) } else { rect(p - 5.0, plot.y, 10.0, plot.h) };
             let o = ui.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::VALUE).cursor(ui, if across { Cursor::ResizeV } else { Cursor::ResizeH });
+            ui.put_back(&o, &mut set.lines[k]);
             if o.double_clicked && let Some(d) = Setup::default().lines.get(k) {
                 set.lines[k] = *d;
                 ui.repaint();

@@ -222,6 +222,10 @@ fn put_repairs(p: &mut Project, album: Id, clip: Id, look: &Look) -> Result<()> 
 }
 /// A node with what it has of these groups, or without it. None: nothing of it is left. (A mask, a single colour and an effect are of one group each.)
 fn share(n: &Node, parts: &[&str], with: bool) -> Option<Node> {
+    // (who is covered in a photo is none of its settings: it goes to no other one, and stays in this one)
+    if ed::is_cover(n) {
+        return (!with).then(|| n.clone());
+    }
     let is = |g: &str| parts.contains(&g) == with;
     let mine = settings::of_this(n);
     if !whole(n) {
@@ -298,7 +302,7 @@ fn put_nodes(p: &mut Project, album: Id, clip: Id, set: Id, look: &Look, parts: 
     // (of everything that was done to it nothing is left, however it was wired)
     let bare = look.came_in && ["light", "color", "detail", "masks"].into_iter().all(of);
     for n in g.nodes.iter().filter(|n| n.id != main && n.inside == 0 && !settings::began(n)) {
-        match share(n, parts, false).filter(|_| !bare) {
+        match share(n, parts, false).filter(|_| !bare || ed::is_cover(n)) {
             // (a mixer goes with the last but one of what it mixes)
             None if ed::graph_of(p, album, owner, GraphOf::Node(main)).is_some_and(|g| g.node(n.id).is_none()) => {}
             None => ed::remove_node(p, album, owner, n.id)?,
@@ -575,7 +579,8 @@ pub fn before(p: &Project, album: Id, clip: Id) -> Result<Project> {
     put_fx(&mut q, album, clip, 0, &look, &parts)?;
     if let Some(g) = q.clip_mut(album, clip)?.grade.as_mut().map(std::sync::Arc::make_mut) {
         g.pipeline = ColorPipeline::default();
-        g.nodes.iter_mut().filter(|n| !settings::began(n)).for_each(|n| n.enabled = false)
+        // (who is covered is covered in it too)
+        g.nodes.iter_mut().filter(|n| !settings::began(n) && !ed::is_cover(n)).for_each(|n| n.enabled = false)
     }
     if let Some(g) = q.groups.iter_mut().find(|g| c.group != 0 && g.id == c.group) {
         (g.pre, g.post, g.fx) = (None, None, vec![])

@@ -84,9 +84,8 @@ pub(super) fn camera(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
         .iter()
         .map(|v| serde_json::from_value::<[f64; 3]>(v.clone()).context("leave_out: [x, y, radius], 0..1 of the frame"))
         .collect::<Result<_>>()?;
-    let inv = geom::inverse(&s.to_source(i0));
     let keep = |_: i64, q: P2| {
-        let p = geom::apply(&inv, q);
+        let p = s.at_frame(i0, q);
         out.iter().all(|o| ((p[0] - o[0]) * asp).hypot(p[1] - o[1]) > o[2])
     };
     let stop = super::track::Stop { c, stopped: Default::default() };
@@ -103,7 +102,7 @@ pub(super) fn camera(app: &App, c: &Ctx, a: &Args) -> Result<Out> {
                 .iter()
                 .enumerate()
                 .map(|(i, q)| {
-                    let p = geom::apply(&inv, *q);
+                    let p = s.at_frame(i0, *q);
                     ((f.first - lo) as u32 + i as u32, [(p[0] - 0.5) * asp, p[1] - 0.5])
                 })
                 .filter(|x| (x.0 as i64) <= hi - lo)

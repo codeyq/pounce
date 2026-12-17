@@ -595,7 +595,7 @@ impl<'a> NodeGraph<'a> {
         let t = ui.theme;
         let mut armed = std::mem::take(&mut st.on_wire);
         // Esc gives up what was begun (G-26)
-        if st.armed.is_some() && ui.input.take(Mods::NONE, Key::Escape) {
+        if st.armed.is_some() && ui.esc_of_tool() {
             st.armed = None;
             ui.relayout();
         }

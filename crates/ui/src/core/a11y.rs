@@ -76,6 +76,10 @@ impl Flags {
     pub const OFF: Flags = Flags(1024);
     /// The one primary button.
     pub const PRIMARY: Flags = Flags(2048);
+    /// The head of a section: what is drawn below it beside it, up to the next head, stands in that section. (Not in dumps.)
+    pub const HEAD: Flags = Flags(4096);
+    /// … of one inside another section.
+    pub const INNER: Flags = Flags(8192);
     pub fn has(self, f: Flags) -> bool {
         self.0 & f.0 != 0
     }
@@ -219,7 +223,10 @@ impl Tree {
         {
             return Some(n);
         }
-        first(&|n| n.label.eq_ignore_ascii_case(q))
+        // (what a menu is called is no entry of it)
+        let called = |n: &&Node| n.label.eq_ignore_ascii_case(q);
+        let entry = |n: &&Node| called(n) && n.role != Role::Menu && !(n.role == Role::Text && n.path.contains("popup/") && (n.path.ends_with("/whose") || n.path.contains("/title.")));
+        first(&entry).or_else(|| first(&called))
     }
     /// A list is called what its panel is called.
     pub(crate) fn name_lists(&mut self) {

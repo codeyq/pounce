@@ -385,3 +385,7 @@ fn file_base(name: &str) -> String {
     let end = (0..=clean.len().min(180)).rev().find(|i| clean.is_char_boundary(*i)).unwrap_or(0);
     if end == 0 { "timeline".into() } else { clean[..end].into() }
 }
+/// What is said of a file for others that has the recordings and not what covers somebody in them.
+pub fn uncovered() -> &'static str {
+    audit::Feature::Mosaics.text()
+}

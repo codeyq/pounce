@@ -186,6 +186,11 @@ fn then(app: &App, folder: &Path, ids: &[Id]) -> Result<()> {
     if !ids.iter().any(|i| app.project().media.get(i).is_some_and(|m| m.info.is_still())) {
         return Ok(());
     }
+    // a RAW takes the place of the picture that its camera sent first: not while the person writes its title, pulls one of its values or has its menu open (what they are at would be gone; a minute at most)
+    let (began, takes) = (std::time::Instant::now(), pairs::beside(&app.project()).values().any(|raw| ids.contains(raw)));
+    while takes && app.at_hand.load(std::sync::atomic::Ordering::Relaxed) && began.elapsed() < std::time::Duration::from_secs(60) {
+        std::thread::sleep(std::time::Duration::from_millis(20))
+    }
     let c = Ctx { actor: &f.actor, ..Ctx::none() };
     let came = app.engine.doc.history().last().filter(|h| h.label == pn_engine::watched::label(folder)).map(|h| h.serial);
     let none = Args::new(json!({}))?;

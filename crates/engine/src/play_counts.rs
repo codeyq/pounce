@@ -437,6 +437,134 @@ fn a_display_gets_what_is_due_when_it_shows_it() {
     r.turn(10);
     until("no more than a tenth of a second", || r.pb.current_at(frames(400.0)).is_some_and(|c| c.frame == 12));
 }
+fn refresh(ms: f64, lasts: f64) -> Option<Refresh> {
+    Some(Refresh { at: (pn_audio::device::host_time_ns() as f64 + ms * 1e6) as u64, lasts: (lasts * 1e6) as u64 })
+}
+/// What stands from one refresh to the next is the picture whose sound is heard in the middle of that time. Where nothing plays it is the one of the playhead, whatever the display says.
+#[test]
+fn a_display_gets_the_picture_that_is_nearest() {
+    let r = rig();
+    r.play();
+    let ms = |x: f64| Time::from_secs(x * 1e-3);
+    for f in 1..8 {
+        r.ready();
+        // a refresh of 20 ms that begins 12 ms before the frame is due, and one that begins 8 ms before it
+        *r.hand.t.lock() = R.from_frame(f) - ms(12.0);
+        assert_eq!(r.pb.current_for(refresh(0.0, 20.0)).map(|c| c.frame), Some(f - 1), "nearer to the one before");
+        *r.hand.t.lock() = R.from_frame(f) - ms(8.0);
+        until(&format!("frame {f}"), || r.pb.current_for(refresh(0.0, 20.0)).is_some_and(|c| c.frame == f));
+    }
+    assert_eq!(r.counts(), (7, 0), "none is lost");
+    r.turn(8);
+    r.pb.pause();
+    let is = |f: i64| {
+        r.shows(f);
+        for ahead in [0.0, 8.0, 50.0, 90.0] {
+            assert_eq!(r.pb.current_for(refresh(ahead, 20.0)).map(|c| c.frame), Some(f), "{ahead} ms ahead")
+        }
+    };
+    is(8);
+    r.pb.step_frames(1);
+    is(9);
+    r.pb.step_frames(-3);
+    is(6);
+    r.pb.seek(R.from_frame(100), true);
+    is(100);
+    r.pb.peek(Some(R.from_frame(50)));
+    is(50);
+}
+/// A clock that knows of a moment to come: it stands until what was begun is heard.
+#[derive(Default)]
+struct Waits(Hand, AtomicU64);
+impl MasterClock for Waits {
+    fn start(&self, q: &SequenceRef, p: &ProjectRef, t: Time, v: f64) {
+        self.0.start(q, p, t, v)
+    }
+    fn stop(&self) {
+        self.0.stop()
+    }
+    fn seek(&self, t: Time) {
+        self.0.seek(t)
+    }
+    fn scrub(&self, _: &ProjectRef, _: &SequenceRef, _: Time) {}
+    fn position(&self) -> Option<Time> {
+        self.0.position()
+    }
+    fn position_at(&self, host: u64) -> Option<Time> {
+        let from = self.1.load(SeqCst);
+        self.0.position().map(|t| t + Time::from_secs(host.saturating_sub(from) as f64 * 1e-9))
+    }
+    fn project_changed(&self, _: &ProjectRef) {}
+}
+/// While nothing is heard yet the picture is the one where playing began, however late the display shows what is drawn; then it goes on with what is heard.
+#[test]
+fn a_picture_waits_for_the_sound_of_a_start() {
+    let r = rig();
+    let clock = Arc::new(Waits::default());
+    clock.1.store(u64::MAX, SeqCst);
+    r.pb.set_clock(clock.clone());
+    r.pb.seek(R.from_frame(40), false);
+    r.shows(40);
+    r.pb.play(1.0);
+    r.ready();
+    for _ in 0..20 {
+        assert_eq!(r.pb.current_for(refresh(90.0, 16.0)).map(|c| c.frame), Some(40));
+    }
+    // it is heard from 60 ms on
+    clock.1.store(pn_audio::device::host_time_ns() + 60_000_000, SeqCst);
+    assert_eq!(r.pb.current_for(refresh(30.0, 16.0)).map(|c| c.frame), Some(40));
+    clock.1.store(pn_audio::device::host_time_ns() + 20_000_000, SeqCst);
+    until("the second one", || r.pb.current_for(refresh(70.0, 16.0)).is_some_and(|c| c.frame == 41));
+    r.pb.pause();
+}
+/// In a loop what is drawn is what is heard when it is seen, too, also where the end of the loop lies between.
+#[test]
+fn a_display_gets_what_is_due_in_a_loop() {
+    for speed in [1.0, -1.0] {
+        let r = rig();
+        r.shows(0);
+        r.pb.set_loop(true);
+        r.pb.play_range(R.from_frame(10), R.from_frame(20), speed);
+        let at = |n: i64| if speed > 0.0 { 10 + n.rem_euclid(10) } else { 19 - n.rem_euclid(10) };
+        r.ready();
+        r.turn(at(0));
+        r.shows(at(0));
+        for n in 0..45 {
+            r.ready();
+            r.turn(at(n));
+            until(&format!("{} at {} ({n})", at(n + 1), at(n)), || r.pb.current_for(refresh(1e3 / 24.0, 0.0)).is_some_and(|c| c.frame == at(n + 1)));
+            assert_eq!(r.pb.current().map(|c| c.frame), Some(at(n + 1)), "it stays");
+        }
+        assert_eq!(r.counts().1, 0, "none is lost");
+        r.pb.pause();
+    }
+}
+/// A second display that is not as far, or further, shows what belongs to it; it uses up nothing, and nothing is counted for it.
+#[test]
+fn a_second_display_goes_its_own_way() {
+    let r = rig();
+    r.play();
+    let pace = Mutex::new(Pace::default());
+    let one = 1e3 / 24.0;
+    r.on_time(1..=1);
+    for f in 1..20 {
+        r.ready();
+        r.turn(f);
+        until(&format!("frame {}", f + 1), || r.pb.current_for(refresh(one, 0.0)).is_some_and(|c| c.frame == f + 1));
+        // (what was shown before it is kept once somebody has asked)
+        if f > 2 {
+            assert_eq!(r.pb.also_for(refresh(0.0, 0.0), &pace).map(|c| c.frame), Some(f), "one that is seen sooner");
+        }
+        r.ready();
+        assert_eq!(r.pb.also_for(refresh(2.0 * one, 0.0), &pace).map(|c| c.frame), Some(f + 2), "one that is seen later");
+        assert_eq!(r.pb.current().map(|c| c.frame), Some(f + 1), "the first one stays");
+    }
+    assert_eq!(r.counts(), (20, 0));
+    r.turn(21);
+    r.pb.pause();
+    r.shows(21);
+    assert_eq!(r.pb.also_for(refresh(2.0 * one, 10.0), &pace).map(|c| c.frame), Some(21), "what stands is the same everywhere");
+}
 /// A test of playback: what the display said of each picture is what is told, and playing that ends is its end.
 #[test]
 fn a_test_of_playback_tells_what_came_to_the_screen() {

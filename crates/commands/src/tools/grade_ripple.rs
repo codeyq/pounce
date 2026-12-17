@@ -76,6 +76,8 @@ fn source(app: &App, a: &Args, seq: &Sequence, clips: &[Id]) -> Result<(Id, Opti
             ensure!(a.str("mode") != Some("append"), "whose node? Give its address, node:<clip>/<node>, or from (a clip)");
             match changed_last(&app.engine.doc, seq.id, clips)[..] {
                 [one] => one,
+                // (a version that they share: the change of one is that of all)
+                [one, ref more @ ..] if seq.clip(one).is_some_and(|c| !c.shared.is_empty() && more.iter().all(|m| seq.clip(*m).is_some_and(|o| (o.media, &o.shared) == (c.media, &c.shared)))) => one,
                 [] => bail!("nothing in the history has changed the grade of one of these clips since they are there: there is no last change"),
                 [one, two, ..] => bail!("the last change was of several of these clips (clip:{one}, clip:{two}): say with from whose it is"),
             }
@@ -103,6 +105,11 @@ pub(super) fn ripple(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     let clips: Vec<Id> = clips.into_iter().filter(|c| *c != from).collect();
     ensure!(!clips.is_empty(), "clip:{from} is where the change is: name the clips that should follow it");
     let c = seq.clip(from).context("no such clip")?;
+    // (what is done to a version that a source shares is done in every clip that uses it: once more would be twice)
+    let with_it = |o: &Clip| !c.shared.is_empty() && (o.media, &o.shared) == (c.media, &c.shared);
+    let (have, clips): (Vec<Id>, Vec<Id>) = clips.into_iter().partition(|i| seq.clip(*i).is_some_and(|o| with_it(o)));
+    ensure!(!clips.is_empty(), "these clips use the version '{}' that clip:{from} uses: what was changed there is changed in all of them already", c.shared);
+    let had: Vec<Value> = have.iter().map(|i| json!({"clip": cid(*i), "why": format!("it uses the version '{}' as clip:{from} does, and has the change already", c.shared)})).collect();
     let origin = c.key_origin;
     let p0 = app.project();
     let mut o = json!({"from": cid(from), "mode": mode});
@@ -136,6 +143,9 @@ pub(super) fn ripple(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
             crate::look_space::say(app, seq.id, &clips)
         }
         leaves::group_is_not_taken(&p0, c, "what is appended are");
+        if !had.is_empty() {
+            o["skipped"] = json!(had)
+        }
         o["node"] = json!(format!("node:{from}/{}", x.id));
         o["made"] = json!(made.iter().take(60).map(|(c, n)| format!("node:{c}/{n}")).collect::<Vec<_>>());
         return Ok(with(info, o).into());
@@ -150,7 +160,7 @@ pub(super) fn ripple(app: &App, a: &Args, seq: &SequenceRef) -> Result<Out> {
     if let Some(why) = change.why_not(by) {
         bail!("the last change of clip:{from} ('{step}') cannot be rippled so: {why}; nothing was done")
     }
-    let (mut can, mut skipped) = (vec![], vec![]);
+    let (mut can, mut skipped) = (vec![], had);
     for id in clips {
         match change.no_place(seq.clip(id).and_then(|c| c.grade.as_deref()), by) {
             Some(why) => skipped.push(json!({"clip": cid(id), "why": why})),

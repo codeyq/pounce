@@ -54,17 +54,23 @@ fn made(ui: &mut Ui) -> Arc<Mutex<Vec<New>>> {
 }
 /// What was made is looked at and chosen, where those that it was made of still are. (Who went on to others stays with them.)
 fn arrived(s: &mut Session, ui: &mut Ui) {
+    if !s.hands_free() {
+        // (what was made is there, and is gone to when they are done)
+        if made(ui).lock().is_ok_and(|m| !m.is_empty()) {
+            ui.repaint_after(MOMENT as f32)
+        }
+        return;
+    }
     let done: Vec<New> = made(ui).lock().map(|mut m| m.drain(..).collect()).unwrap_or_default();
     if !done.is_empty() {
         // (they may have come after this pass began)
-        let p = s.app.engine.doc.snapshot();
-        (s.f.seq, s.f.p) = (p.active().cloned(), p);
+        s.renew()
     }
     for n in done {
         photo_grid::view(ui).folded.extend(n.sets);
         let here = |v: &[Num]| !v.is_empty() && v.iter().all(|c| s.clip_ref(*c).is_some());
         let stays = s.target_clips().iter().all(|c| n.of.contains(&c.id));
-        if s.page == Page::Photo && !s.dragging() && stays && here(&n.photos) {
+        if s.page == Page::Photo && stays && here(&n.photos) {
             s.reach(n.photos[0]);
             if n.photos.len() > 1 {
                 s.sel.set(n.photos.into_iter().map(Obj::Clip));

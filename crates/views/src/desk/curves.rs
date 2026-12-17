@@ -193,6 +193,7 @@ pub fn body(ui: &mut Ui, s: &mut Session, d: &mut State, p: &mut Params, input: 
         side.cut_t(8.0);
         // how much of the curve of this channel there is
         let of_all = d.together && ch > 0;
+        s.win.curves_together = d.together;
         let comps: &[usize] = if of_all { &[1, 2, 3] } else { &[[0usize], [1], [2], [3]][ch] };
         ui.draw.text_in(side.cut_t(16.0), tr("desk.intensity").text, T11, th.text_3, Align::Left);
         component(ui, p, side.cut_t(dim::ROW), "curve_mix", comps, if of_all { "RGB" } else { letters[ch] }, Some((0.0, 100.0)), ParamLook::Inline);

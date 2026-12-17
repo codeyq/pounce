@@ -5,7 +5,7 @@ use crate::viewer::state::Resolution;
 use pn_base::Id;
 use pn_base::*;
 use pn_engine::export::ExportSettings;
-use pn_engine::playback::{Playback, ViewSettings, ViewerFrame};
+use pn_engine::playback::{Playback, Refresh, ViewSettings, ViewerFrame};
 use pn_gpu::gpu;
 use pn_render::Quality;
 use pn_render::scopes::Source as Shot;
@@ -89,6 +89,12 @@ pub struct Painter(Rc<RefCell<Gpu>>);
 impl Painter {
     /// Draw `shot` (compared with `still`) inside `clip`. Rects in points.
     pub fn draw(&self, ui: &mut Ui, shot: &Shot, still: Option<&Shot>, base: &ViewerParams, rect: Rect, clip: Rect) {
+        self.draw_film(ui, shot, None, still, base, rect, clip)
+    }
+    /// The same of a film in a window that may not be the one for whose refreshes frames are built: which picture it is says `now` when the window is drawn, for its own next refresh (none:
+    /// `shot`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_film(&self, ui: &mut Ui, shot: &Shot, now: Option<Box<dyn Fn() -> Option<Shot>>>, still: Option<&Shot>, base: &ViewerParams, rect: Rect, clip: Rect) {
         let k = ui.draw.scale;
         let px = |r: Rect| [(r.x * k).round(), (r.y * k).round(), (r.r() * k).round() - (r.x * k).round(), (r.b() * k).round() - (r.y * k).round()];
         let clip = clip.intersect(&ui.draw.clip_rect());
@@ -106,6 +112,7 @@ impl Painter {
             let mut g = g.borrow_mut();
             let p = ViewerParams { screen: Screen { wide: o.frame.wide != 0, headroom: o.frame.headroom.max(1.0) }, ..p.clone() };
             let Gpu { display, ready } = &mut *g;
+            let shot = now.as_ref().and_then(|f| f()).unwrap_or_else(|| shot.clone());
             *ready = match crate::viewer::guard("viewer.display", || display.prepare(o.cmd, &gpu().main, &shot, still.as_ref(), &p, o.format, o.size)) {
                 Some(Ok(r)) => Some(r),
                 Some(Err(e)) => {
@@ -125,6 +132,10 @@ impl Painter {
             }
         });
     }
+}
+/// The refresh that what is being drawn is for, as far as it is known.
+pub fn refresh() -> Option<Refresh> {
+    pn_ui::presented::stands().map(|(at, lasts)| Refresh { at, lasts })
 }
 pub fn shot_of(f: &ViewerFrame, c: &pn_model::ColorSettings) -> Shot {
     let rendering = pn_render::Rendering { drt: pn_color::Drt::parse(&c.drt), peak: f.peak, white: c.paper_white, contrast: c.contrast, ..Default::default() };
@@ -368,8 +379,9 @@ impl Side {
         self.asked_at = ui.frame_no();
         if self.picked != ui.frame_no() || self.frame.is_none() {
             self.picked = ui.frame_no();
-            self.frame = pb.current_at(pn_ui::presented::at());
-            if let Some(f) = self.frame.as_ref().filter(|_| pb.is_playing()) {
+            self.frame = pb.current_for(refresh());
+            // (one that is drawn in another window is told of when that is drawn: `Viewer::reference`)
+            if let Some(f) = self.frame.as_ref().filter(|_| pb.is_playing() && ui.window_id() == pn_ui::presented::window()) {
                 pn_ui::presented::draws(f.serial);
                 pb.draws(f)
             }

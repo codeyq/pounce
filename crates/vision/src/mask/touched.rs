@@ -2,7 +2,7 @@
 //! around it, as far as an edge (Rother, Kolmogorov, Blake, "GrabCut", SIGGRAPH 2004).
 use super::{Mask, edges, kept};
 use crate::apple::{self, Instances};
-use crate::frames::Picture;
+use crate::frames::{Ctl, Picture, View};
 use crate::geom::Box2;
 use crate::heal::{cut::Cut, far};
 use pn_base::*;
@@ -68,6 +68,77 @@ fn wider(b: &Box2, m: f32, aspect: f32) -> Box2 {
 fn lies(p: &Picture, area: &Box2, part: &Picture) -> Box2 {
     let (w, h) = (p.w as f32, p.h as f32);
     Box2::new((area.x * w).floor() / w, (area.y * h).floor() / h, part.w as f32 / w, part.h as f32 / h)
+}
+/// Whether a stroke is a press (`aspect`: width of the photo over its height).
+pub fn is_press(points: &[[f32; 2]], radius: f32, aspect: f32) -> bool {
+    !points.is_empty() && Over::new(points, radius, aspect).dot
+}
+/// So large a photo is looked at for a press, as a film is; what is found is laid on the edges of the photo as large as it is.
+const LOOKS: u32 = 1024;
+/// The thing on a photo that is meant by a press or a stroke (shares of the photo; its radius in heights). A press is one in a film (`find`: a rider is not the horse), and where that has nothing
+/// (a thing that stands out only when it is looked at from nearer by), as a stroke: what it is over (`touched`). None: nothing stands out there.
+pub fn thing(p: &Picture, points: &[[f32; 2]], radius: f32) -> Result<Option<Touched>> {
+    if pressable(p, points, radius) && let Some(t) = pressed(p, points[0])? {
+        return Ok(Some(t));
+    }
+    touched(p, points, radius)
+}
+fn pressable(p: &Picture, points: &[[f32; 2]], radius: f32) -> bool {
+    p.w >= 32 && p.h >= 32 && is_press(points, radius, p.w as f32 / p.h as f32)
+}
+/// Two results of a press of which less than this is the same are two things that can be meant there.
+const OTHER: f32 = 0.8;
+/// All that can be meant by a press on a photo, the likeliest first (`thing`): what it is in a film, and what it is over as a stroke, where that is another thing. The two fail at different things
+/// (the one at one of many that are alike, the other at what touches something else), and no mask says whether it is the right one: so whoever pressed chooses. A stroke means one.
+pub fn things(p: &Picture, points: &[[f32; 2]], radius: f32) -> Result<Vec<Touched>> {
+    if !pressable(p, points, radius) {
+        return Ok(touched(p, points, radius)?.into_iter().collect());
+    }
+    // (each asks the system for other things; side by side they take as long as the slower one)
+    let (first, other) = rayon::join(|| pressed(p, points[0]), || touched(p, points, radius));
+    let (first, other) = (first?, other?);
+    let another = match (&first, &other) {
+        (Some(a), Some(b)) => alike(&a.kept, &b.kept) < OTHER,
+        _ => true,
+    };
+    Ok(first.into_iter().chain(other.filter(|_| another)).collect())
+}
+/// How much of two things (as `Touched::kept` says where they are) is the same: of all that either is, what both are.
+pub fn alike(a: &str, b: &str) -> f32 {
+    const N: usize = 240;
+    let (Some(a), Some(b)) = (kept::Kept::read(a), kept::Kept::read(b)) else { return 0.0 };
+    let (u, v) = (a.area(), b.area());
+    let all = u.union(&v);
+    let at = |k: &kept::Kept, r: &Box2, q: [f32; 2]| q[0] >= r.x && q[1] >= r.y && q[0] <= r.x + r.w && q[1] <= r.y + r.h && k.at(q) > 0.5;
+    let (both, any) = (0..N * N)
+        .into_par_iter()
+        .map(|i| {
+            let q = [all.x + all.w * ((i % N) as f32 + 0.5) / N as f32, all.y + all.h * ((i / N) as f32 + 0.5) / N as f32];
+            let (x, y) = (at(&a, &u, q), at(&b, &v, q));
+            ((x && y) as usize, (x || y) as usize)
+        })
+        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    both as f32 / any.max(1) as f32
+}
+fn pressed(p: &Picture, at: [f32; 2]) -> Result<Option<Touched>> {
+    let (src, view, size) = (crate::frames::still(p.clone()), View::Display(pn_color::space("srgb")), LOOKS.min(p.w.max(p.h)));
+    let of = match super::subject_at(&src, 0, view, size, at)? {
+        Some(super::Subject::EachPerson) => pn_model::OutlineOf::EachPerson,
+        Some(_) => pn_model::OutlineOf::Objects,
+        None => return Ok(None),
+    };
+    let o = pn_model::Outline { of, at: Some(at), size, ..Default::default() };
+    let Some(m) = super::find(&src, 0, 0, view, &o, None, &Ctl::NONE)?.and_then(|t| t.get(0)) else { return Ok(None) };
+    let Some(b) = m.bounds() else { return Ok(None) };
+    // (its edge is where that of the photo is)
+    let aspect = p.w as f32 / p.h as f32;
+    let area = wider(&b, 0.02, aspect);
+    let part = p.crop(&area);
+    let area = lies(p, &area, &part);
+    let (w, h) = (part.w as usize, part.h as usize);
+    let there: Vec<f32> = (0..w * h).into_par_iter().map(|i| m.at([area.x + ((i % w) as f32 + 0.5) / w as f32 * area.w, area.y + ((i / w) as f32 + 0.5) / h as f32 * area.h])).collect();
+    let m = edges::laid(&part, &there, (w.max(h) as f32 / 160.0).clamp(3.0, 14.0));
+    Ok(stands_for(&area, w, h, &m, aspect))
 }
 /// The thing that a stroke (shares of the photo; its radius in heights) is over. None: nothing stands out there.
 pub fn touched(p: &Picture, points: &[[f32; 2]], radius: f32) -> Result<Option<Touched>> {
@@ -135,12 +206,16 @@ pub(super) fn look_alike(a: &[[f32; 3]], b: &[[f32; 3]]) -> bool {
 }
 /// The same thing in another photo of one burst (`q`), wherever it went there. `points`, `radius`: the stroke that it was found by in `p`. None: it is not in it.
 pub fn again(p: &Picture, t: &Touched, points: &[[f32; 2]], radius: f32, q: &Picture) -> Result<Option<Touched>> {
+    again_as(p, t, points, radius, q, false)
+}
+/// `again`; `other`: it is not the first of the `things` that its press can mean, and is looked for as that one was.
+pub fn again_as(p: &Picture, t: &Touched, points: &[[f32; 2]], radius: f32, q: &Picture, other: bool) -> Result<Option<Touched>> {
     let Some(kept) = kept::Kept::read(&t.kept) else { return Ok(None) };
     let own = colours(p, &kept);
     // (what lies elsewhere and looks otherwise is another thing)
-    Ok(went(p, t, &kept, points, radius, q)?.filter(|x| kept::Kept::read(&x.kept).is_some_and(|k| look_alike(&own, &colours(q, &k)))))
+    Ok(went(p, t, &kept, points, radius, q, other)?.filter(|x| kept::Kept::read(&x.kept).is_some_and(|k| look_alike(&own, &colours(q, &k)))))
 }
-fn went(p: &Picture, t: &Touched, kept: &kept::Kept, points: &[[f32; 2]], radius: f32, q: &Picture) -> Result<Option<Touched>> {
+fn went(p: &Picture, t: &Touched, kept: &kept::Kept, points: &[[f32; 2]], radius: f32, q: &Picture, other: bool) -> Result<Option<Touched>> {
     let (b, aspect) = (kept.area(), q.w as f32 / q.h as f32);
     if (p.w as f32 / p.h as f32 / aspect).ln().abs() > 0.02 {
         return Ok(None);
@@ -152,7 +227,8 @@ fn went(p: &Picture, t: &Touched, kept: &kept::Kept, points: &[[f32; 2]], radius
     }
     let there = |v: [f32; 2]| [to.x + (v[0] - b.x) * kx, to.y + (v[1] - b.y) * ky];
     let moved: Vec<[f32; 2]> = points.iter().map(|v| there(*v)).collect();
-    let found = touched(q, &moved, radius * (kx * ky).sqrt())?;
+    let r = radius * (kx * ky).sqrt();
+    let found = if other { touched(q, &moved, r)? } else { thing(q, &moved, r)? };
     let alike = |x: &Touched| {
         let o = kept::Kept::read(&x.kept).map_or(0.0, |k| { let both = k.area().intersect(&to).area(); both / (k.area().area() + to.area() - both) });
         o > 0.5 && (0.65..1.5).contains(&(x.covers / (t.covers * kx * ky)))

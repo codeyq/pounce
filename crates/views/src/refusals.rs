@@ -295,6 +295,7 @@ pub(crate) const REFUSED: &[Line] = &[
     ("the last change of clip:{} ('{}') cannot be rippled so: {} moves or moved{}", "A value with keyframes can only become the same: ripple the change itself", "带关键帧的数值没有差值，请直接波及更改"),
     ("the last change of clip:{} ('{}') cannot be rippled so: {} was 0{}", "{2} was 0, nothing is a percentage of that: ripple it as an offset", "{2} 原为 0，没有百分比，请按差值波及"),
     ("the last change of clip:{} ('{}') cannot be rippled so: {}", "The last change ({1}) cannot be done to others in this way", "上次更改（{1}）不能这样用于其他片段"),
+    ("these clips use the version '{}' that clip:{} uses: what was changed there is changed in all of them already", "These clips share {0} and have this change already", "这些片段共用 {0}，已有此更改"),
     ("nothing in the history has changed {} of clip:{}{}", "Nothing in the history has changed this grade", "历史中没有更改过这个调色"),
     ("nothing in the history has changed the grade of one of these clips{}", "Nothing in the history has changed the grade of these clips", "历史中没有更改过这些片段的调色"),
     ("'{}' is not a node: use node:<clip>/<node>", "This is no node", "这不是节点"),
@@ -573,6 +574,7 @@ pub(crate) mod tests {
         ("scripts/intents", include_str!("../../commands/src/scripts/intents.rs")),
         ("control", include_str!("../../commands/src/control/mod.rs")),
         ("control/map", include_str!("../../commands/src/control/map.rs")),
+        ("control/aim", include_str!("../../commands/src/control/aim.rs")),
         ("control/osc", include_str!("../../commands/src/control/osc.rs")),
         ("control/keys", include_str!("../../commands/src/control/keys.rs")),
         ("tools/device", include_str!("../../commands/src/tools/device.rs")),
@@ -748,7 +750,7 @@ pub(crate) mod tests {
         // probes, cameras on a cable, capture cards
         ("setting: X", ""), ("steps: -100", ""), ("action: ", ""), ("preroll: 0", ""), ("batch takes list", ""), ("list X: X", ""), ("area: 1", ""), ("set: X", ""), ("patch: ", ""), ("yxy: ", ""), ("points: X", ""), ("read takes one of", ""), ("X: three numbers", ""), ("name is required, or a calibration", ""),
         // values of photographs and of mattes
-        ("X X is outside of X..X", ""), ("size: [width, height] of the frame", ""), ("within is empty", ""), ("within: X", ""), ("within.X: X", ""), ("quality X is outside", ""), ("format 'X' is none", ""),
+        ("exclude names entries of a review", ""), ("X X is outside of X..X", ""), ("size: [width, height] of the frame", ""), ("within is empty", ""), ("within: X", ""), ("within.X: X", ""), ("quality X is outside", ""), ("format 'X' is none", ""),
         ("crop: [x, y", ""), ("crop: {", ""), ("aspect: ", ""), ("ids: 'X' is no photo", ""),
         // control surfaces, hooks, scripts: what a call that is written by hand says wrongly, and what is answered to who sends OSC, lines or links
         ("X is for controls of", ""), ("either control, or learn", ""), ("seconds: ", ""), ("learn: stop", ""), ("an address of OSC", ""), ("control: ", ""), ("either param or command", ""), ("a name of more than 200", ""),

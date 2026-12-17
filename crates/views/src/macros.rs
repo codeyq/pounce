@@ -16,6 +16,7 @@ pub const STRINGS: &[Entry] = &[
     ("macros.recording", "A macro is being recorded", "正在录制宏"),
     ("macros.kept", "Macro {name} kept, {n} steps", "已保留宏 {name}，共 {n} 步"),
     ("macros.done", "{name}: {n} steps", "{name}：{n} 步"),
+    ("macros.done_on", "{name}: {n} steps, for what it was recorded on: {what}", "{name}：{n} 步，作用于录制时的对象：{what}"),
     ("macros.slot", "Command that runs {name}", "运行 {name} 的命令"),
     ("macros.no_slot", "None", "无"),
     ("macros.run", "Run {name}", "运行 {name}"),
@@ -110,7 +111,16 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
             }
             "run" => {
                 let n = o["steps"].as_u64().or(o["results"].as_array().map(|r| r.len() as u64)).unwrap_or(0);
-                s.toast(ui, Toast::new(ToastKind::Ok, trf("macros.done", &[("name", name), ("n", &n.to_string())])))
+                let n = n.to_string();
+                match others(s, &o) {
+                    // (what is chosen is not what it was for: whose values changed is said, with the way there, G-84)
+                    Some((what, at)) => {
+                        s.win.result = Some(crate::verbs::answer::Place::Time(at));
+                        let t = trf("macros.done_on", &[("name", name), ("n", &n), ("what", &what)]);
+                        s.toast(ui, Toast::new(ToastKind::Warn, t).action(tr("answer.show").text, "result.show"))
+                    }
+                    None => s.toast(ui, Toast::new(ToastKind::Ok, trf("macros.done", &[("name", name), ("n", &n)]))),
+                }
             }
             "remove" => {
                 for k in 0..9 {
@@ -130,6 +140,16 @@ pub fn frame(s: &mut Session, ui: &mut Ui) {
         ui.cmds.enable(id, if name.is_some() { Ok(()) } else { Err(tr("reason.no_macro").text) });
         ui.cmds.set_label(id, name.map(|x| trf("macros.run", &[("name", &x)])).as_deref())
     }
+}
+/// The clips that a macro changed and that are not chosen, by their names, and where the first of them begins. None: it was for what is chosen.
+fn others(s: &Session, o: &Value) -> Option<(String, Time)> {
+    let ids = o["changed"].as_array().into_iter().flatten().filter_map(|c| c.as_str()?.strip_prefix("clip:")?.parse::<pn_base::Id>().ok());
+    let chosen = s.target_clips();
+    let mine = |c: &pn_model::Clip| chosen.iter().any(|x| x.id == c.id || c.link != 0 && x.link == c.link);
+    let v: Vec<pn_model::ClipRef> = ids.filter_map(|i| s.clip_ref(i).cloned()).filter(|c| !mine(c)).collect();
+    let names: Vec<String> = v.iter().take(2).map(|c| s.name(&crate::Obj::Clip(c.id))).collect();
+    let more = if v.len() > 2 { format!(" +{}", v.len() - 2) } else { String::new() };
+    Some((names.join(", ") + &more, v.first()?.start))
 }
 /// A macro that nobody knows who has made does little; the person reads it, and says once that it is theirs.
 fn whose(s: &mut Session, ui: &mut Ui, name: &str) -> bool {

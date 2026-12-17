@@ -1242,7 +1242,7 @@ pub enum Level {
 #[derive(Clone, Debug, Serialize)]
 pub struct Finding {
     /// settings, offline, forbidden, replaced, short, broken, missing, grown, gaps, gamut, loudness, true_peak, space, exists, same, shape, proxies, empty, range, place, stabilisation, mask, lut,
-    /// network, font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, rate, size (of an animation, measured); verify, verified: of the file that was written.
+    /// covers (people who are covered, and what nobody has looked at), network, font, colour, effect, keys, compound, sync, heard, seen, ducking, behind, cut, longer, depth, chapters, ocio, rate, size (of an animation, measured); verify, verified: of the file that was written.
     pub kind: &'static str,
     pub level: Level,
     /// For people and agents: what, why, next step.
@@ -1418,6 +1418,7 @@ pub fn quick_check(p: &Project, j: &RenderJob, stopped: Stopped) -> Vec<Finding>
         f.count = n as _;
         out.push(f)
     }
+    out.extend(crate::uncovered::findings(p, s, &set, (fa, fb)));
     // also inside of compounds, and each file is opened once
     out.extend(crate::reached::findings(&gone(p, s, &set, (a, b))));
     out.extend(crate::reached::changed(p, s, a, b, set.kind != Kind::AudioOnly));

@@ -17,7 +17,7 @@ fn is_photo(p: &Project, c: &Clip) -> bool {
 /// The edit of a photo: everything of its clip that is not of its place in an album.
 macro_rules! edit {
     ($c:expr) => {
-        (&$c.grade_off, &$c.shared, &$c.group, &$c.input, &$c.burn, &$c.video, &$c.fx, &$c.trims, &$c.stabilization, &$c.by_frame)
+        (&$c.grade_off, &$c.shared, &$c.group, &$c.input, &$c.burn, &$c.video, &$c.fx, &$c.trims, &$c.stabilization, &$c.by_frame, &$c.way)
     };
 }
 fn same_grade(a: &Option<Arc<Grade>>, b: &Option<Arc<Grade>>) -> bool {
@@ -34,7 +34,7 @@ fn same(a: &Clip, b: &Clip) -> bool {
 /// A clip with the edit of another one.
 fn with(c: &Clip, o: &Clip) -> Clip {
     let o = o.clone();
-    Clip { grade: o.grade, versions: o.versions, grade_off: o.grade_off, shared: o.shared, group: o.group, input: o.input, burn: o.burn, video: o.video, fx: o.fx, trims: o.trims, stabilization: o.stabilization, by_frame: o.by_frame, ..c.clone() }
+    Clip { grade: o.grade, versions: o.versions, grade_off: o.grade_off, shared: o.shared, group: o.group, input: o.input, burn: o.burn, video: o.video, fx: o.fx, trims: o.trims, stabilization: o.stabilization, by_frame: o.by_frame, way: o.way, ..c.clone() }
 }
 /// An edit without the numbers that its nodes and effects have: they are of one clip and say nothing.
 fn plain(c: &Clip) -> Clip {
@@ -90,7 +90,15 @@ pub fn photo_as(p: &mut Project, album: Id, clip: Id, then: &Clip, from: (u32, u
     if let Some(name) = now.grade.as_ref().map(|g| g.name.clone()).filter(|n| !n.is_empty()) {
         Arc::make_mut(x.grade.get_or_insert_default()).name = name
     }
-    own_numbers(p, &mut x, &Clip { versions: vec![], ..Clip::clone(&now) });
+    // (who is covered in it is none of what it looked like)
+    let bare = now.grade.as_ref().map(|g| Arc::new(super::without_covers(g).into_owned()));
+    own_numbers(p, &mut x, &Clip { versions: vec![], grade: bare, ..Clip::clone(&now) });
+    if let Some(was) = now.grade.as_ref().filter(|g| g.nodes.iter().any(super::is_cover)) {
+        if x.grade.as_ref().is_none_or(|g| g.nodes.is_empty()) {
+            x.grade = Some(Arc::new(super::grade::default_grade(p)))
+        }
+        super::keep_covers(Arc::make_mut(x.grade.get_or_insert_default()), was)
+    }
     (x.versions, x.shared) = (now.versions.clone(), now.shared.clone());
     *p.clip_mut(album, clip)? = x;
     Ok(())

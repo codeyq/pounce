@@ -105,7 +105,7 @@ pub fn ui(ui: &mut Ui, s: &mut Session, scopes: &mut crate::scopes::Scopes, area
         // the photo in the viewer is always what is changed (4.9a): also in an album that was just opened, before anybody pressed one. (An album or a job that is chosen stays so, a job as
         // long as its queue is seen.)
         let unseen = s.sel.iter().any(|o| matches!(o, crate::objects::Obj::Job(_))) && !crate::layout::shown(ui, s.page, PanelId::Queue);
-        if s.seq().is_some_and(|q| q.album) && (unseen || s.target_clip().is_none()) && let Some(c) = s.clip_under_playhead() {
+        if s.seq().is_some_and(|q| q.album) && (unseen || s.target_clip().is_none()) && !s.gone_from_hand() && let Some(c) = s.clip_under_playhead() {
             s.sel.replace(crate::objects::Obj::Clip(c.id));
             ui.repaint()
         }
@@ -310,7 +310,7 @@ fn tab(ui: &mut Ui, s: &Session, c: &pn_model::Clip, r: &mut Rect) -> Tab {
 pub(crate) const ROWS: &str = "ui:photo/";
 /// What such a value is called.
 pub(crate) fn title(k: &str) -> Option<&'static str> {
-    let all = [crate::photo_colour::STRINGS, crate::photo_point::STRINGS, crate::photo_detail::STRINGS, crate::photo_frame::STRINGS];
+    let all = [crate::photo_colour::STRINGS, crate::photo_point::STRINGS, crate::photo_detail::STRINGS, crate::photo_frame::STRINGS, crate::photo_blur::STRINGS, crate::photo_hdr::STRINGS];
     let name = all.iter().flat_map(|s| s.iter()).find(|e| e.0.strip_prefix("photo.") == Some(k)).map(|e| tr(e.0).text);
     name.or_else(|| pn_commands::tools::RAW_WHITE.iter().find(|d| d.id == k).map(|d| crate::params::param_name(d)))
 }
@@ -453,11 +453,7 @@ pub(crate) fn switch(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, name: &'s
         }
     }
 }
-/// A value of `photo op=edit`: `d.id` is its name there. `alone`: of this photo, whatever its set is.
-pub(crate) fn number(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, d: &ParamDesc, has: Has, alone: bool, addr: &str) {
-    number_or_why(ui, s, c, d, has, alone, addr, None)
-}
-/// The same, or why it cannot be changed now.
+/// A value of `photo op=edit`: `d.id` is its name there. `alone`: of this photo, whatever its set is. `why`: it cannot be changed now.
 #[allow(clippy::too_many_arguments)]
 fn number_or_why(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, d: &ParamDesc, has: Has, alone: bool, addr: &str, why: Option<&str>) {
     let r = ui.alloc_fill(dim::ROW);
@@ -627,19 +623,11 @@ pub(crate) fn now(s: &Session, c: &pn_model::Clip, k: &str) -> f32 {
         None => pn_commands::tools::photo_effects::value(&c.fx, k),
     }
 }
-/// One effect of the photo, or of its set, by one number: "photo.grain" is the value `grain` of `photo op=edit`, from where to where that goes.
+/// A row of the photo, or of its set, whose value is one number of `photo op=edit` (`photo_rows`): "photo.grain" is the value `grain`.
 pub(crate) fn effect(ui: &mut Ui, s: &mut Session, c: &pn_model::Clip, name: &'static str) {
-    use pn_commands::tools::photo_effects::{range, usual};
     let k = name.trim_start_matches("photo.");
-    // how sharpening works is what it would begin with while there is none: no value that somebody changed
-    let how = matches!(k, "sharpening_radius" | "sharpening_masking");
-    let (alone, has, (least, most)) = (alone(s), has(s, c, |x| if how && now(s, x, "sharpening") <= 0.0 { usual(k) } else { now(s, x, k) }), range(k));
-    let d = ParamDesc::float(k, tr(name).text).range(least, most).def(usual(k)).decimals(0);
-    // (edges of a photo are a pixel or two wide)
-    let d = if k == "sharpening_radius" { d.soft(least, 3.0).hard(least, most).decimals(1) } else { d };
-    // how sharpening works is nothing without it: the rows stand beside the amount, and say so while there is none
-    let first = how && crate::photo_desk::has(s, c, |x| now(s, x, "sharpening")).most() <= 0.0;
-    number_or_why(ui, s, c, &d, has, alone, "", first.then(|| tr("photo.sharpening_first").text))
+    let Some(r) = crate::photo_rows::find(s, c, k) else { return };
+    number_or_why(ui, s, c, &r.d, r.has, r.alone, &crate::photo_rows::addr(c, k), r.why)
 }
 /// The frame of an album in pixels of the photo that is open: what zoom counts, and no picture needs more of them. None: it is no photo of the Photo page.
 pub fn pixels(s: &Session, q: &pn_model::Sequence) -> Option<Vec2> {

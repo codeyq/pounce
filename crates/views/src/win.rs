@@ -91,6 +91,10 @@ pub enum Second {
 }
 #[derive(Default)]
 pub struct Win {
+    /// The sides of a soft edge have a slider each on the desk, and not one for all.
+    pub soft_apart: bool,
+    /// The curves of red, green and blue are moved as one on the desk.
+    pub curves_together: bool,
     /// Bins in windows of their own.
     pub bins: Vec<pn_base::Id>,
     /// Panel that fills the page.
@@ -212,6 +216,8 @@ pub struct Win {
     pub history_tab: Option<usize>,
     /// What the Assemble panel should do when it is shown next.
     pub assemble: Option<&'static str>,
+    /// Clips whose covers are to be looked at again.
+    pub covers: crate::covers::Covers,
     /// The panel of others that the Extensions panel shows when it is drawn next: one that was just installed.
     pub extension: Option<String>,
     /// The last session was recovered: seconds since 1970 of its last change (a message is due).

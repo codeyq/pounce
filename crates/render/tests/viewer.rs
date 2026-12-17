@@ -481,6 +481,63 @@ fn comparison_modes() {
     let i = draw(&a, None, &p, 100, 100, fmt::RGBA16F);
     assert!((at(&i, 50, 50) - 0.2).abs() < 3e-3);
 }
+/// A single picture has a shader of its own, which knows nothing of a second one. What it draws is what the shader that knows all draws of it: here
+/// the picture beside a still that begins where nothing of it is seen. With everything that can lie over it, in every kind of space, at every kind of size.
+#[test]
+fn a_picture_alone_is_drawn_as_the_same_beside_a_still() {
+    let (w, h) = (96u32, 64u32);
+    // (codes from below black to above white, and not opaque)
+    let px: Vec<[half::f16; 4]> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x as f32 / (w - 1) as f32, y as f32 / (h - 1) as f32)))
+        .map(|(u, v)| [1.4 * u - 0.2, v, 0.5 + 0.6 * ((u * 9.0).sin() * (v * 7.0).cos()), 1.0 - 0.5 * u * v].map(half::f16::from_f32))
+        .collect();
+    let tex = gpu().main.texture_from(w, h, fmt::RGBA16F, bytemuck::cast_slice(&px));
+    let still = source(tex16(w, h, |_, _| [0.9, 0.1, 0.3]), "rec709");
+    // (red, green and blue change places)
+    let mut cube = Lut::identity(8);
+    cube.table.iter_mut().for_each(|v| v.rotate_left(1));
+    let (size, texels) = cube.texels();
+    let lut = MonitorLut(gpu().main.texture3d(size, &texels));
+    type Over<'a> = (&'a str, &'a dyn Fn(&mut ViewerParams));
+    let over: [Over; 12] = [
+        ("nothing", &|_| {}),
+        ("false colours", &|p| p.false_color = Some(FalseColor::Display)),
+        ("stops", &|p| p.false_color = Some(FalseColor::Stops)),
+        ("peaking", &|p| p.peaking = Some(Peaking { color: [1.0, 0.2, 0.1], sensitivity: 0.9, desaturate: true })),
+        ("zebra", &|p| p.zebra = Zebra { high: Some(0.8), mid: Some([0.5, 0.1]) }),
+        ("warnings", &|p| p.warnings = Warnings { highlights: true, shadows: true, gamut: Some(Gamut::Rec709), illegal: false }),
+        ("illegal", &|p| p.warnings.illegal = true),
+        ("a mask", &|p| p.mask = Some((2.39, 0.7))),
+        ("alpha", &|p| p.alpha_checker = true),
+        ("a LUT", &|p| p.lut = Some(lut.clone())),
+        ("brighter than white", &|p| p.screen.headroom = 4.0),
+        ("clipped", &|p| (p.hdr, p.screen.wide) = (HdrPreview::Clip, false)),
+    ];
+    let mut pictures = std::collections::BTreeSet::new();
+    for id in ["rec709", "display-p3", "rec2020-pq", "rec2020-hlg", "slog3-sgamut3cine"] {
+        let src = source(tex.clone(), id);
+        assert!(id == "rec709" || src.space != space("rec709"), "{id}");
+        for (what, f) in over {
+            for k in [1.0, 0.4, 1.7, 4.0] {
+                let (tw, th) = ((w as f32 * k) as u32, (h as f32 * k) as u32);
+                let mut p = full(tw, th);
+                f(&mut p);
+                let beside = ViewerParams { compare: Compare::Wipe { at: [9.0, 0.5], angle: 0.0, soft: 0.0 }, ..p.clone() };
+                for format in [fmt::BGR10A2, fmt::RGBA16F] {
+                    let [alone, with] = [(None, &p), (Some(&still), &beside)].map(|(s, p)| draw(&src, s, p, tw, th, format).px.iter().flatten().map(|v| v.to_bits()).collect::<Vec<u32>>());
+                    let apart: Vec<f32> = alone.iter().zip(&with).filter(|(a, b)| a != b).map(|(a, b)| (f32::from_bits(*a), f32::from_bits(*b))).map(|(a, b)| (a - b).abs() / a.abs().max(1.0)).collect();
+                    // (both are compiled for themselves: a number of HDR, of a log or of the rim of a mask between two pixels may be rounded the other way now and then)
+                    let rounded = if !["rec709", "display-p3"].contains(&id) || what == "a mask" { alone.len() / 1000 } else { 0 };
+                    let most = apart.iter().copied().fold(0.0, f32::max);
+                    assert!(apart.len() <= rounded && most < 1.01 / 1023.0, "{id}, {what}, {k} times as large, {format:?}: {} of {} numbers are not the same, by {most}", apart.len(), alone.len());
+                    pictures.insert(alone);
+                }
+            }
+        }
+    }
+    // (each of them shows something: 5 spaces, 12 things, 4 sizes, 2 formats; some show the same)
+    assert!(pictures.len() > 300, "{} pictures", pictures.len());
+}
 #[test]
 fn masks_guides_and_fit() {
     let src = source(tex16(160, 90, |_, _| [0.6; 3]), "display-p3");

@@ -747,18 +747,68 @@ pub fn resolved(p: &Project, seq: &Sequence, c: &Clip, tl: Time) -> Option<(Clip
 }
 
 // ------------------------------------------------------------------ the graph of references
+/// What the text of a timeline has where an expression makes a parameter of it (a timeline that is not read: `timelines`).
+pub(crate) const IN_TEXT: [&str; 1] = ["\"link\": \""];
+/// Whether something goes on from a composition: it has links of its own, or parameters that follow those of whoever uses it. Only so a way leads from one
+/// timeline into another.
+pub(crate) fn passed_on(p: &Project) -> bool {
+    fn one(c: &Comp) -> bool {
+        !c.published.is_empty() || c.nodes.iter().any(|n| n.params.has_links() || n.inner.as_ref().is_some_and(|g| one(g)))
+    }
+    p.comps.values().any(|c| one(c))
+}
+/// The timelines that a circle may go through. One that is not read is as its file has it, where it was in none by itself, and nothing of it has changed: a way
+/// leads into it only through a composition that something goes on from, or from an expression that names a thing of it; and on from it only if it has an
+/// expression itself. Those are read for it, no others.
+pub(crate) fn in_ways(p: &Project) -> Vec<&SequenceRef> {
+    // (while a file is opened, and where who asks has read them before: what is not read is left as it is)
+    if crate::timelines::is_opening() {
+        return p.sequences.loaded().map(|x| x.1).collect();
+    }
+    if passed_on(p) {
+        return p.sequences.having(&IN_TEXT).collect();
+    }
+    let mut of: Vec<&SequenceRef> = p.sequences.loaded().map(|x| x.1).collect();
+    let mut i = 0;
+    while let Some(s) = of.get(i).copied() {
+        i += 1;
+        let mut names: Vec<Id> = vec![];
+        let mut put = |s: &ParamSet| {
+            names.extend(s.links().flat_map(|l| l.1.refs()).filter_map(|r| match r.who {
+                Who::Clip(i) | Who::Fx(i) | Who::Title(i) | Who::Generator(i) | Who::Node(i, _) => Some(i),
+                _ => None,
+            }))
+        };
+        for c in s.video.iter().chain(&s.subs).flat_map(|t| &t.clips).filter(|c| linked(c)) {
+            put(&c.video);
+            put(&c.gen_params);
+            c.fx.iter().for_each(|f| put(&f.params));
+            c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| put(&n.params));
+        }
+        // (what it names of its own is here)
+        names.retain(|n| s.clip(*n).is_none());
+        if !names.is_empty() {
+            let more: Vec<&SequenceRef> = p.sequences.unread_with(&IN_TEXT, &names).into_iter().filter(|m| !of.iter().any(|o| o.id == m.id)).collect();
+            of.extend(more)
+        }
+    }
+    of
+}
 /// Every link of the project: (where, whose, parameter, expression). Where: the timeline, 0 for compositions.
 pub fn all(p: &Project) -> Vec<(Id, Owner, Arc<str>, Arc<Expr>)> {
+    all_of(p, p.sequences.having(&IN_TEXT))
+}
+fn all_of<'a>(p: &Project, of: impl Iterator<Item = &'a SequenceRef>) -> Vec<(Id, Owner, Arc<str>, Arc<Expr>)> {
     let mut out = vec![];
     fn put(out: &mut Vec<(Id, Owner, Arc<str>, Arc<Expr>)>, seq: Id, o: Owner, s: &ParamSet) {
         out.extend(s.links().map(|(id, e)| (seq, o, id.clone(), e.clone())))
     }
-    for (sid, s) in &p.sequences {
+    for s in of {
         for c in s.video.iter().chain(&s.subs).flat_map(|t| &t.clips).filter(|c| linked(c)) {
-            put(&mut out, *sid, Owner::Clip(c.id), &c.video);
-            put(&mut out, *sid, Owner::Own(c.id), &c.gen_params);
-            c.fx.iter().for_each(|f| put(&mut out, *sid, Owner::Fx(f.id), &f.params));
-            c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| put(&mut out, *sid, Owner::Node(c.id, n.id), &n.params));
+            put(&mut out, s.id, Owner::Clip(c.id), &c.video);
+            put(&mut out, s.id, Owner::Own(c.id), &c.gen_params);
+            c.fx.iter().for_each(|f| put(&mut out, s.id, Owner::Fx(f.id), &f.params));
+            c.grade.iter().flat_map(|g| &g.nodes).for_each(|n| put(&mut out, s.id, Owner::Node(c.id, n.id), &n.params));
         }
     }
     for (id, g) in p.comps.iter().filter(|g| comp_linked(g.1)) {
@@ -766,9 +816,8 @@ pub fn all(p: &Project) -> Vec<(Id, Owner, Arc<str>, Arc<Expr>)> {
     }
     out
 }
-pub fn any(p: &Project) -> bool {
-    p.sequences.values().any(|s| s.video.iter().chain(&s.subs).flat_map(|t| &t.clips).any(|c| linked(c)))
-        || p.comps.values().any(|g| comp_linked(g))
+fn any(p: &Project, of: &[&SequenceRef]) -> bool {
+    of.iter().any(|s| s.video.iter().chain(&s.subs).flat_map(|t| &t.clips).any(|c| linked(c))) || p.comps.values().any(|g| comp_linked(g))
 }
 type Slot = (Owner, Arc<str>);
 /// Links that depend on themselves, in words.
@@ -779,12 +828,14 @@ pub fn circles(p: &Project) -> Vec<String> {
 }
 /// The circles, each once by the links of its way (as many as fit into some memory: there may be any number).
 fn ways(p: &Project) -> Vec<Vec<Slot>> {
-    if !any(p) {
+    let of = in_ways(p);
+    if !any(p, &of) {
         return vec![];
     }
     let mut users: HashMap<Id, Vec<(&ClipRef, Id)>> = HashMap::new();
     let mut homes: HashMap<(Id, Id), Vec<Id>> = HashMap::new();
-    for (sid, s) in &p.sequences {
+    for s in &of {
+        let sid = &s.id;
         for c in s.video.iter().flat_map(|t| &t.clips) {
             c.fx.iter().for_each(|f| homes.entry((*sid, f.id)).or_default().push(c.id));
             let own = (c.kind == ClipKind::Comp).then_some(c.comp);
@@ -803,7 +854,7 @@ fn ways(p: &Project) -> Vec<Vec<Slot>> {
             Owner::Comp(c, _) => users(c).iter().map(|u| u.0.id).collect(),
         }
     };
-    for (seq, o, id, e) in all(p) {
+    for (seq, o, id, e) in all_of(p, of.iter().copied()) {
         let clips = home(seq, o);
         let to = edges.entry((o, id)).or_default();
         for r in e.refs().iter().filter(|r| !r.is_signal()) {

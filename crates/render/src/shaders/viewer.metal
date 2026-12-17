@@ -100,6 +100,9 @@ inline float3 vw_video(device const float4* d, float3 lin) {
 }
 // the split is soft (a shader of its own: the one of every frame knows nothing of it)
 constant bool VW_SOFT [[function_constant(0)]];
+// one picture in all of its channels on a display without video levels, with whatever lies over it: what is seen nearly always has a shader of its own too, which
+// knows nothing of a second picture (a third quicker, the same picture)
+constant bool VW_ONE [[function_constant(1)]];
 // the channel that is shown: v are the code values of the picture, q what is seen of them
 inline float3 vw_channel(constant VwSrc& s, constant VwU& u, float3 v, float3 q, float alpha) {
     switch (u.sel.x) {
@@ -113,7 +116,7 @@ inline float3 vw_channel(constant VwSrc& s, constant VwU& u, float3 v, float3 q,
     }
 }
 fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device const float4* levels [[buffer(1)]], texture2d<float> ta [[texture(0)]], texture2d<float> tb [[texture(1)]], texture2d<float> raw [[texture(2)]], texture2d<float> rawB [[texture(3)]], texture3d<float> monitor [[texture(4)]]) {
-    float2 px = in.pos.xy; uint mode = u.sel.y; bool second = false; float edge = 0, far = 1; // how far past a soft split
+    float2 px = in.pos.xy; uint mode = VW_ONE ? uint(VW_CMP_NONE) : u.sel.y; bool second = false; float edge = 0, far = 1; // how far past a soft split
     float4 r = mode == VW_CMP_SIDE && px.x >= u.split.x ? u.rect2 : u.rect;
     float2 in0 = px - r.xy, e0 = in0 + 0.5f, e1 = r.zw - in0 + 0.5f; float cov = saturate(e0.x) * saturate(e0.y) * saturate(e1.x) * saturate(e1.y);
     if (cov <= 0.0f) discard_fragment();
@@ -126,7 +129,7 @@ fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device
     float3 v = c.rgb;                                              // code values of the picture being shown (premultiplied over black)
     float y = dot(v, s.luma.xyz);
     float3 q = vw_seen(u, monitor, v);                             // what is seen of them; zones, zebras, warnings and focus are of v
-    float3 lin = vw_channel(s, u, v, q, alpha);
+    float3 lin = VW_ONE ? vw_display(s, u, q) : vw_channel(s, u, v, q, alpha);
     if (u.misc.y > 0 && u.sel.x == 0 && alpha < 1.0f) { uint2 q = uint2(in0 / (8.0f * u.cmp.w)); lin += (1 - alpha) * (((q.x + q.y) & 1) != 0 ? 0.16f : 0.07f); }
     if (VW_SOFT && far < 1.0f) { // the other picture, as much of it as there is this near to the line
         constant VwSrc& t = second ? u.a : u.b; float4 w = second ? vw_fetch(u.a, ta, px) : vw_fetch(u.b, tb, px);
@@ -159,7 +162,7 @@ fragment float4 vw_fs(VwV in [[stage_in]], constant VwU& u [[buffer(0)]], device
     if (u.peak.w > 0) { float2 f = in0 / r.zw; float d = second ? vw_focus(u.b, rawB, f * u.b.size.xy) : vw_focus(u.a, raw, f * u.a.size.xy); lin = mix(lin, u.peak.rgb, step(u.peak.w, d)); }
     if (u.misc.x > 0) { float2 m0 = in0 - u.mask.xy * r.zw + 0.5f, m1 = u.mask.zw * r.zw - in0 + 0.5f; lin *= 1 - u.misc.x * (1 - saturate(m0.x) * saturate(m0.y) * saturate(m1.x) * saturate(m1.y)); }
     lin = mix(lin, float3(0.8879f), edge);
-    if (levels[0].x > 0) lin = vw_video(levels, lin);
+    if (!VW_ONE && levels[0].x > 0) lin = vw_video(levels, lin);
     float3 o = vw_encode(lin);
     if (u.out.w > 0) o = saturate(o + vw_noise(uint2(px)) * u.out.y);
     return float4(o * cov, cov);

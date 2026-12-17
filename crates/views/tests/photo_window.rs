@@ -164,6 +164,8 @@ fn a_photo_that_was_made_is_looked_at() {
     r.wait("the larger photo", |r| r.clips().len() == 4 && r.sh.s.tasks.running() == 0);
     r.settle();
     let new = r.clips().iter().find(|c| !r.c.contains(&c.id)).unwrap().id;
+    // (what comes by itself waits for a moment after the last thing that was done: G-05)
+    r.wait("it is gone to", |r| r.sh.s.sel.to_vec() == [Obj::Clip(new)]);
     assert_eq!(r.sh.s.sel.to_vec(), [Obj::Clip(new)], "{}", r.h.dump());
     assert_eq!(r.sh.s.clip_under_playhead().map(|c| c.id), Some(new));
     assert!(!r.h.dump().contains("Not on screen"), "{}", r.h.dump());

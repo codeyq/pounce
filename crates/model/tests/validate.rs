@@ -152,6 +152,7 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("marker", "comment", "no rule: a comment that is gone leaves its marker as it is"),
     ("clip", "grade_off", "no rule: every value of its type is one that a file may hold"),
     ("clip", "by_frame", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "way", "no rule: a way that this version does not know names a mask that is made when it is asked for"),
     ("clip", "enabled", "no rule: every value of its type is one that a file may hold"),
     ("clip", "label", "no rule: every value of its type is one that a file may hold"),
     ("clip", "flags", "no rule: every value of its type is one that a file may hold"),
@@ -170,6 +171,7 @@ const NOT_JUDGED: &[(&str, &str, &str)] = &[
     ("clip", "data", "no rule: every value of its type is one that a file may hold"),
     ("clip", "words", "no rule: every value of its type is one that a file may hold"),
     ("clip", "burn", "no rule: every value of its type is one that a file may hold"),
+    ("clip", "looked", "no rule: what is said of pictures that were looked at; what it does not say is looked at again"),
 ];
 /// `load/judge.rs` names by hand what it compares: a field that is missing there is stored unseen. Every field of a clip, a track, a timeline and
 /// the project is changed alone (to its default, or in its first element); an edit that does only this is looked at, or the field stands in

@@ -1,5 +1,6 @@
 //! Control surfaces: MIDI, HID and OSC. A control moves what a person would move, through the same commands: one undo step per gesture, and what changes, by
 //! whatever hand, is seen on the device. Which control does what is the person's (`map`), and no device is opened before the person has allowed it (`doors`).
+pub mod aim;
 pub mod hui;
 pub mod keys;
 pub mod map;
@@ -10,12 +11,14 @@ pub mod osc;
 use crate::activity::Activity;
 use crate::doors::Door;
 use crate::*;
-use map::{Binding, Chosen, File, Mode, Spot};
+use aim::{Aim, Chosen, Kind, Spot};
+use map::{Binding, File, Mode};
 use midi::In;
 use pn_audio::device::midi as ports;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Where the answer to a line of the transport goes.
@@ -51,11 +54,14 @@ pub trait Out: Send + Sync {
         vec![]
     }
 }
-/// One parameter of a gesture.
+/// One value of a gesture, as the call that its slider makes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Move {
-    pub target: String,
-    pub values: serde_json::Map<String, Value>,
+    pub tool: &'static str,
+    pub args: Value,
+    /// The things that it changes, the one whose value is shown first, and the name of the value.
+    pub of: Vec<String>,
+    pub id: String,
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -63,10 +69,39 @@ pub enum Phase {
     Change,
     End,
 }
+/// An error that is said in the words of the window already.
+#[derive(Debug)]
+pub struct Words(pub String);
+impl std::fmt::Display for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Words {}
 /// The hand that does what a control says. The window has one that does it as its own controls do; this one is for a session without a window.
 pub trait Hand {
+    /// What is looked at, where no window says which slider a name is.
     fn chosen(&self, app: &App) -> Chosen {
         under_playhead(app)
+    }
+    /// The slider that a name means now (`aim`), and its value: that of the window, or (without one) of what is chosen, else under the playhead. An error says why there is none.
+    fn slider(&self, app: &App, name: &str, bank: usize) -> Result<(Aim, Spot)> {
+        let seq = active(app)?;
+        let all = aim::addresses(&seq, &Chosen { bank, ..self.chosen(app) }, name)?;
+        let one = Aim::one(&all[0])?;
+        let mut of: Vec<String> = all.iter().filter_map(|a| Some(Aim::one(a).ok()?.of.remove(0))).collect();
+        let t = app.playhead(&seq);
+        let first = aim::spot(app, &seq, &all[0], t)?;
+        let value = |of: &str| aim::spot(app, &seq, &Aim { of: vec![of.into()], ..one.clone() }.key(), t).ok().map(|s| s.value);
+        let others: Vec<Option<f64>> = of.iter().skip(1).map(|o| value(o)).collect();
+        let mut has = std::iter::once(true).chain(others.iter().map(Option::is_some));
+        of.retain(|_| has.next().unwrap_or(true));
+        Ok((Aim { of, apart: others.into_iter().flatten().any(|v| v != first.value), ..one }, first))
+    }
+    /// Its value now.
+    fn spot(&self, app: &App, a: &Aim) -> Result<Spot> {
+        let seq = active(app)?;
+        aim::spot(app, &seq, &a.key(), app.playhead(&seq))
     }
     /// The page that is shown.
     fn page(&self) -> String {
@@ -80,14 +115,39 @@ pub trait Hand {
         bail!("{id} is a command of the interface, which is not open")
     }
     fn said(&mut self, _: &str) {}
+    /// What is played and stepped through: the timeline, or what is looked at in its place.
+    fn player(&self, app: &App) -> Arc<pn_engine::playback::Playback> {
+        app.engine.playback.clone()
+    }
+    /// A wheel that steps through it, frame by frame. (What has no time is gone through in another way.)
+    fn jog(&mut self, app: &App, frames: i64) {
+        let pb = self.player(app);
+        if pb.is_playing() {
+            pb.pause()
+        }
+        pb.step_frames(frames)
+    }
+    /// Why a control that was moved does nothing.
+    fn why(&mut self, e: &AnyError) {
+        self.said(&format!("{e:#}"))
+    }
+    /// A control was learnt.
+    fn learnt(&mut self, b: &Binding) {
+        self.said(&format!("{} → {}", b.control, b.what()))
+    }
 }
 fn under_playhead(app: &App) -> Chosen {
     let Ok(seq) = active(app) else { return Chosen::default() };
-    let chosen = app.selection().into_iter().find(|i| seq.clip(*i).is_some());
-    let t = app.playhead(&seq);
-    let clip = chosen.or_else(|| seq.video.iter().rev().find_map(|x| x.clips.iter().find(|c| c.contains(t)).map(|c| c.id)));
-    let node = clip.and_then(|c| seq.clip(c)).and_then(|c| c.grade.as_ref().and_then(|g| g.nodes.first()).map(|n| (c.id, n.id)));
-    Chosen { clip, node, bank: 0 }
+    let mut clips: Vec<Id> = app.selection().into_iter().filter(|i| seq.clip(*i).is_some()).collect();
+    if clips.is_empty() {
+        let t = app.playhead(&seq);
+        clips.extend(seq.video.iter().rev().find_map(|x| x.clips.iter().find(|c| c.contains(t)).map(|c| c.id)))
+    }
+    let node = |i: &Id| Some((*i, seq.clip(*i)?.grade.as_ref()?.nodes.first()?.id));
+    let nodes: Vec<(Id, Id)> = if clips.first().and_then(node).is_some() { clips.iter().filter_map(node).collect() } else { vec![] };
+    let window = clips.first().and_then(|i| seq.clip(*i)?.grade.as_ref()?.nodes.first()?.windows.first().map(|w| w.id));
+    let transition = clips.first().and_then(|i| seq.clip(*i)).and_then(|c| c.head.as_ref().map(|_| (c.id, true)).or(c.tail.as_ref().map(|_| (c.id, false))));
+    Chosen { clips, nodes, window, transition, ..Default::default() }
 }
 pub struct Bare;
 impl Hand for Bare {
@@ -107,9 +167,9 @@ impl Hand for Bare {
         app.call(&Ctx { actor: by, ..Ctx::none() }, tool, args).map(drop)
     }
 }
-/// The parameters of a gesture as one call.
+/// The values of a gesture as one call.
 pub fn steps(all: &[Move]) -> Value {
-    json!({"ops": all.iter().map(|m| json!({"tool": "param_set", "args": {"target": m.target, "values": m.values, "at": "playhead"}})).collect::<Vec<_>>()})
+    json!({"ops": all.iter().map(|m| json!({"tool": m.tool, "args": m.args})).collect::<Vec<_>>()})
 }
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum Protocol {
@@ -154,6 +214,8 @@ struct Learn {
     profile: String,
     page: String,
     until: Instant,
+    /// How it is meant was said, and not left to the control that is moved.
+    said: bool,
     /// From OSC, and not from a desk: a datagram, which any program can send, takes nothing that a desk is taught, nor the other way round.
     osc: bool,
     /// Addresses that came when it was asked for, and when they came last: what goes on without a rest comes by itself, and is not what somebody moves.
@@ -168,9 +230,36 @@ impl Learn {
 const NOISE: Duration = Duration::from_millis(1500);
 struct Gesture {
     label: String,
-    /// By target and parameter: the value as it is set.
-    all: BTreeMap<(String, String), (Spot, f64)>,
+    /// Each slider that is moved in it, by `Aim::key`.
+    all: BTreeMap<String, Moving>,
     last: Instant,
+}
+/// A slider in a gesture.
+struct Moving {
+    aim: Aim,
+    /// As it was when the gesture began.
+    first: Spot,
+    value: f64,
+    /// All that it is of get that number, and not as much more.
+    all: bool,
+}
+impl Moving {
+    fn call(&self) -> Move {
+        self.aim.call(&self.first, self.value, self.all)
+    }
+}
+/// What a control has hold of, from its first movement until it rests or is let go (`aim`, 3).
+struct Hold {
+    aim: Aim,
+    last: Instant,
+    /// A key or a stick that is held: what it does, also when something else is on it by now.
+    down: Option<Binding>,
+}
+/// A stick that is off its middle: how far, since when, and how far along its way the value is (whole numbers and lists go slower than a step a picture).
+struct Rate {
+    off: f64,
+    since: Instant,
+    at: Option<f64>,
 }
 #[derive(Default)]
 struct Inner {
@@ -185,16 +274,20 @@ struct Inner {
     gesture: Option<Gesture>,
     /// Values that a device set a moment ago: nothing is sent back to the control meanwhile.
     touched: BTreeMap<String, Instant>,
-    /// Controls that meet their value (`pickup`).
-    met: BTreeMap<String, bool>,
+    holds: BTreeMap<String, Hold>,
+    /// Controls that say where they stand: what each of them has taken hold of (the slider, and the value that it gave it), and where it stood last.
+    stands: BTreeMap<String, (String, f64)>,
     last_at: BTreeMap<String, f64>,
     /// Controls that move their value as long as they are held off the middle.
-    rates: BTreeMap<String, (Binding, f64, Instant)>,
+    rates: BTreeMap<String, Rate>,
     on: BTreeMap<String, bool>,
+    /// The project that all this is about (`Document::opened`).
+    project: u64,
     seen: VecDeque<Value>,
     unknown: VecDeque<String>,
     osc_shown: BTreeMap<(SocketAddr, String), f64>,
-    shuttle: f64,
+    /// A shuttle that is held: which control, how fast, and what it plays. What it began is what it ends.
+    shuttle: Option<(String, f64, Arc<pn_engine::playback::Playback>)>,
     last_shown: Option<(u64, Time, bool, usize, String, Instant)>,
     /// HID devices that nobody has asked the person about yet.
     asks: Vec<String>,
@@ -285,7 +378,7 @@ impl Surfaces {
     fn end(&self, app: &App, hand: &mut dyn Hand, g: Option<Gesture>) {
         self.moving.store(false, Ordering::Release);
         if let Some(g) = g {
-            let all = moves(&g);
+            let all: Vec<Move> = g.all.values().map(Moving::call).collect();
             let _ = hand.moved(app, Phase::End, &g.label, &all, &[]);
         }
     }
@@ -301,6 +394,8 @@ impl Surfaces {
             (l.midi, l.hid) = (None, None);
             l.problem.remove("midi");
             let mut m = self.m.lock();
+            // (what is held is let go: a key that is down gives its value back)
+            m.devices.keys().for_each(|d| self.queue.put(Event::now(d, Raw::Gone)));
             m.devices.clear();
             m.learn = None
         } else {
@@ -415,8 +510,12 @@ impl Surfaces {
                 d.shown.clear()
             }
         }
-        // (what is held at this moment goes on only while it is there)
-        m.rates.retain(|_, r| x.profiles.iter().any(|p| p.bindings.contains(&r.0)));
+        // (a stick that is held goes on only while it has something; a key that is held is still let go)
+        let there = |b: &Binding| x.profiles.iter().any(|p| p.bindings.contains(b));
+        let m = &mut *m;
+        m.rates.retain(|c, _| m.holds.get(c).and_then(|h| h.down.as_ref()).is_some_and(there));
+        let rates = &m.rates;
+        m.holds.retain(|c, h| h.down.as_ref().is_none_or(|b| b.mode != Mode::Rate) || rates.contains_key(c));
         (m.file, m.problem) = (Some(x), String::new());
         m.last_shown = None;
         self.changed.fetch_add(1, Ordering::AcqRel);
@@ -458,11 +557,11 @@ impl Surfaces {
     pub fn kept(&self) -> Result<File> {
         File::load()
     }
-    /// The next control that is moved gets this binding: of a desk, or (`osc`) an address of OSC.
-    pub fn learn(&self, binding: Binding, profile: &str, page: &str, time: Duration, osc: bool) {
+    /// The next control that is moved gets this binding: of a desk, or (`osc`) an address of OSC. `said`: with the mode that it has, whatever control that is.
+    pub fn learn(&self, binding: Binding, profile: &str, page: &str, time: Duration, osc: bool, said: bool) {
         let mut m = self.m.lock();
         let noise = m.heard.iter().filter(|h| h.1.elapsed() < NOISE).cloned().collect();
-        m.learn = Some(Learn { binding, profile: profile.into(), page: page.into(), until: Instant::now() + time, osc, noise });
+        m.learn = Some(Learn { binding, profile: profile.into(), page: page.into(), until: Instant::now() + time, said, osc, noise });
         m.learnt = None
     }
     /// Something is taught at this moment: by OSC (true), or by a desk.
@@ -581,6 +680,15 @@ impl Surfaces {
         if self.idle() {
             return;
         }
+        {
+            // (another project was opened: its things may have the same numbers, and nothing is held for them)
+            let (mut m, now) = (self.m.lock(), app.engine.doc.opened());
+            if std::mem::replace(&mut m.project, now) != now {
+                m.holds.clear();
+                m.rates.clear();
+                m.stands.clear()
+            }
+        }
         let events: Vec<Event> = {
             let mut q = self.queue.v.lock();
             self.queue.any.store(false, Ordering::Release);
@@ -598,6 +706,7 @@ impl Surfaces {
         let over = {
             let mut m = self.m.lock();
             let held = m.devices.values().any(|d| !d.held.is_empty());
+            m.holds.retain(|_, h| held || h.down.is_some() || h.last.elapsed() < REST);
             let done = m.gesture.as_ref().is_some_and(|g| !held && g.last.elapsed() >= REST);
             if done { m.gesture.take() } else { None }
         };
@@ -619,7 +728,20 @@ impl Surfaces {
                 if let Some(d) = m.devices.get_mut(&e.device) {
                     *d = Device { protocol: d.protocol, ..Default::default() }
                 }
-                m.rates.retain(|c, _| !c.starts_with(&format!("{}/", e.device)))
+                // all of it is let go
+                let its = format!("{}/", e.device);
+                m.rates.retain(|c, _| !c.starts_with(&its));
+                let held: Vec<(String, Hold)> = m.holds.extract_if(.., |c, _| c.starts_with(&its)).collect();
+                let shuttle = m.shuttle.as_ref().map(|x| x.0.clone()).filter(|c| c.starts_with(&its));
+                drop(m);
+                if let Some(c) = shuttle {
+                    let _ = self.shuttle(app, hand, &c, 0.0);
+                }
+                for (c, h) in held {
+                    if let Some(b) = h.down.filter(|b| b.mode == Mode::Hold) {
+                        let _ = self.give_back(app, hand, &c, &b, h.aim);
+                    }
+                }
             }
             Raw::Asks(key) => {
                 let mut m = self.m.lock();
@@ -706,7 +828,9 @@ impl Surfaces {
                     learnt = Some(l)
                 }
             }
-            (self.file(&mut m).of(&control, &page).cloned(), learnt)
+            // (what is held goes on as it began: on another page too, and where something else was put on it meanwhile)
+            let down = m.holds.get(&control).and_then(|h| h.down.clone());
+            (down.or_else(|| self.file(&mut m).of(&control, &page).cloned()), learnt)
         };
         if let Some(l) = learnt {
             let mut b = l.binding.clone();
@@ -716,18 +840,28 @@ impl Surfaces {
                     In::By(_) => Mode::Relative,
                     In::Pressed(_) if b.param.is_empty() => Mode::Press,
                     In::Pressed(_) => Mode::Toggle,
+                    // (a place: no jump where the value is another one by then)
+                    In::At(_) if !b.param.is_empty() && !l.said => Mode::Pickup,
                     _ => Mode::Absolute,
                 }
             }
             match self.learns(b.clone(), &l) {
                 Ok(()) => {
-                    hand.said(&format!("{} → {}", b.control, b.what()));
+                    self.m.lock().holds.remove(&b.control);
+                    hand.learnt(&b);
+                    if let In::At(x) = i && !b.param.is_empty() {
+                        self.has_already(app, hand, &b, x)
+                    }
                     self.m.lock().learnt = Some(b)
                 }
-                Err(e) => self.m.lock().problem = format!("{e:#}"),
+                Err(e) => {
+                    hand.why(&e);
+                    self.m.lock().problem = format!("{e:#}")
+                }
             }
             return;
         }
+        let binding = binding.map(|b| self.by_its_name(app, b));
         let protocol = self.protocol_of(device).unwrap_or_default();
         let r = Activity::by_hand(true, || match binding {
             // (what works by itself is the person's as much as what they have put there)
@@ -736,8 +870,35 @@ impl Surfaces {
             _ => Ok(()),
         });
         if let Err(e) = r {
-            hand.said(&format!("{e:#}"));
+            hand.why(&e);
             self.m.lock().problem = format!("{control}: {e:#}")
+        }
+    }
+    /// What 0.19 kept of an effect or a bus of a person by its number: where that thing is there its kind and its name are known, and from then on the control is for those (`aim`).
+    fn by_its_name(&self, app: &App, b: Binding) -> Binding {
+        let Some(seq) = active(app).ok().filter(|_| b.by_hand() && !b.param.is_empty()) else { return b };
+        let name = aim::looked_at(Some(&seq), &b.param);
+        if name == b.param {
+            return b;
+        }
+        let new = Binding { param: name, ..b.clone() };
+        let r = self.change(|f| {
+            f.profiles.iter_mut().flat_map(|p| &mut p.bindings).filter(|x| **x == b).for_each(|x| *x = new.clone());
+            Ok(())
+        });
+        if let Err(e) = r {
+            logw!("control", "{e:#}")
+        }
+        new
+    }
+    /// A control that stands at `x` was just taught this value: it has hold of it, and what follows is where it stands.
+    fn has_already(&self, app: &App, hand: &mut dyn Hand, b: &Binding, x: f64) {
+        let bank = self.m.lock().bank;
+        let has = hand.slider(app, &b.param, bank).map(|(a, s)| (a.key(), s.value));
+        let mut m = self.m.lock();
+        m.last_at.insert(b.control.clone(), x);
+        if let Ok(has) = has {
+            m.stands.insert(b.control.clone(), has);
         }
     }
     /// This control does something without a mapping: the keys and faders of a desk, the addresses of Pounce's own. What anybody but the person puts there does not
@@ -809,123 +970,173 @@ impl Surfaces {
         if b.param.is_empty() {
             return self.command(app, hand, control, b, i, raw, most);
         }
-        let Some(s) = self.spot(app, hand, &b.param)? else { return Ok(()) };
-        let now = self.value_of(&s);
-        let v = match (b.mode, i) {
-            (Mode::Rate, In::At(x)) => {
-                let off = (x - 0.5) * 2.0;
+        // what is let go is heard first, whatever is looked at by now
+        let off = match i { In::At(x) => (x - 0.5) * 2.0, _ => 0.0 };
+        match (b.mode, i) {
+            (Mode::Rate, In::At(_)) if off.abs() < 0.08 => {
                 let mut m = self.m.lock();
-                if off.abs() < 0.08 {
-                    m.rates.remove(control);
-                } else {
-                    let since = m.rates.get(control).map_or(at, |r| r.2);
-                    m.rates.insert(control.into(), (b.clone(), off, since));
-                }
+                m.rates.remove(control);
+                m.holds.remove(control);
                 return Ok(());
             }
-            (mode, i) if mode.turns() || matches!(i, In::By(_)) => {
-                let Some(n) = self.turned(control, mode, i, raw, most) else { return Ok(()) };
-                let step = b.step.unwrap_or(1.0 / 128.0);
-                s.value_at(b, s.at(b, now) + n * step)
+            (Mode::Hold, In::By(_)) => return Ok(()),
+            (Mode::Hold, In::Pressed(false)) | (Mode::Hold, In::At(..=0.5)) => {
+                let h = self.m.lock().holds.remove(control);
+                return h.map_or(Ok(()), |h| self.give_back(app, hand, control, b, h.aim));
             }
-            (Mode::Toggle, In::Pressed(true)) => {
-                let (lo, hi) = s.ends(b);
-                match s.def.ty {
-                    ParamType::Choice => if now + 1.0 > hi { lo } else { now + 1.0 },
-                    _ => if (now - hi).abs() < (now - lo).abs() { lo } else { hi },
-                }
-            }
+            (_, In::Pressed(false)) if b.mode != Mode::Hold => return Ok(()),
+            // a button that says 127 and 0
             (Mode::Toggle, In::At(x)) => {
-                // a button that says 127 and 0
                 let was = self.m.lock().on.insert(control.into(), x > 0.5).unwrap_or(false);
                 if was || x <= 0.5 {
                     return Ok(());
                 }
-                let (lo, hi) = s.ends(b);
-                if (now - hi).abs() < (now - lo).abs() { lo } else { hi }
             }
-            (Mode::Hold, i) => {
-                let (lo, hi) = s.ends(b);
-                let on = match i { In::Pressed(p) => p, In::At(x) => x > 0.5, In::By(_) => return Ok(()) };
-                if on { hi } else { lo }
-            }
-            (_, In::Pressed(false)) => return Ok(()),
-            (_, In::Pressed(true)) => s.ends(b).1,
-            (Mode::Pickup, In::At(x)) => {
-                let here = s.at(b, now);
+            _ => {}
+        }
+        // (where a control stands, and how far one that counts has come, is known also while it has nothing to change: the next thing is not thrown by what went before)
+        let turns = b.mode.turns() || matches!(i, In::By(_));
+        let n = if turns { self.turned(control, b.mode, i, raw, most) } else { None };
+        if turns && n.is_none() {
+            return Ok(());
+        }
+        let was = if let In::At(x) = i { self.m.lock().last_at.insert(control.into(), x) } else { None };
+        let held = matches!(b.mode, Mode::Hold | Mode::Rate);
+        // (a press is a movement by itself: each is for what is looked at)
+        let press = !held && (matches!(i, In::Pressed(_)) || b.mode == Mode::Toggle);
+        let (aim, s) = self.hold(app, hand, control, b, held, press)?;
+        let now = self.value_of(&aim, &s);
+        let (v, all) = if let Some(n) = n { (s.stepped(b, now, n), false) } else { match (b.mode, i) {
+            (Mode::Rate, In::At(_)) => {
                 let mut m = self.m.lock();
-                let was = m.last_at.insert(control.into(), x);
-                // moved by another hand since: it has to be met again
-                let fresh = m.touched.get(control).is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-                let met = m.met.get(control).copied().unwrap_or(false) && (fresh || (was.unwrap_or(x) - here).abs() < 0.03);
-                let crossed = was.is_some_and(|w| (w - here) * (x - here) <= 0.0) || (x - here).abs() < 0.015;
-                m.met.insert(control.into(), met || crossed);
-                if !(met || crossed) {
-                    return Ok(());
-                }
-                drop(m);
-                s.value_at(b, x)
+                let r = m.rates.entry(control.into()).or_insert(Rate { off, since: at, at: None });
+                r.off = off;
+                return Ok(());
             }
-            (_, In::At(x)) => s.value_at(b, x),
+            (Mode::Toggle, _) => {
+                let (lo, hi) = s.ends(b);
+                match s.kind {
+                    Kind::List(_) => (if now + 1.0 > hi { lo } else { now + 1.0 }, true),
+                    _ => (if (now - hi).abs() < (now - lo).abs() { lo } else { hi }, true),
+                }
+            }
+            (_, In::Pressed(true)) | (Mode::Hold, _) => (s.ends(b).1, true),
+            (Mode::Pickup, In::At(x)) => {
+                if !self.takes(control, b, &aim, &s, now, (was, x)) {
+                    // (where it is: the control passes it there, and has it from then on)
+                    bail!("{} is at {}: the control has it once it has passed that", s.name(), said(&s, now))
+                }
+                (s.value_at(b, x), false)
+            }
+            (_, In::At(x)) => (s.value_at(b, x), false),
             _ => return Ok(()),
+        } };
+        if let In::At(_) = i {
+            self.m.lock().stands.insert(control.into(), (aim.key(), s.set(s.fits(v))));
+        }
+        self.set(app, hand, control, aim, s, v, all)
+    }
+    /// The slider that a control is now: the one that it has hold of, or, where a movement begins, the one that its name means.
+    fn hold(&self, app: &App, hand: &mut dyn Hand, control: &str, b: &Binding, held: bool, press: bool) -> Result<(Aim, Spot)> {
+        let (had, bank) = {
+            let mut m = self.m.lock();
+            let grip = m.devices.iter().any(|(d, x)| control.strip_prefix(d.as_str()).and_then(|r| r.strip_prefix('/')).is_some_and(|n| x.held.contains(n)));
+            let had = m.holds.get_mut(control).filter(|h| !press && (grip || h.down.is_some() || h.last.elapsed() < REST)).map(|h| {
+                h.last = Instant::now();
+                h.aim.clone()
+            });
+            if had.is_none() {
+                m.holds.remove(control);
+            }
+            (had, m.bank)
         };
-        self.set(app, hand, control, s, v)
+        if let Some(a) = had {
+            let s = hand.spot(app, &a)?;
+            return Ok((a, s));
+        }
+        let (aim, s) = hand.slider(app, &b.param, bank)?;
+        if !press {
+            self.m.lock().holds.insert(control.into(), Hold { aim: aim.clone(), last: Instant::now(), down: held.then(|| b.clone()) });
+        }
+        Ok((aim, s))
     }
-    fn chosen(&self, app: &App, hand: &dyn Hand) -> Chosen {
-        Chosen { bank: self.m.lock().bank, ..hand.chosen(app) }
+    /// A key that held a value is let go: what it held it for has the other one. (What is gone by then has nothing.)
+    fn give_back(&self, app: &App, hand: &mut dyn Hand, control: &str, b: &Binding, aim: Aim) -> Result<()> {
+        let Ok(s) = hand.spot(app, &aim) else { return Ok(()) };
+        let v = s.ends(b).0;
+        self.set(app, hand, control, aim, s, v, true)
     }
-    fn spot(&self, app: &App, hand: &dyn Hand, name: &str) -> Result<Option<Spot>> {
-        let seq = active(app)?;
-        let a = map::address(&seq, &self.chosen(app, hand), name)?;
-        map::spot(app, &seq, &a, app.playhead(&seq)).map(Some)
+    /// A control that stands at `x` has hold of the value, or takes hold of it now: it gave it the value that it has, or it passes it.
+    fn takes(&self, control: &str, b: &Binding, aim: &Aim, s: &Spot, now: f64, (was, x): (Option<f64>, f64)) -> bool {
+        let m = self.m.lock();
+        let (here, small) = (s.at(b, now), (s.hi - s.lo).abs().max(1.0) * 1e-4);
+        let has = m.stands.get(control).is_some_and(|(k, v)| *k == aim.key() && (v - now).abs() <= small);
+        has || (x - here).abs() < 0.015 || was.is_some_and(|w| (w - here) * (x - here) <= 0.0)
     }
     /// The value in use, or the one of the gesture that is not seen yet.
-    fn value_of(&self, s: &Spot) -> f64 {
+    fn value_of(&self, a: &Aim, s: &Spot) -> f64 {
         let m = self.m.lock();
-        let key = (s.target.clone(), key_of(s));
-        m.gesture.as_ref().and_then(|g| g.all.get(&key)).map_or(s.value, |x| x.1)
+        m.gesture.as_ref().and_then(|g| g.all.get(&a.key())).map_or(s.value, |x| x.value)
     }
-    /// One movement of a gesture.
-    fn set(&self, app: &App, hand: &mut dyn Hand, control: &str, s: Spot, v: f64) -> Result<()> {
+    /// One movement of a gesture. `all`: every thing that it is of gets this number.
+    #[allow(clippy::too_many_arguments)]
+    fn set(&self, app: &App, hand: &mut dyn Hand, control: &str, aim: Aim, s: Spot, v: f64, all: bool) -> Result<()> {
         let v = s.fits(v);
         // (the mouse drags something: the device waits, and what it says last counts)
         let mut m = self.m.lock();
         m.touched.insert(control.into(), Instant::now());
-        if m.gesture.is_none() && (v - s.value).abs() < 1e-9 {
+        let key = aim.key();
+        if !m.gesture.as_ref().is_some_and(|g| g.all.contains_key(&key)) && (s.set(v) - s.value).abs() < 1e-9 && !(all && aim.apart) {
             return Ok(());
         }
         let begins = m.gesture.is_none();
-        let name = s.name();
-        let key = (s.target.clone(), key_of(&s));
-        let g = m.gesture.get_or_insert_with(|| Gesture { label: name.clone(), all: BTreeMap::new(), last: Instant::now() });
+        let name = if aim.label.is_empty() { s.name() } else { aim.label.clone() };
+        let g = m.gesture.get_or_insert_with(|| Gesture { label: name, all: BTreeMap::new(), last: Instant::now() });
         g.last = Instant::now();
-        let fresh = Move { target: s.target.clone(), values: [(s.id.clone(), s.json(v))].into_iter().collect() };
-        g.all.insert(key, (s, v));
-        let (label, all) = (g.label.clone(), moves(g));
+        let x = g.all.entry(key.clone()).or_insert(Moving { aim, first: s, value: v, all });
+        (x.value, x.all) = (v, all);
+        let fresh = x.call();
+        let (label, every) = (g.label.clone(), g.all.values().map(Moving::call).collect::<Vec<_>>());
         drop(m);
         self.moving.store(true, Ordering::Release);
-        let r = hand.moved(app, if begins { Phase::Begin } else { Phase::Change }, &label, &all, &[fresh]);
+        let r = hand.moved(app, if begins { Phase::Begin } else { Phase::Change }, &label, &every, std::slice::from_ref(&fresh));
         // (what it took to do it is no rest of the hand)
         if let Some(g) = &mut self.m.lock().gesture {
             g.last = Instant::now()
         }
-        if r.is_err() && begins {
-            // nothing was begun: the step is not there
-            let g = self.m.lock().gesture.take();
-            self.end(app, hand, g);
+        if r.is_err() {
+            if begins {
+                // nothing was begun: the step is not there
+                let g = self.m.lock().gesture.take();
+                self.end(app, hand, g);
+            } else if every.len() > 1 && let Some(g) = &mut self.m.lock().gesture {
+                // (what cannot be done does not keep the others from going on)
+                g.all.remove(&key);
+            }
         }
         r
     }
     fn held_rates(&self, app: &App, hand: &mut dyn Hand) {
         let now = Instant::now();
-        let all: Vec<(String, Binding, f64, f64)> = {
-            let mut m = self.m.lock();
-            m.rates.iter_mut().map(|(c, (b, off, since))| (c.clone(), b.clone(), *off, std::mem::replace(since, now))).map(|(c, b, o, s)| (c, b, o, (now - s).as_secs_f64().min(0.1))).collect()
+        let all: Vec<(String, f64, f64, Option<f64>, Aim, Binding)> = {
+            let m = &mut *self.m.lock();
+            m.rates.iter_mut().filter_map(|(c, r)| {
+                let h = m.holds.get(c)?;
+                let dt = (now - std::mem::replace(&mut r.since, now)).as_secs_f64().min(0.1);
+                Some((c.clone(), r.off, dt, r.at, h.aim.clone(), h.down.clone()?))
+            }).collect()
         };
-        for (c, b, off, dt) in all {
-            let Ok(Some(s)) = self.spot(app, hand, &b.param) else { continue };
-            let v = s.value_at(&b, s.at(&b, self.value_of(&s)) + off * dt * b.step.unwrap_or(0.5));
-            let _ = self.set(app, hand, &c, s, v);
+        for (c, off, dt, at, aim, b) in all {
+            let Ok(s) = hand.spot(app, &aim) else { continue };
+            let now = self.value_of(&aim, &s);
+            // (as far as it went by itself, unless somebody else has set it since)
+            let from = at.filter(|u| (s.value_at(&b, *u) - now).abs() < 1e-6).unwrap_or_else(|| s.at(&b, now));
+            let to = (from + off * dt * b.step.unwrap_or(0.5)).clamp(0.0, 1.0);
+            if let Some(r) = self.m.lock().rates.get_mut(&c) {
+                r.at = Some(to)
+            }
+            let v = s.value_at(&b, to);
+            let _ = self.set(app, hand, &c, aim, s, v, false);
         }
     }
     /// What a control does, whatever kind of control it is: in the name of whoever put it there, and as what was set up earlier (`Activity::set_up`).
@@ -940,11 +1151,15 @@ impl Surfaces {
         match b.command.as_str() {
             "jog" => {
                 let n = turn.or(match i { In::Pressed(true) => Some(b.step.unwrap_or(1.0)), _ => None });
-                return n.map_or(Ok(()), |n| self.jog(app, n * b.step.filter(|_| turn.is_some()).unwrap_or(1.0)));
+                let n = n.map_or(0.0, |n| n * b.step.filter(|_| turn.is_some()).unwrap_or(1.0)).round() as i64;
+                if n != 0 {
+                    hand.jog(app, n)
+                }
+                return Ok(());
             }
             "shuttle" => {
                 let x = match i { In::At(x) => (x - 0.5) * 2.0, In::By(n) => n, In::Pressed(_) => return Ok(()) };
-                return self.shuttle(app, x);
+                return self.shuttle(app, hand, control, x);
             }
             _ => {}
         }
@@ -965,33 +1180,24 @@ impl Surfaces {
         crate::meant::still(app, &b.command, &b.args, &b.means)?;
         self.does(app, hand, &b.by, &b.command, if b.args.is_null() { json!({}) } else { b.args.clone() })
     }
-    fn jog(&self, app: &App, n: f64) -> Result<()> {
-        let n = n.round() as i64;
-        if n != 0 {
-            let pb = &app.engine.playback;
-            if pb.is_playing() {
-                pb.pause()
-            }
-            pb.step_frames(n)
-        }
-        Ok(())
-    }
     /// -1 … 1: how far a shuttle is held; the speeds of a deck.
-    fn shuttle(&self, app: &App, x: f64) -> Result<()> {
+    fn shuttle(&self, app: &App, hand: &dyn Hand, control: &str, x: f64) -> Result<()> {
         const SPEEDS: [f64; 8] = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
         let n = (x.abs().min(1.0) * 7.0).round() as usize;
         let v = SPEEDS[n] * x.signum();
-        let mut m = self.m.lock();
-        if std::mem::replace(&mut m.shuttle, v) == v {
-            return Ok(());
+        let held = self.m.lock().shuttle.take_if(|s| s.0 == control);
+        // (what it began to play is what it plays until it is let go, whatever is looked at meanwhile)
+        let (was, pb) = held.map_or_else(|| (0.0, hand.player(app)), |s| (s.1, s.2));
+        if v != was {
+            if v == 0.0 { pb.pause() } else { pb.play(v) }
         }
-        drop(m);
-        let pb = &app.engine.playback;
-        if v == 0.0 { pb.pause() } else { pb.play(v) }
+        if v != 0.0 {
+            self.m.lock().shuttle = Some((control.into(), v, pb))
+        }
         Ok(())
     }
     fn word(&self, app: &App, hand: &mut dyn Hand, by: &str, w: &str) -> Result<()> {
-        let pb = &app.engine.playback;
+        let pb = &hand.player(app);
         let seq = active(app);
         match w {
             "play" => pb.play(1.0),
@@ -1004,14 +1210,15 @@ impl Surfaces {
                 pb.play(v)
             }
             "to_start" => pb.seek(Time::ZERO, false),
-            "to_end" => pb.seek(seq?.duration(), false),
+            "to_end" => pb.seek(pb.sequence().map_or(Time::ZERO, |q| q.duration()), false),
             "bank_left" | "bank_right" | "channel_left" | "channel_right" => {
                 let n = seq.map(|s| map::strips(&s).len()).unwrap_or(0);
                 let by = if w.starts_with("bank") { 8 } else { 1 };
                 let mut m = self.m.lock();
                 let top = n.saturating_sub(1) / by * by;
                 m.bank = if w.ends_with("left") { m.bank.saturating_sub(by) } else { (m.bank + by).min(if by == 8 { top.max(m.bank) } else { n.saturating_sub(1) }) };
-                m.met.clear()
+                m.stands.clear();
+                m.holds.clear()
             }
             "record" => return self.does(app, hand, by, "audio_record", json!({"op": if app.engine.voice.status().phase == pn_engine::takes::Phase::Idle { "start" } else { "stop" }})),
             _ => bail!("'{w}' is no word of the transport"),
@@ -1025,15 +1232,16 @@ impl Surfaces {
         // (whoever said what the device speaks)
         let by = &{ let mut m = self.m.lock(); device_of(control).and_then(|d| self.file(&mut m).protocols_by.get(d).cloned()).unwrap_or_else(|| "person".into()) };
         let b = |param: String, mode: Mode, step: Option<f64>| Binding { control: control.into(), param, mode, step, by: by.clone(), ..Default::default() };
-        let strip = |n: &str| -> Result<String> { map::address(&seq, &Chosen { bank: self.m.lock().bank, ..Default::default() }, &format!("strip:{n}.x")).map(|a| a.trim_end_matches(".x").to_string()) };
+        let strip = |n: &str| strip(&seq, self.m.lock().bank, n);
         let pressed = i == In::Pressed(true);
         match row {
             "fader" if n == "master" => self.bound(app, hand, control, &b("master.volume".into(), Mode::Absolute, None), i, 0, 0, at),
             "fader" => self.bound(app, hand, control, &b(format!("strip:{n}.volume"), Mode::Absolute, None), i, 0, 0, at),
             "knob" => self.bound(app, hand, control, &b(format!("strip:{n}.pan"), Mode::Relative, Some(1.0 / 100.0)), i, 0, 0, at),
             "knob_press" if pressed => {
-                let s = self.spot(app, hand, &format!("strip:{n}.pan"))?.context("no strip")?;
-                self.set(app, hand, control, s, 0.0)
+                let bank = self.m.lock().bank;
+                let (aim, s) = hand.slider(app, &format!("strip:{n}.pan"), bank)?;
+                self.set(app, hand, control, aim, s, 0.0, true)
             }
             "mute" | "solo" if pressed => {
                 let key = if row == "mute" { "muted" } else { "solo" };
@@ -1059,7 +1267,12 @@ impl Surfaces {
                 }
                 self.does(app, hand, by, "audio_record", json!({"op": "arm", "tracks": if l.is_empty() { json!("none") } else { json!(l) }}))
             }
-            "wheel" => if let In::By(x) = i { self.jog(app, x) } else { Ok(()) },
+            "wheel" => {
+                if let In::By(x) = i && x.round() != 0.0 {
+                    hand.jog(app, x.round() as i64)
+                }
+                Ok(())
+            }
             "bank" | "channel" if pressed => self.word(app, hand, by, &format!("{row}_{n}")),
             "play" | "stop" | "rewind" | "forward" | "to_start" | "to_end" | "record" if pressed => self.word(app, hand, by, row),
             "cycle" if pressed => self.does(app, hand, by, "playback", json!({"op": "loop", "on": !app.engine.playback.state().looping})),
@@ -1101,7 +1314,7 @@ impl Surfaces {
                 b.control = control.clone();
                 match self.learns(b.clone(), &l) {
                     Ok(()) => {
-                        hand.said(&format!("{} → {}", b.control, b.what()));
+                        hand.learnt(&b);
                         self.m.lock().learnt = Some(b)
                     }
                     Err(e) => self.m.lock().problem = format!("{e:#}"),
@@ -1184,8 +1397,7 @@ impl Surfaces {
             }
             ["strip", n, what @ ("mute" | "solo")] => {
                 let seq = active(app)?;
-                let a = map::address(&seq, &Chosen { bank: self.m.lock().bank, ..Default::default() }, &format!("strip:{n}.x"))?;
-                let a = a.trim_end_matches(".x");
+                let a = &*strip(&seq, self.m.lock().bank, n)?;
                 let on = number()? > 0.5;
                 let key = if what == "mute" { "muted" } else { "solo" };
                 if state_of(&seq, a).is_some_and(|s| (if what == "mute" { s.0 } else { s.1 }) == on) {
@@ -1280,7 +1492,6 @@ impl Surfaces {
             return;
         }
         m.last_shown = Some((mark.0, mark.1, mark.2, mark.3, mark.4, now));
-        let chosen = Chosen { bank: m.bank, ..hand.chosen(app) };
         let held = |m: &Inner, control: &str| m.touched.get(control).is_some_and(|x| now - *x < ECHO);
         let mut send: Vec<(String, Vec<u8>)> = vec![];
         let mut told: Vec<(SocketAddr, osc::Message)> = vec![];
@@ -1289,7 +1500,7 @@ impl Surfaces {
         for n in names {
             let protocol = m.devices[&n].protocol;
             let mut want: Vec<(String, Vec<u8>)> = vec![];
-            for (name, b) in desk(app, &seq, &chosen, protocol, t, playing, meters.as_ref()) {
+            for (name, b) in desk(app, &seq, m.bank, protocol, t, playing, meters.as_ref()) {
                 let control = format!("{n}/{name}");
                 let grip = m.devices[&n].held.contains(&name) || held(m, &control);
                 if !grip {
@@ -1316,8 +1527,7 @@ impl Surfaces {
             None => self.live.lock().osc.as_ref().map(|o| o.peers()).unwrap_or_default(),
         };
         for b in bindings {
-            let Ok(a) = map::address(&seq, &chosen, &b.param) else { continue };
-            let Ok(s) = map::spot(app, &seq, &a, t) else { continue };
+            let Ok((_, s)) = hand.slider(app, &b.param, m.bank) else { continue };
             let at = s.at(&b, s.value);
             if b.control.starts_with("osc:") {
                 let v = if b.min.is_some() && b.max.is_some() { if b.factors { s.said.keep(s.value) } else { s.value } } else { at };
@@ -1351,7 +1561,7 @@ impl Surfaces {
         for p in &peers {
             for (i, (a, _)) in strips.iter().skip(m.bank).take(8).enumerate() {
                 for w in ["volume", "pan"] {
-                    let Ok(s) = map::spot(app, &seq, &format!("{a}.{w}"), t) else { continue };
+                    let Ok(s) = aim::spot(app, &seq, &format!("{a}.{w}"), t) else { continue };
                     let address = format!("/pounce/strip/{}/{w}", i + 1);
                     let v = s.at(&Binding::default(), s.value);
                     let key = (*p, format!("osc:{address}"));
@@ -1385,27 +1595,23 @@ impl Surfaces {
 fn device_of(control: &str) -> Option<&str> {
     Some(control.strip_prefix("midi:")?.split_once('/')?.0)
 }
+/// The address of a strip of the bank.
+fn strip(seq: &Sequence, bank: usize, n: &str) -> Result<String> {
+    let a = aim::addresses(seq, &Chosen { bank, ..Default::default() }, &format!("strip:{n}.x"))?;
+    Ok(a.first().map_or("", |a| a.trim_end_matches(".x")).to_string())
+}
+/// A value in a few letters.
+fn said(s: &Spot, v: f64) -> String {
+    let v = match &s.kind {
+        Kind::List(l) => return l.get(v.max(0.0) as usize).and_then(Value::as_str).unwrap_or("").to_string(),
+        Kind::Switch => return if v > 0.5 { "on" } else { "off" }.into(),
+        Kind::Whole => format!("{}", v.round()),
+        Kind::Number => format!("{:.2}", v).trim_end_matches('0').trim_end_matches('.').to_string(),
+    };
+    if s.unit.is_empty() { v } else { format!("{v} {}", s.unit) }
+}
 fn active(app: &App) -> Result<SequenceRef> {
     app.project().active().cloned().context("no active timeline")
-}
-fn key_of(s: &Spot) -> String {
-    s.comp.map_or(s.id.clone(), |c| format!("{}[{c}]", s.id))
-}
-/// The parameters of a gesture, a target at a time.
-fn moves(g: &Gesture) -> Vec<Move> {
-    let mut v: Vec<Move> = vec![];
-    for ((target, _), (s, x)) in &g.all {
-        let j = s.json(*x);
-        match v.iter_mut().find(|m| m.target == *target) {
-            None => v.push(Move { target: target.clone(), values: [(s.id.clone(), j)].into_iter().collect() }),
-            Some(m) => match (m.values.get_mut(&s.id), &j) {
-                // components of one parameter
-                (Some(Value::Array(a)), Value::Array(b)) => a.iter_mut().zip(b).filter(|(_, b)| !b.is_null()).for_each(|(a, b)| *a = b.clone()),
-                _ => _ = m.values.insert(s.id.clone(), j),
-            },
-        }
-    }
-    v
 }
 /// (muted, solo, armed or not known) of a strip.
 fn state_of(seq: &Sequence, a: &str) -> Option<(bool, bool, Id)> {
@@ -1416,7 +1622,7 @@ fn state_of(seq: &Sequence, a: &str) -> Option<(bool, bool, Id)> {
     seq.buses.iter().find(|b| seq.bus_label(b.id) == l).map(|b| (b.muted, b.solo, 0))
 }
 /// All that a desk shows, by the place where it shows it.
-fn desk(app: &App, seq: &SequenceRef, c: &Chosen, protocol: Protocol, t: Time, playing: bool, meters: Option<&pn_audio::meter::MeterFrame>) -> Vec<(String, Vec<u8>)> {
+fn desk(app: &App, seq: &SequenceRef, bank: usize, protocol: Protocol, t: Time, playing: bool, meters: Option<&pn_audio::meter::MeterFrame>) -> Vec<(String, Vec<u8>)> {
     let mut v: Vec<(String, Vec<u8>)> = vec![];
     let all = map::strips(seq);
     let none = Binding::default();
@@ -1425,9 +1631,9 @@ fn desk(app: &App, seq: &SequenceRef, c: &Chosen, protocol: Protocol, t: Time, p
     let (mut top, mut low) = (String::new(), String::new());
     for i in 0..8u8 {
         let n = i + 1;
-        let s = all.get(c.bank + i as usize);
-        let vol = s.and_then(|s| map::spot(app, seq, &format!("{}.volume", s.0), t).ok());
-        let pan = s.and_then(|s| map::spot(app, seq, &format!("{}.pan", s.0), t).ok());
+        let s = all.get(bank + i as usize);
+        let vol = s.and_then(|s| aim::spot(app, seq, &format!("{}.volume", s.0), t).ok());
+        let pan = s.and_then(|s| aim::spot(app, seq, &format!("{}.pan", s.0), t).ok());
         let at = vol.as_ref().map_or(0.0, |x| x.at(&none, x.value));
         let turn = pan.as_ref().map(|x| x.at(&none, x.value));
         let st = s.and_then(|s| state_of(seq, &s.0)).unwrap_or_default();
@@ -1443,7 +1649,7 @@ fn desk(app: &App, seq: &SequenceRef, c: &Chosen, protocol: Protocol, t: Time, p
             low += &mcu::cell(&vol.as_ref().map_or(String::new(), |x| if x.value <= -70.0 { "-inf".into() } else { format!("{:+.1}", x.value) }), 6);
             low.push(' ');
             if let Some(f) = meters {
-                let m = f.tracks.iter().chain(&f.buses).find(|x| s.is_some() && x.track == seq.audio.iter().map(|t| t.id).chain(seq.buses.iter().map(|b| b.id)).nth(c.bank + i as usize).unwrap_or(0));
+                let m = f.tracks.iter().chain(&f.buses).find(|x| s.is_some() && x.track == seq.audio.iter().map(|t| t.id).chain(seq.buses.iter().map(|b| b.id)).nth(bank + i as usize).unwrap_or(0));
                 let p = m.map_or(0.0, |m| m.bus.peak[0].max(m.bus.peak[1]));
                 v.push((format!("meter/{n}"), mcu::meter(i, 20.0 * (p.max(1e-6) as f64).log10())))
             }
@@ -1458,7 +1664,7 @@ fn desk(app: &App, seq: &SequenceRef, c: &Chosen, protocol: Protocol, t: Time, p
     }
     let tc = time_json(seq, t)["tc"].as_str().unwrap_or("").to_string();
     if mcu {
-        let m = map::spot(app, seq, "master.volume", t).ok();
+        let m = aim::spot(app, seq, "master.volume", t).ok();
         v.push(("fader/master".into(), mcu::fader(8, m.map_or(0.0, |x| x.at(&none, x.value)))));
         v.push(("text/1".into(), mcu::text(0, &top)));
         v.push(("text/2".into(), mcu::text(56, &low)));

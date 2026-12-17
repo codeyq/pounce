@@ -1,5 +1,6 @@
 //! What people write beside the cut: comments with drawings, named snapshots, the folders a project works in.
 use crate::model::dflt;
+use crate::states::{NamedState, StateHash};
 use pn_base::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -117,8 +118,9 @@ pub struct Snapshot {
     /// Seconds since 1970.
     pub at: u64,
     /// Of the state, as `pn_base::hash64` of its canonical text.
-    pub hash: String,
-    pub state: Arc<serde_json::Value>,
+    pub hash: StateHash,
+    /// What it holds; of one that was just named the film itself, until it is made values (`states`).
+    pub state: NamedState,
 }
 /// That this project is a hand-off: where it left there is a snapshot of the same `uid`, by which the work finds its way home.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]

@@ -336,7 +336,7 @@ fn markers_are_written_in_their_list() {
     write(&mut r, c, "Name", "name", "Gamma", "enter");
     assert_eq!(steps(&r), n + 1);
     // its colour
-    let row = r.h.tree().nodes.iter().find(|x| x.path.ends_with("/colour") && x.value == "teal").map(|x| x.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
+    let row = r.h.tree().nodes.iter().find(|x| x.path.ends_with("/colour") && x.value == "Teal").map(|x| x.path.clone()).unwrap_or_else(|| panic!("{}", r.h.dump()));
     r.run(&format!("click {row}\nwait 0.2\nclick popup/yellow"));
     assert_eq!((of(&r, b).color, steps(&r)), (LabelColor::Yellow, n + 2));
     // of one colour, the colours that there are; of a word

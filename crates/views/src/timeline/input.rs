@@ -149,7 +149,7 @@ impl Timeline {
         self.banding(ui, s, g, &seq, &o);
         self.ranging(ui, s, g, &seq, &o);
         // what is chosen by hand takes its place; Esc lets it go
-        if s.tl.range.is_some() && (crate::verbs::range::current(s).is_none() || ui.input.take(Mods::NONE, Key::Escape)) {
+        if s.tl.range.is_some() && (crate::verbs::range::current(s).is_none() || ui.esc_of_tool()) {
             s.tl.range = None;
             ui.repaint();
         }

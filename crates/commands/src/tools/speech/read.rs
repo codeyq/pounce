@@ -286,7 +286,14 @@ pub(super) fn ear(app: &App, m: &Arc<MediaItem>, stream: u32) -> Option<Box<dyn 
         x.chunks(step as usize).map(|c| 10.0 * (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32 + 1e-12).log10()).collect()
     }))
 }
+/// The transcript is the one that was read of `m`, where it was: what somebody else has made of it meanwhile is not written over.
+pub(super) fn still(p: &Project, id: Id, i: usize, m: &MediaItem) -> Result<()> {
+    crate::as_read(p.media.get(&id).and_then(|n| n.transcripts.get(i)).is_some_and(|t| *t == m.transcripts[i]))
+}
 pub(super) fn set(app: &App, a: &Args) -> Result<Out> {
+    app.of_what_is(|| respelled(app, a))
+}
+fn respelled(app: &App, a: &Args) -> Result<Out> {
     let id = a.id("id")?;
     let (m, i) = transcript_of(&app.project(), id, a)?;
     let t = &m.transcripts[i];
@@ -305,7 +312,9 @@ pub(super) fn set(app: &App, a: &Args) -> Result<Out> {
     words.splice(r.clone(), spelled);
     let mut next = Transcript { words, ..Transcript::clone(t) };
     next.tidy();
+    pn_base::fault::step("read");
     let (_, info) = app.mutate(a, "Correct transcript", |p| {
+        still(p, id, i, &m)?;
         p.media_mut(id)?.transcripts[i] = Arc::new(next.clone());
         Ok(())
     })?;
@@ -381,6 +390,9 @@ pub(super) fn import(app: &App, a: &Args) -> Result<Out> {
     Ok(with(info, json!({"media": mid(id), "language": language, "words": n})).into())
 }
 pub(super) fn speaker(app: &App, a: &Args) -> Result<Out> {
+    app.of_what_is(|| spoken_by(app, a))
+}
+fn spoken_by(app: &App, a: &Args) -> Result<Out> {
     let id = a.id("id")?;
     let (m, i) = transcript_of(&app.project(), id, a)?;
     let mut t = Transcript::clone(&m.transcripts[i]);
@@ -418,7 +430,9 @@ pub(super) fn speaker(app: &App, a: &Args) -> Result<Out> {
             .map(|s| json!({"speaker": s.id, "name": t.speaker_name(s.id), "words": t.words.iter().filter(|w| w.speaker == s.id).count()}))
             .collect::<Vec<_>>()
     );
+    pn_base::fault::step("read");
     let (_, info) = app.mutate(a, "Speakers", |p| {
+        still(p, id, i, &m)?;
         p.media_mut(id)?.transcripts[i] = Arc::new(t);
         Ok(())
     })?;

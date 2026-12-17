@@ -835,6 +835,14 @@ pub(crate) fn timelines_of_use(p: &Project, u: &crate::timelines::ClipUse) -> Ve
 pub fn shows_timeline(p: &Project, c: &Clip, q: Id) -> bool {
     (c.is_nested() && c.sequence == q) || (!p.comps.is_empty() && comps_of(p, c).any(|g| g.sources().1.contains(&q)))
 }
+/// What each timeline shows of others, of those that show any; of one that is not read by what its text says.
+pub fn shown_by_each(p: &Project) -> Vec<(Id, Vec<Id>)> {
+    let of = p.sequences.seen_having(&["\"sequence\": ", "\"comp\": "]).map(|(id, s)| match s {
+        Ok(s) => (id, s.tracks().flat_map(|t| &t.clips).flat_map(|c| timelines_of(p, c)).collect::<Vec<Id>>()),
+        Err(l) => (id, l.clips.iter().flat_map(|u| timelines_of_use(p, u)).collect()),
+    });
+    of.filter(|x| !x.1.is_empty()).collect()
+}
 /// Which timelines show a timeline, with their names and the clips that do, in the order of the timelines; of one that is not read by what its text says.
 pub fn showing(p: &Project, q: Id) -> Vec<(Id, String, Vec<Id>)> {
     let of = p.sequences.seen_having(&["\"sequence\": ", "\"comp\": "]).map(|(id, s)| match s {

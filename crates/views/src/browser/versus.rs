@@ -110,7 +110,8 @@ impl Versus {
     fn choices(&mut self, ui: &Ui, s: &Session, q: &Sequence) -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = s.f.p.sequences.glances().filter(|o| o.id != q.id).map(|o| (format!("timeline:{}", o.id), o.name)).collect();
         let state = |name: &str| trf("versus.state", &[("timeline", &q.name), ("name", name)]);
-        let has = |x: &pn_model::Snapshot| x.state.get("sequences").is_some_and(|l| l.as_object().is_some_and(|m| m.contains_key(&q.id.to_string())) || l.as_array().is_some_and(|l| l.iter().any(|x| x["id"] == q.id)));
+        // (one that was named a moment ago is this film: nobody waits for what it holds while this is drawn)
+        let has = |x: &pn_model::Snapshot| !x.state.is_made() || x.state.get("sequences").is_some_and(|l| l.as_object().is_some_and(|m| m.contains_key(&q.id.to_string())) || l.as_array().is_some_and(|l| l.iter().any(|x| x["id"] == q.id)));
         v.extend(s.f.p.snapshots.iter().rev().filter(|x| has(x)).map(|x| (format!("timeline:{}@snapshot:{}", q.id, x.uid), state(&x.name))));
         // (looked for every ten seconds while the list is open)
         if self.points.0 != s.f.p.path || ui.time() - self.points.1 > 10.0 {

@@ -183,6 +183,9 @@ pub(super) fn is_corrected(a: &Args) -> bool {
 }
 /// The words of the transcript that is there, as a corrected document spells them, in the times at which they are said.
 pub(super) fn corrected(app: &App, a: &Args) -> Result<Out> {
+    app.of_what_is(|| as_corrected(app, a))
+}
+fn as_corrected(app: &App, a: &Args) -> Result<Out> {
     let id = a.id("id")?;
     let (m, i) = transcript_of(&app.project(), id, a)?;
     let t = &m.transcripts[i];
@@ -220,7 +223,9 @@ pub(super) fn corrected(app: &App, a: &Args) -> Result<Out> {
     next.tidy();
     let moved = next.words.iter().filter(|w| !t.words.iter().any(|o| o.start == w.start && o.text == w.text)).count();
     let (n, edited) = (next.words.len(), next.words.iter().filter(|w| w.edited).count());
+    pn_base::fault::step("read");
     let (_, info) = app.mutate(a, "Corrected transcript", |p| {
+        read::still(p, id, i, &m)?;
         p.media_mut(id)?.transcripts[i] = Arc::new(next.clone());
         Ok(())
     })?;

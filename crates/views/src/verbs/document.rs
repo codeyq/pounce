@@ -652,7 +652,16 @@ pub fn open_files(s: &mut Session, ui: &mut Ui, paths: Vec<PathBuf>) {
 // ------------------------------------------------------------------ questions
 /// The blocking question that is first in line (C-15).
 pub fn questions(s: &mut Session, ui: &mut Ui) {
-    let Some(a) = s.win.ask.front() else { return };
+    let seen = pn_ui::prelude::Id::new("questions.seen");
+    let Some(a) = s.win.ask.front() else {
+        *ui.state::<bool>(seen) = false;
+        return;
+    };
+    // (one that comes by itself does not come into what they write or hold)
+    if !*ui.state::<bool>(seen) && crate::hands::asks_later(ui) {
+        return;
+    }
+    *ui.state::<bool>(seen) = true;
     let q = Question::new(a.key, &a.title, &a.body, a.safe.as_str(), a.proceed.as_str()).secret(&a.secret);
     let r = match a.cancel {
         Some(_) => q.ask(ui, tr("ui.cancel").text),

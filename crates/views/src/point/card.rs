@@ -306,7 +306,7 @@ fn lower(s: &mut Session, column: &mut Column, ui: &mut Ui, mut b: Rect, l: &Low
     let mut text = s.win.point.text.clone();
     let mut go = false;
     let hint = tr(if l.sent.is_some() && l.busy { "chat.hint_next" } else { "point.field" }).text;
-    let o = TextField::new(Caption::keyed("message", tr("chat.message").text)).placeholder(hint).multiline(2.0, 6.0).keep().font(T12).sends(&mut go).at(f).show(ui, &mut text);
+    let o = TextField::new(Caption::keyed("message", tr("chat.message").text)).placeholder(hint).multiline(2.0, 6.0).font(T12).sends(&mut go).at(f).show(ui, &mut text);
     s.win.point.field = o.id;
     ui.card_home(o.id, LETS);
     ui.card_stays(STAYS);

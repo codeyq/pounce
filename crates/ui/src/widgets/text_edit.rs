@@ -123,15 +123,32 @@ struct Box_ {
     full: bool,
     /// … held characters that the field does not take.
     dropped: bool,
+    /// What it is typed for: the opening of the popover that the field stands in, the parameter.
+    of: (u64, u64),
 }
 impl Ui {
     /// Is this edit box being edited?
     pub fn is_editing(&self, id: Id) -> bool {
         self.has_focus(id)
     }
+    /// What was typed belongs to what it was typed for. Where the field stands for something else now (its popover was closed and opened again, its row
+    /// shows another object's parameter), nothing of it is left over.
+    fn belongs(&mut self, id: Id) {
+        let of = (self.opening(), self.m.param);
+        let b = self.state::<Box_>(id);
+        if b.of == of {
+            return;
+        }
+        let same_place = b.was && b.of.0 == of.0;
+        *b = Box_ { of, ..Default::default() };
+        if same_place && self.has_focus(id) {
+            self.set_focus(Id::NONE, false)
+        }
+    }
     /// Edit `text` inside `r` (the area for text, already padded). Handles focus, pointer, keys, clipboard and input method.
     pub fn edit_box(&mut self, id: Id, r: Rect, hit: Rect, text: &mut String, o: &EditOpts) -> (Response, EditOut) {
         let resp = self.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::FOCUS | Sense::FIELD).cursor(self, Cursor::Text);
+        self.belongs(id);
         let back = self.not_theirs(id, text);
         let focused = self.has_focus(id) && !o.readonly;
         let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_body(id, r, text, o, &resp, focused, b));
@@ -400,7 +417,9 @@ impl Ui {
             e.insert(&t, None);
         }
         let shift = self.mods().shift() || self.input.peek_key().is_some_and(|k| k.mods.shift());
-        let cmd = self.input.take_edit().or_else(|| {
+        // (Esc for the popover that the field stands in is for the field first)
+        let esc = !id.is_none() && self.m.esc_field == id;
+        let cmd = esc.then_some(EditCmd::Cancel).or_else(|| self.input.take_edit()).or_else(|| {
             let k = self.input.peek_key()?;
             let c = match (k.key, k.mods) {
                 (Key::Enter, Mods::CMD) if o.multiline => {
@@ -500,6 +519,7 @@ impl Ui {
     /// Edit `text` where something else draws it. `hit` is where a press places the caret; everywhere else a press ends editing.
     pub fn edit_over(&mut self, id: Id, hit: Rect, text: &mut String, f: &dyn EditSurface, o: &EditOpts) -> (Response, EditOut) {
         let resp = self.interact(hit, id, Sense::CLICK | Sense::DRAG | Sense::FOCUS | Sense::FIELD).cursor(self, Cursor::Text);
+        self.belongs(id);
         let back = self.not_theirs(id, text);
         let focused = self.has_focus(id);
         let mut out = self.with_state::<Box_, _>(id, |ui, b| ui.edit_over_body(id, text, f, o, &resp, focused, b));
@@ -714,7 +734,6 @@ pub struct TextField<'a> {
     rows: (f32, f32),
     invalid: Option<&'a str>,
     readonly: bool,
-    keep: bool,
     mixed: bool,
     font: Font,
     filter: Option<fn(char) -> bool>,
@@ -735,7 +754,6 @@ impl<'a> TextField<'a> {
             rows: (3.0, 8.0),
             invalid: None,
             readonly: false,
-            keep: false,
             mixed: false,
             font: T11,
             filter: None,
@@ -760,7 +778,7 @@ impl<'a> TextField<'a> {
         self.secret = true;
         self
     }
-    /// Grows from `min` to `max` lines, then scrolls.
+    /// Grows from `min` to `max` lines, then scrolls. Esc leaves it and keeps what was typed, as `⌘Return` does (G-27).
     pub fn multiline(mut self, min: f32, max: f32) -> Self {
         self.multiline = true;
         self.rows = (min, max);
@@ -773,11 +791,6 @@ impl<'a> TextField<'a> {
     }
     pub fn readonly(mut self, on: bool) -> Self {
         self.readonly = on;
-        self
-    }
-    /// Escape ends editing and keeps the text, because every keystroke is live already.
-    pub fn keep(mut self) -> Self {
-        self.keep = true;
         self
     }
     pub fn mixed(mut self, on: bool) -> Self {
@@ -847,19 +860,6 @@ impl<'a> TextField<'a> {
         } else {
             rect(r.x + 6.0, r.y, r.w - 12.0 - self.right, r.h)
         };
-        let o = EditOpts {
-            font: f,
-            color,
-            multiline: self.multiline,
-            placeholder: ph,
-            readonly: self.readonly,
-            filter: self.filter,
-            keep: self.keep,
-            select_all: !self.multiline,
-            secret: self.secret,
-            sends: self.sends.is_some(),
-            ..Default::default()
-        };
         #[derive(Default)]
         struct Why(String);
         if let Some((t, why)) = if self.held { ui.text_back(id) } else { None } {
@@ -867,13 +867,30 @@ impl<'a> TextField<'a> {
             ui.state::<Why>(id).0 = why;
             ui.focus_back(id);
         }
+        // (what was refused is not kept: Esc gives the old text back, as the line below it says)
+        let refused = self.held && ui.state_ref::<Why>(id).is_some_and(|w| !w.0.is_empty());
+        let o = EditOpts {
+            font: f,
+            color,
+            multiline: self.multiline,
+            placeholder: ph,
+            readonly: self.readonly,
+            filter: self.filter,
+            keep: self.multiline && !refused,
+            select_all: !self.multiline,
+            secret: self.secret,
+            sends: self.sends.is_some(),
+            ..Default::default()
+        };
         let (mut resp, out) = ui.edit_box(id, inner, rect(r.x, r.y, r.w - self.right, r.h), text, &o);
         resp.rect = r;
+        let message = self.sends.is_some();
         if let Some(sent) = self.sends {
             *sent = out.sent
         }
         if !self.readonly {
             ui.typed_text(id, r, self.label.text, text, out.editing && !out.commit && !out.cancel, out.commit && !out.cancel, self.held);
+            ui.m.typing_message |= message && out.editing && text.trim().is_empty()
         }
         if self.held {
             if out.changed || !ui.has_focus(id) {
@@ -890,6 +907,9 @@ impl<'a> TextField<'a> {
         resp.cancelled = out.cancel || left;
         if out.editing {
             ui.ring(r, R3);
+            if self.multiline && !message && !refused {
+                ui.set_hint(tr("ui.text_keeps").text);
+            }
         }
         let val = text.clone();
         let a = Attr { tip: self.invalid.unwrap_or(self.a.tip), ..self.a };

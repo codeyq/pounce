@@ -435,14 +435,35 @@ fn an_outline_window_is_made_in_the_windows_tab() {
     assert!(r.reason("track.forward").contains("by itself"));
     r.run("click tabs/windows");
     assert!(r.h.dump().contains("Outline"), "{}", r.h.dump());
-    assert!(r.reason("window.remake").contains("on this Mac"));
     let m = r.p().media[&r.media].clone();
+    // what this version found is as it finds it: nothing is made and no step is written
+    let at = r.steps_made();
+    r.cmd("window.remake");
+    r.wait();
+    assert!(r.windows() == w && r.steps_made() == at, "{:?}", r.windows());
+    assert!(r.h.dump().contains("as this version finds it already"), "{}", r.h.dump());
+    // masks of an earlier version are found again in one step, keep their files, and undo has them back
+    let file = |o: &Outline| pn_render::mattes::place(o, &m, 0);
+    let old: Vec<Vec<u8>> = w.iter().map(|w| {
+        let f = file(w.outline.as_ref().unwrap());
+        let mut t = pn_vision::mask::MaskTrack::load(&f, m.info.fingerprint).unwrap();
+        t.way = 0;
+        t.save(&f).unwrap();
+        std::fs::read(&f).unwrap()
+    }).collect();
+    r.cmd("window.remake");
+    r.wait();
+    let now = r.windows();
+    assert!(r.steps_made() == at + 1 && now.len() == w.len() && now.iter().all(|w| w.outline.as_ref().unwrap().way == pn_vision::mask::WAY), "{now:?}");
+    assert!(now.iter().all(|w| pn_vision::mask::MaskTrack::is_of_today(&file(w.outline.as_ref().unwrap()))));
+    assert!(w.iter().zip(&old).all(|(w, d)| std::fs::read(file(w.outline.as_ref().unwrap())).unwrap() == *d), "those from before are there");
+    r.run("key cmd+z");
+    assert!(r.windows() == w);
     for w in &w {
         std::fs::remove_file(pn_render::mattes::place(w.outline.as_ref().unwrap(), &m, 0)).unwrap();
     }
     std::thread::sleep(Duration::from_millis(5200));
-    r.until("it is noticed", |r| r.h.ui.cmds.reason("window.remake").is_none());
-    assert!(r.h.dump().contains("The mask is not on this Mac"), "{}", r.h.dump());
+    r.until("it is noticed", |r| r.h.dump().contains("The mask is not on this Mac"));
     r.cmd("window.remake");
     r.wait();
     assert!(w.iter().all(|w| pn_render::mattes::place(w.outline.as_ref().unwrap(), &m, 0).is_file()));

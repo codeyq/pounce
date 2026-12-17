@@ -610,9 +610,13 @@ pub(super) fn apply(
                     let pipe = |c: &Clip| c.grade.as_ref().map(|g| g.pipeline.clone()).unwrap_or_default();
                     let pipeline = pipe(if what.pipeline { from } else { &to });
                     let nodes = if what.grade { &from.grade } else { &to.grade };
-                    let mut g = nodes.as_ref().map(|g| fresh_grade(e.p, g)).unwrap_or_default();
+                    let mut g = nodes.as_ref().map(|g| if what.grade { fresh_grade(e.p, &super::without_covers(g)) } else { fresh_grade(e.p, g) }).unwrap_or_default();
                     if what.grade {
-                        g.nodes.iter_mut().for_each(|x| *x = node_later(x, shift))
+                        g.nodes.iter_mut().for_each(|x| *x = node_later(x, shift));
+                        // (what covers somebody in the clip stays)
+                        if let Some(own) = &to.grade {
+                            super::keep_covers(&mut g, own)
+                        }
                     }
                     g.pipeline = pipeline;
                     n.grade = (g != Grade::default()).then(|| Arc::new(g));

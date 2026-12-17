@@ -484,7 +484,7 @@ impl<'a> Walk<'a> {
         // what effects go by that was found in the recording
         let mut found: Vec<Outline> = vec![];
         let mut add = |f: &Effect| {
-            for o in crate::fx::goes_by(f, clip.local_time(*seq_t)).into_iter().map(|o| crate::fx::depth::in_photo(o, media.as_deref())) {
+            for o in crate::fx::goes_by(f, clip.local_time(*seq_t)).into_iter().map(|o| mattes::of_clip(o, clip, media.as_deref())) {
                 if !found.contains(&o) {
                     found.push(o)
                 }
@@ -789,6 +789,7 @@ fn clip_part(c: &Clip) -> Part {
         versions: _,
         group: _,      // Layer::grade
         by_frame,
+        way,
         gen_params: _, // title_part
         generator,
         stabilization,
@@ -808,6 +809,8 @@ fn clip_part(c: &Clip) -> Part {
         words: _, // title_part
         others: _,
         hdrs_beside: _, // always empty: the grades have it
+        looked: _, // what somebody looked at, never seen
+        shares_beside: _, // always empty: `shared` has it
         angle_grade: _,
         input: _, // Layer::media
         burn: _, // what a render writes over it (titles of its own)
@@ -837,6 +840,10 @@ fn clip_part(c: &Clip) -> Part {
     if *by_frame {
         text(&mut b, "by_frame");
     }
+    if *way != 0 {
+        text(&mut b, "way");
+        num(&mut b, *way as u64)
+    }
     still(&mut b, video, &mut part);
     num(&mut b, fx.len() as u64);
     for f in fx {
@@ -861,7 +868,7 @@ fn grade_part(g: &Grade) -> Part {
         canon::write(&mut b, layers);
     }
     for n in nodes {
-        let Node { id, kind, label: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _, inside, output, late_blue: _ /* Layer::pipeline */ } = n;
+        let Node { id, kind, label: _, hides: _, color: _, enabled, held: _, pos: _, inputs, key_in, params, curves, windows, lut, lut_mix, fx, strokes, shapes, warp, shared: _, shared_at: _, locked: _, inside, output, late_blue: _ /* Layer::pipeline */ } = n;
         num(&mut b, *id);
         canon::write(&mut b, kind);
         num(&mut b, *enabled as u64);

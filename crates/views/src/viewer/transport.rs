@@ -345,12 +345,16 @@ impl Bar {
         }
         if a.pressed {
             drive(s, axis);
-            if axis == Axis::Timeline {
-                s.push_back();
-            }
+            *ui.state::<Time>(id.child("from")) = player(s, axis).position();
         }
         if let Some(k) = axis_drag(ui, &a, line, &v, &targets, base(&q), Some(len)) {
-            place(s, axis, q.rate.from_frame(k.frame as i64), true);
+            let t = q.rate.from_frame(k.frame as i64);
+            match k.phase {
+                // (the last place, in full: what was seen on the way may have been a draft)
+                _ if axis == Axis::Timeline => s.scrub(t, if k.phase == EditPhase::End { EditPhase::Change } else { k.phase }),
+                EditPhase::Cancel => place(s, axis, *ui.state::<Time>(id.child("from")), false),
+                _ => place(s, axis, t, true),
+            }
         }
         let menu = || Menu::new().cmds(&["mark.in", "mark.out", "mark.extent", "mark.clear"]).sep().cmds(&["go.in", "go.out", "go.timecode"]).sep().cmds(&["play.inOut", "play.around", "play.loop"]);
         ui.context_menu(&a, menu);
